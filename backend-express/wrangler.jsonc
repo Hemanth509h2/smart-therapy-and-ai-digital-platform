@@ -1,0 +1,6 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "smart-therapy-and-ai-digital-platform",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-29"
+}

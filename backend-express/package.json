@@ -15,7 +15,9 @@
     "seed:plans": "node --env-file=.env scripts/seed/seed-plans.cjs",
     "emulators": "firebase emulators:start --only firestore --project staad-rules-test",
     "rules:backfill-claims": "node --env-file=.env scripts/maintenance/backfill-role-claims.mjs",
-    "rules:deploy": "firebase deploy --only firestore:rules"
+    "rules:deploy": "firebase deploy --only firestore:rules",
+    "deploy:worker": "wrangler deploy --config wrangler.jsonc",
+    "preview:worker": "wrangler dev --config wrangler.jsonc"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
@@ -36,7 +38,8 @@
     "prisma": "^6.19.3",
     "tsc-alias": "^1.8.10",
     "tsx": "^4.22.4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wrangler": "^4.169.1"
   },
   "allowScripts": {
     "@prisma/client@6.19.3": true,
