@@ -37,6 +37,9 @@ function AuthForm() {
   // because a Google user without a password is first asked to set one.
   const googleSignIn = useRef(false);
   const [passwordFor, setPasswordFor] = useState<User | null>(null);
+  // True once the user actually signs in on this page (not when they arrive
+  // already signed in): that sign-in gets a "New sign-in" alert email.
+  const freshSignIn = useRef(false);
 
   // Single place that routes a signed-in user (email, Google, signup, or
   // arriving here already signed in). The role is loaded BEFORE navigating:
@@ -52,6 +55,13 @@ function AuthForm() {
   const routeSignedIn = () => {
     if (redirecting.current) return;
     redirecting.current = true;
+    if (freshSignIn.current) {
+      freshSignIn.current = false;
+      // Fire and forget: the backend emails the account a sign-in alert (only
+      // for a token from a sign-in just now, once per sign-in). Never blocks
+      // or fails the redirect.
+      apiFetch('/api/auth/login-alert', { method: 'POST' }).catch(() => {});
+    }
     // Pages that sent the user here to sign in (e.g. an admin invite) leave
     // their path behind; only same-site paths are honoured.
     let next: string | null = null;
@@ -117,11 +127,13 @@ function AuthForm() {
     // Redirect happens in the uid effect above once Firebase reports the user.
     try {
       if (isLogin) {
+        freshSignIn.current = true;
         await signInWithEmailAndPassword(auth, email, password);
       } else {
         await createUserWithEmailAndPassword(auth, email, password);
       }
     } catch (err) {
+      freshSignIn.current = false;
       toast(authErrorMessage(err, isLogin ? 'sign you in' : 'create your account'), 'error');
     } finally {
       setLoading(false);
@@ -162,6 +174,7 @@ function AuthForm() {
     setLoading(true);
     const provider = new GoogleAuthProvider();
     googleSignIn.current = true;
+    freshSignIn.current = true;
     try {
       const result = await signInWithPopup(auth, provider);
       // No password on the account yet: ask for one before moving on, on every
@@ -172,6 +185,7 @@ function AuthForm() {
       else routeSignedIn();
     } catch (err) {
       googleSignIn.current = false;
+      freshSignIn.current = false;
       const code = (err as { code?: string })?.code;
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
       toast(authErrorMessage(err, 'sign you in with Google'), 'error');

@@ -65,6 +65,34 @@ export function dataExportEmail(p: { firstName?: string | null; at: Date }): Ema
   };
 }
 
+export function loginAlertEmail(p: {
+  firstName?: string | null;
+  at: Date;
+  method: string;
+  device: string;
+  location?: string | null;
+  ip?: string | null;
+}): EmailContent {
+  const details: Array<[string, string]> = [
+    ['When', formatDateTimeIST(p.at)],
+    ['Signed in with', p.method],
+    ['Device', p.device],
+  ];
+  if (p.location) details.push(['Approximate location', p.location]);
+  if (p.ip) details.push(['IP address', p.ip]);
+  return {
+    tag: 'account.login',
+    audience: 'account',
+    subject: 'New sign-in to your STAAD account',
+    greeting: hi(p.firstName),
+    paragraphs: ['Your STAAD account was just signed in to. If this was you, there is nothing else to do.'],
+    details,
+    footnote:
+      "If this wasn't you, reset your password from the STAAD sign-in page straight away (if you sign in with Google, secure your Google account too) and contact us.",
+    button: { label: 'Go to sign-in', url: emailLink('/auth') },
+  };
+}
+
 export function accountDeletedEmail(p: { firstName?: string | null; at: Date }): EmailContent {
   return {
     tag: 'account.deleted',
