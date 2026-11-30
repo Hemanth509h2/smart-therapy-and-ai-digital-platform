@@ -46,3 +46,6 @@ next-env.d.ts
 
 # Local Postgres data (docker container staad-db)
 local-db/
+
+# Local git worktrees (git worktree add .worktrees/<name>); never commit them.
+.worktrees/
