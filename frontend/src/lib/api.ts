@@ -67,10 +67,12 @@ async function request(input: RequestInfo | URL, init?: RequestInit) {
           headers.set('Authorization', `Bearer ${token}`);
         }
       }
-      // Only honored by the backend when AUTH_DISABLED=true (local dev);
-      // ignored otherwise — identity comes from the verified token.
-      headers.set('x-dev-uid', user.uid);
-      if (user.email) headers.set('x-dev-email', user.email);
+      // These dev-only identity headers are rejected by the backend in
+      // production; send them only when running the local dev server.
+      if (process.env.NODE_ENV !== 'production') {
+        headers.set('x-dev-uid', user.uid);
+        if (user.email) headers.set('x-dev-email', user.email);
+      }
     }
     const method = (init?.method || 'GET').toUpperCase();
     // Any write may change what a cached read returned — drop them all.
