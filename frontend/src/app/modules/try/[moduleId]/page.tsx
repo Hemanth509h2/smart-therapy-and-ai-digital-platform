@@ -18,6 +18,7 @@ import { ALL_MODULES, resolveAllowedModuleIds } from '@/lib/modules';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useTherapistGuard } from '@/hooks/usePracticeData';
 import { useModuleSettings } from '@/hooks/useModuleSettings';
+import { useActivePlan } from '@/hooks/useActivePlan';
 
 export default function OpenModulePage() {
   const { moduleId } = useParams<{ moduleId: string }>();
@@ -31,12 +32,14 @@ export default function OpenModulePage() {
   // an admin hasn't switched it off.
   const isTherapist = role === 'THERAPIST';
   const permitted = !!mod && resolveAllowedModuleIds(profile).includes(mod.id) && !disabled.has(mod.id);
+  // Needs an active plan (the backend refuses the room without one too).
+  const hasPlan = useActivePlan(isTherapist ? profile?.id : undefined);
 
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isTherapist || !mod) return;
+    if (!isTherapist || !mod || hasPlan === false) return;
     let cancelled = false;
     const action = 'open the module';
     apiFetch('/api/modules/preview', { method: 'POST' })
@@ -49,7 +52,26 @@ export default function OpenModulePage() {
     return () => {
       cancelled = true;
     };
-  }, [isTherapist, mod]);
+  }, [isTherapist, mod, hasPlan]);
+
+  if (hasPlan === false) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center gap-4 px-4" style={{ background: RC.pageBg }}>
+        <EmptyState
+          title="An active plan is needed"
+          body="You need an active plan to open modules. Choose a plan to continue."
+        />
+        <div className="flex gap-4 text-sm font-semibold">
+          <Link href="/plans" style={{ color: RC.greenDark }}>
+            Choose a plan
+          </Link>
+          <Link href="/modules" style={{ color: RC.inkMuted }}>
+            Back to Modules
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (!isTherapist) {
     return (

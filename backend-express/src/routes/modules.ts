@@ -5,6 +5,7 @@ import { requireAuth } from '@/lib/http/apiAuth';
 import { requireTherapist } from '@/lib/http/progressAuth';
 import { errorResponse } from '@/lib/http/apiError';
 import { provisionPreviewRoom } from '@/lib/sessions/session-provisioning';
+import { requireActivePlan } from '@/lib/billing/subscriptions';
 import { handle, send } from '@/lib/http/reply';
 
 export const router = Router();
@@ -40,10 +41,13 @@ router.get('/modules/settings', handle(async (req, res) => {
 // Firestore liveSessions/{id}, which only the uids in its allowedUids may use,
 // so the room is provisioned server-side like a real session (see
 // provisionPreviewRoom). No session, client or video call is involved.
+// Needs an active plan, like running a module in a session.
 router.post('/modules/preview', handle(async (req, res) => {
   try {
     const auth = await requireTherapist(req);
     if (!auth.ok) return send(res, auth.response);
+    const noPlan = await requireActivePlan({ therapistId: auth.therapist.id }, 'open modules');
+    if (noPlan) return send(res, noPlan);
 
     const sessionId = await provisionPreviewRoom(auth.uid, 'therapist');
     return res.json({ sessionId });

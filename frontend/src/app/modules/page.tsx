@@ -20,6 +20,7 @@ import { toast } from '@/components/practice/ui';
 import { AddClientDialog, StartSessionDialog } from '@/components/practice/dialogs';
 import { MODULE_CATEGORIES, resolveAllowedModuleIds } from '@/lib/modules';
 import { useModuleSettings } from '@/hooks/useModuleSettings';
+import { useActivePlan } from '@/hooks/useActivePlan';
 import { useErrorToast } from '@/components/practice/useErrorToast';
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -113,6 +114,11 @@ function ModulesInner() {
   }, [uid, router]);
 
   const isTherapist = role === 'THERAPIST';
+  // Opening a module on its own (no session) needs an active plan. Without
+  // one it isn't offered: the card starts a session as before. Unknown (still
+  // loading) counts as allowed; /modules/try checks again.
+  const hasPlan = useActivePlan(isTherapist ? profile?.id : undefined);
+  const canOpenAlone = isTherapist && hasPlan !== false;
 
   const [filter, setFilter] = useState('All');
   const [search, setSearch] = useState('');
@@ -187,8 +193,10 @@ function ModulesInner() {
           <div className="eyebrow">{isTherapist ? 'Therapy toolkit' : 'Interactive Activities & Games'}</div>
           <h1 className="phead__title">{isTherapist ? 'Modules' : 'Activities & Games'}</h1>
           <p className="phead__lead">
-            {isTherapist
+            {canOpenAlone
               ? 'Open any module on its own to preview it or use it with a client in person, or run it live in a session.'
+              : isTherapist
+              ? 'Activities you can run live with a client in the session room.'
               : 'Interactive 3D games and exercises to build communication, focus, and life skills.'}
           </p>
         </div>
@@ -244,7 +252,7 @@ function ModulesInner() {
                       onClick={() =>
                         locked
                           ? toast('That module is not enabled for your account yet.', 'error')
-                          : isTherapist
+                          : canOpenAlone
                             // Opens the module on its own, no session needed.
                             ? router.push(`/modules/try/${m.id}`)
                             : setLaunch({ id: m.id, name: m.name })
@@ -276,7 +284,7 @@ function ModulesInner() {
                     ) : (
                       <span>{m.focus}</span>
                     )}
-                    {isTherapist && !locked && (
+                    {canOpenAlone && !locked && (
                       <button
                         type="button"
                         className="as-button"
