@@ -3,6 +3,7 @@ import type { UserStatus } from '@prisma/client';
 import type { AdminRole } from '.prisma/app-client';
 import { adminAuth } from '@/lib/core/firebaseAdmin';
 import { appDb, prisma } from '@/lib/core/db';
+import { background, isWorkers } from '@/lib/core/runtime';
 import { can, type AdminPermission } from '@/lib/admin/adminRoles';
 import { logPath, queryParams, reply } from '@/lib/http/reply';
 import { markAuthenticated } from '@/lib/http/accessLog';
@@ -63,7 +64,7 @@ async function accountBlock(uid: string) {
   }
   if (entry.status && now - entry.seenAt > LAST_SEEN_EVERY_MS) {
     entry.seenAt = now;
-    prisma.user.update({ where: { id: uid }, data: { lastSeenAt: new Date() } }).catch(() => {});
+    background(prisma.user.update({ where: { id: uid }, data: { lastSeenAt: new Date() } }));
   }
   return null;
 }
@@ -75,13 +76,13 @@ async function accountBlock(uid: string) {
  * Google APIs.
  *
  * It would let anyone act as any user, so it is refused in production: when
- * NODE_ENV is 'production' or the app runs on Vercel, the flag is ignored and
- * an error is logged once.
+ * NODE_ENV is 'production' or the app runs on Vercel or Cloudflare Workers,
+ * the flag is ignored and an error is logged once.
  */
 let bypassRefusalLogged = false;
 export function authBypassActive(): boolean {
   if (process.env.AUTH_DISABLED !== 'true') return false;
-  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL || isWorkers()) {
     if (!bypassRefusalLogged) {
       bypassRefusalLogged = true;
       console.error('[auth] AUTH_DISABLED=true is ignored in production. Remove it from the environment.');

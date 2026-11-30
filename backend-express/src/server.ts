@@ -6,7 +6,8 @@ import dns from 'dns';
 // --- Network resilience (must run before any outbound HTTP) ---------------
 // This machine's IPv6 is broken (ENETUNREACH) and latency to Google/Neon can
 // be several seconds, so: prefer IPv4 for DNS, and give Node's global fetch
-// (used by firebase-admin/google-auth) generous timeouts.
+// (used for Firebase Auth and Firestore, see lib/core/google.ts) generous
+// timeouts. Cloudflare Workers start from worker/index.ts instead.
 dns.setDefaultResultOrder('ipv4first');
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires

@@ -10,7 +10,7 @@ import { callAIService } from '@/lib/ai-service';
 import { appendCopilotEvent, checkAIConsent, getSessionActivity, getSessionTranscript } from '@/lib/sessions/transcript-store';
 import { getSetting } from '@/lib/core/settings';
 import { errorResponse, logError, notYourProfile } from '@/lib/http/apiError';
-import { firebasePrivateKey } from '@/lib/core/firebaseKey';
+import { adminDb } from '@/lib/core/firebaseAdmin';
 import { handle, send } from '@/lib/http/reply';
 
 export const router = Router();
@@ -132,20 +132,7 @@ router.post('/ai-insight', handle(async (req, res) => {
       })),
     })
 
-    const { getFirestore } = await import('firebase-admin/firestore')
-    const { initializeApp, getApps, cert } = await import('firebase-admin/app')
-
-    if (!getApps().length) {
-      initializeApp({
-        credential: cert({
-          projectId: process.env.FIREBASE_PROJECT_ID,
-          clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-          privateKey: firebasePrivateKey(),
-        }),
-      })
-    }
-
-    const db = getFirestore()
+    const db = adminDb()
     await db.collection('sessions').doc(sessionId).set(
       {
         aiInsight: insight,

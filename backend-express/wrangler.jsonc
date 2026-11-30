@@ -1,0 +1,24 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	// Must match the Worker's name in the Cloudflare dashboard.
+	"name": "staad-backend",
+	"main": "worker/index.ts",
+	"compatibility_date": "2025-12-01",
+	// Node APIs (Express, pg, nodemailer, crypto) and process.env filled from
+	// the Worker's variables and secrets.
+	"compatibility_flags": ["nodejs_compat"],
+	// Keep variables and secrets set in the Cloudflare dashboard across deploys.
+	"keep_vars": true,
+	"vars": {
+		"NODE_ENV": "production"
+	},
+	// Run next to the databases (Neon, Singapore) rather than next to each
+	// visitor: most requests make several queries in a row.
+	"placement": { "mode": "smart" },
+	"observability": { "enabled": true },
+	// Daily jobs (UTC), formerly Vercel cron. worker/index.ts maps each
+	// schedule to its route.
+	"triggers": {
+		"crons": ["0 2 * * *", "30 2 * * *"]
+	}
+}

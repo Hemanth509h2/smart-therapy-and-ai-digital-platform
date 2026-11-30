@@ -1,7 +1,6 @@
-import { getFirestore, FieldValue } from 'firebase-admin/firestore'
-import { initializeApp, getApps, getApp, cert } from 'firebase-admin/app'
+import { FieldValue } from '@/lib/core/firestore'
+import { adminDb } from '@/lib/core/firebaseAdmin'
 import { appDb, prisma } from '@/lib/core/db'
-import { firebasePrivateKey } from '@/lib/core/firebaseKey'
 
 /**
  * Server-side provisioning of a session's Firestore documents.
@@ -10,7 +9,7 @@ import { firebasePrivateKey } from '@/lib/core/firebaseKey'
  * Firestore security rules cannot see Postgres, where session entitlement
  * actually lives (`Session.therapistId` / `Session.clientId`). So the rules
  * authorise against `liveSessions/{id}.allowedUids`, and this module is the
- * ONLY thing permitted to write that field — via the Admin SDK, which bypasses
+ * ONLY thing permitted to write that field — with the service account, which bypasses
  * rules.
  *
  * If a browser could write `allowedUids`, it would be granting itself access,
@@ -20,19 +19,6 @@ import { firebasePrivateKey } from '@/lib/core/firebaseKey'
  *
  * Idempotent — safe to call on every join.
  */
-
-function adminDb() {
-  const app = getApps().length
-    ? getApp()
-    : initializeApp({
-        credential: cert({
-          projectId: process.env.FIREBASE_PROJECT_ID,
-          clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-          privateKey: firebasePrivateKey(),
-        }),
-      })
-  return getFirestore(app)
-}
 
 export interface ProvisionResult {
   sessionId: string

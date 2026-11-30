@@ -2,6 +2,7 @@ import { mailConfigured, sendMail, type MailKind } from '@/lib/core/mail';
 import { getSetting, SETTING_DEFAULTS } from '@/lib/core/settings';
 import { logError } from '@/lib/http/apiError';
 import { hit } from '@/lib/http/rateLimit';
+import { background } from '@/lib/core/runtime';
 import { renderEmail, type EmailContent } from './layout';
 
 /**
@@ -14,7 +15,8 @@ import { renderEmail, type EmailContent } from './layout';
  * Routes await the returned promise through deliver(), which caps the wait.
  * On Vercel a function can be frozen as soon as the response is sent, so an
  * email started after res.json() might never leave; waiting a few seconds
- * before responding is the reliable way without a waitUntil() helper.
+ * before responding is the reliable way there. On Cloudflare Workers, emails
+ * still sending after the wait are kept alive with background().
  */
 
 const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]{2,}$/;
@@ -61,8 +63,10 @@ export async function deliver(promises: Promise<void> | Array<Promise<void> | nu
   const list = (Array.isArray(promises) ? promises : [promises]).filter(Boolean) as Promise<void>[];
   if (!list.length) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const all = Promise.allSettled(list);
+  background(all);
   await Promise.race([
-    Promise.allSettled(list),
+    all,
     new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
   ]);
   if (timer) clearTimeout(timer);

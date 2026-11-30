@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { Timestamp } from 'firebase-admin/firestore';
 import { appDb, prisma } from '@/lib/core/db';
 import { getSetting } from '@/lib/core/settings';
 import { adminDb } from '@/lib/core/firebaseAdmin';
+import { Timestamp } from '@/lib/core/firestore';
 import { handle } from '@/lib/http/reply';
 import { logError, safeErrorSummary } from '@/lib/http/apiError';
 import { hasCronSecret } from '@/lib/http/secrets';

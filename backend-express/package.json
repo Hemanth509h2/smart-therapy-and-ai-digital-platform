@@ -15,7 +15,9 @@
     "build": "npm run db:generate && tsc -p tsconfig.json && tsc-alias -p tsconfig.json",
     "postinstall": "npm run db:generate",
     "start": "node dist/server.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p worker/tsconfig.json",
+    "dev:worker": "wrangler dev",
+    "deploy:worker": "wrangler deploy",
     "seed:admin": "node --env-file=.env scripts/seed/seed-admin.cjs",
     "seed:plans": "node --env-file=.env scripts/seed/seed-plans.cjs",
     "emulators": "firebase emulators:start --only firestore --project staad-rules-test",
@@ -23,24 +25,29 @@
     "rules:deploy": "firebase deploy --only firestore:rules"
   },
   "dependencies": {
+    "@prisma/adapter-pg": "^6.19.3",
     "@prisma/client": "^6.19.3",
     "dotenv": "^16.4.7",
     "express": "^5.1.0",
     "firebase-admin": "^13.10.0",
+    "jose": "^6.2.18",
     "jspdf": "^4.2.1",
     "livekit-server-sdk": "^2.15.3",
     "nodemailer": "^10.3.1",
+    "pg": "^8.23.1",
     "undici": "^6.21.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",
     "@types/node": "^20.19.41",
     "@types/nodemailer": "^8.0.1",
+    "@types/pg": "^8.23.1",
     "firebase-tools": "^13.11.2",
     "prisma": "^6.19.3",
     "tsc-alias": "^1.8.10",
     "tsx": "^4.22.4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wrangler": "^4.169.1"
   },
   "allowScripts": {
     "@prisma/client@6.19.3": true,

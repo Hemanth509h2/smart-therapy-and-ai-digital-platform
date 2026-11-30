@@ -8,6 +8,7 @@ import { ALL_MODULE_IDS, moduleName } from '@/lib/modules/modules';
 import { minutesBetween, round2, therapistStorage, usageCost, usageRange, usageRates } from '@/lib/admin/usage';
 import { errorResponse } from '@/lib/http/apiError';
 import { hostStats, remoteHostStats, type ServerReport } from '@/lib/admin/host-stats';
+import { isWorkers } from '@/lib/core/runtime';
 import { handle, queryParams, send } from '@/lib/http/reply';
 
 export const router = Router();
@@ -330,7 +331,9 @@ router.get('/admin/usage/infra', handle(async (req, res) => {
       database('HIPAA database', 'Patient data: clients, sessions, notes, reports, messages', prisma, settings['limits.hipaaDbMb']),
       database('App database', 'Professionals, billing, usage log, settings, modules', appDb, settings['limits.appDbMb']),
       remoteHostStats('Frontend', 'frontend'),
-      hostStats().then((stats): ServerReport => ({ name: 'Backend', ok: true, stats })),
+      isWorkers()
+        ? Promise.resolve<ServerReport>({ name: 'Backend', ok: false, reason: 'The backend runs on Cloudflare Workers, which have no machine of their own to report on.' })
+        : hostStats().then((stats): ServerReport => ({ name: 'Backend', ok: true, stats })),
       remoteHostStats('AI service', 'ai'),
     ]);
 

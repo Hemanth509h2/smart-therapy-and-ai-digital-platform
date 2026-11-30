@@ -6,6 +6,9 @@
 generator client {
   provider        = "prisma-client-js"
   previewFeatures = ["postgresqlExtensions"]
+  // No native query engine: queries run through the pg driver adapter (see
+  // src/lib/core/db.ts), so the same client works on Node and Cloudflare Workers.
+  engineType      = "client"
   output          = "../../node_modules/.prisma/app-client"
 }
 

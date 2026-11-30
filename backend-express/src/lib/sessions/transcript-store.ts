@@ -1,4 +1,4 @@
-import { FieldValue } from 'firebase-admin/firestore'
+import { FieldValue } from '@/lib/core/firestore'
 import { logError } from '@/lib/http/apiError'
 import { adminDb } from '@/lib/core/firebaseAdmin'
 

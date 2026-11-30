@@ -11,8 +11,45 @@ cp .env.example .env     # fill in secrets
 npm install              # also generates both Prisma clients
 npm run dev              # tsx watch, http://localhost:4000
 npm run build && npm start   # compiled: node dist/server.js
+npm run dev:worker       # the same app in the Cloudflare Workers runtime (wrangler dev)
 npm run typecheck
 ```
+
+The same code runs on Node (Docker, Vercel, local) and on Cloudflare Workers:
+Prisma uses its engine without native binaries plus the `pg` driver
+(`lib/core/db.ts`), and Firebase Auth and Firestore go through Google's REST
+APIs (`lib/core/firebaseAuth.ts`, `lib/core/firestore.ts`) instead of
+`firebase-admin`, with the same method names. `firebase-admin` is still used
+by the scripts in `scripts/`.
+
+## Deploy to Cloudflare Workers
+
+`wrangler.jsonc` and `worker/index.ts` serve the Express app from a Worker.
+In the Cloudflare dashboard (Workers & Pages → Create → Import a repository):
+
+- Root directory: `backend-express`
+- Build command: `npm run db:generate`
+- Deploy command: `npx wrangler deploy`
+
+The Worker's name in the dashboard must match `name` in `wrangler.jsonc`
+(`staad-backend`). Add every variable from `.env.example` under the Worker's
+Settings → Variables and Secrets (as secrets), or with
+`npx wrangler secret put <NAME>`. `keep_vars` keeps them across deploys, and
+`NODE_ENV=production` comes from `wrangler.jsonc`. `AUTH_DISABLED` is ignored
+on Workers. Then set the frontend's `NEXT_PUBLIC_API_URL` to the Worker's URL
+and add the frontend's origin to `ALLOWED_ORIGINS`.
+
+Notes:
+- Smart Placement (`placement` in `wrangler.jsonc`) runs the Worker near the
+  Neon databases (Singapore) rather than near each visitor.
+- The daily jobs run from Cron Triggers in `wrangler.jsonc`; `worker/index.ts`
+  calls the same `/api/cleanup-transcripts` and `/api/cron/subscriptions`
+  routes with `CRON_SECRET`.
+- Each request opens its own database connections and closes them when it is
+  done (`lib/core/runtime.ts`); Workers can't share a connection between
+  requests.
+- The admin "Database & hosting" page shows no machine stats for the backend
+  on Workers: there is no machine to report on.
 
 ## Deploy to Vercel
 
@@ -29,6 +66,7 @@ environment variable.
 ## Layout
 
 ```
+worker/index.ts        Cloudflare Workers entry (fetch + scheduled)
 src/
   server.ts            network tweaks, .env, listen (was server.js)
   app.ts               logging, CORS, body parsing, routers, 404 + error handler
@@ -65,7 +103,8 @@ Each router declares its full path, so `GET /api/admin/users/:uid` lives in
 ## Differences from the Next.js backend
 
 - Scheduled jobs: on Vercel, `vercel.json` runs them (with
-  `Authorization: Bearer $CRON_SECRET`). Elsewhere (Docker), call
+  `Authorization: Bearer $CRON_SECRET`); on Cloudflare Workers, the Cron
+  Triggers in `wrangler.jsonc`. Elsewhere (Docker), call
   `GET /api/cleanup-transcripts` (daily 02:00) and `GET /api/cron/subscriptions`
   (daily 02:30) from any scheduler with `x-cron-secret: $CRON_SECRET`.
 - `.env` is loaded with dotenv (`.env` only, not `.env.local` /
