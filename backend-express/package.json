@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "main": "dist/server.js",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "db:generate": "prisma generate && prisma generate --schema prisma/app/schema.prisma",
     "predev": "npm run db:generate",
