@@ -15,7 +15,7 @@
 // the call controls either way.
 
 import { createContext, useCallback, useContext, useMemo, useState } from 'react'
-import { Camera, Mic, VideoOff } from 'lucide-react'
+import { Camera, ChevronRight, Lock, Mic, Radio, Video, VideoOff } from 'lucide-react'
 
 interface DeviceChoice {
   camera: boolean
@@ -68,87 +68,92 @@ export function useDeviceChoice() {
   return useContext(Ctx)
 }
 
-const OPTIONS: { label: string; hint: string; choice: DeviceChoice; icon: React.ReactNode }[] = [
+const OPTIONS: { label: string; hint: string; choice: DeviceChoice; icon: React.ReactNode; recommended?: boolean }[] = [
   {
-    label: 'Join with camera and microphone',
+    label: 'Camera and microphone',
     hint: 'They can see and hear you.',
     choice: { camera: true, mic: true },
-    icon: <Camera size={18} aria-hidden />,
+    icon: <Camera size={20} aria-hidden />,
+    recommended: true,
   },
   {
-    label: 'Join with microphone only',
-    hint: 'They can hear you but not see you.',
+    label: 'Microphone only',
+    hint: 'They can hear you, but not see you.',
     choice: { camera: false, mic: true },
-    icon: <Mic size={18} aria-hidden />,
+    icon: <Mic size={20} aria-hidden />,
   },
   {
-    label: 'Join without camera or microphone',
+    label: 'No camera or microphone',
     hint: 'You can still see and hear them.',
     choice: { camera: false, mic: false },
-    icon: <VideoOff size={18} aria-hidden />,
+    icon: <VideoOff size={20} aria-hidden />,
   },
 ]
 
+// Fallback labels the session page uses before the other person has joined;
+// they aren't names, so the copy leaves the name out instead.
+const PLACEHOLDER_NAMES = new Set(['', 'therapist', 'participant', 'client', 'guest'])
+
 export function DeviceConsentScreen({ peerName }: { peerName?: string }) {
   const { choose } = useDeviceChoice()
-  const who = peerName && peerName !== 'Therapist' && peerName !== 'Participant' ? peerName : 'the other participant'
+  const name = peerName?.trim() ?? ''
+  const who = PLACEHOLDER_NAMES.has(name.toLowerCase()) ? null : name
 
   return (
-    <main
-      className="staad-ui"
-      style={{ minHeight: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px 16px', overflowY: 'auto' }}
-    >
-      <section
-        className="card"
-        aria-labelledby="device-consent-title"
-        style={{ transform: 'none', width: '100%', maxWidth: 520, padding: 28, display: 'flex', flexDirection: 'column', gap: 16 }}
-      >
-        <span className="eyebrow">Before you join</span>
-        <h1
-          id="device-consent-title"
-          style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 24, lineHeight: 1.25, fontWeight: 500, color: 'var(--ink)' }}
-        >
-          Camera and microphone
+    // Fixed to the viewport: the screen is shown inside containers of varying
+    // height (the call area, the guest gate), and must never leave a band of
+    // the page showing beneath it. Styles: .dc-* in staad-extras.css.
+    <main className="staad-ui dc-screen">
+      <section className="dc-card" aria-labelledby="device-consent-title">
+        <div className="dc-head">
+          <span className="dc-mark" aria-hidden>
+            <Video size={22} />
+          </span>
+          <span className="eyebrow">Before you join</span>
+        </div>
+
+        <h1 id="device-consent-title" className="dc-title">
+          How would you like to join?
         </h1>
-        <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.6, color: 'var(--ink)' }}>
-          STAAD will use your camera and microphone for this live session with {who}. Video and audio go to the
-          other participant live and are not recorded. Your browser will ask for permission after you choose.
+        <p className="dc-lead">
+          Choose what STAAD may use for this live session{who ? <> with <strong>{who}</strong></> : null}. Your browser
+          asks for permission after you choose.
         </p>
 
-        <div role="group" aria-label="How do you want to join?" style={{ display: 'grid', gap: 10 }}>
+        <ul className="dc-facts" aria-label="About your video and audio">
+          <li>
+            <Lock size={14} aria-hidden /> Not recorded
+          </li>
+          <li>
+            <Radio size={14} aria-hidden /> Live only, to {who ?? 'the other participant'}
+          </li>
+        </ul>
+
+        <div role="group" aria-label="How do you want to join?" className="dc-options">
           {OPTIONS.map((o) => (
             <button
               key={o.label}
               type="button"
               onClick={() => choose(o.choice)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 12,
-                width: '100%',
-                padding: '12px 14px',
-                borderRadius: 14,
-                border: '1px solid var(--line)',
-                background: 'var(--surface-2)',
-                color: 'var(--ink)',
-                textAlign: 'left',
-                cursor: 'pointer',
-                font: 'inherit',
-              }}
+              className={`dc-opt${o.recommended ? ' dc-opt--primary' : ''}`}
             >
-              <span style={{ display: 'flex', flex: 'none' }}>{o.icon}</span>
-              <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                <span style={{ fontWeight: 600, fontSize: 14.5 }}>{o.label}</span>
-                <span style={{ fontSize: 13, color: 'var(--muted)' }}>{o.hint}</span>
+              <span className="dc-opt__ic">{o.icon}</span>
+              <span className="dc-opt__txt">
+                <span className="dc-opt__label">
+                  {o.label}
+                  {o.recommended && <span className="dc-opt__badge">Recommended</span>}
+                </span>
+                <span className="dc-opt__hint">{o.hint}</span>
               </span>
+              <ChevronRight size={18} className="dc-opt__go" aria-hidden />
             </button>
           ))}
         </div>
 
-        <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, color: 'var(--muted)' }}>
+        <p className="dc-note">
           You can turn your camera and microphone on or off at any time from the call controls. AI features such as
           captions are a separate choice, asked in the call.{' '}
-          <a href="/privacy" target="_blank" rel="noopener" style={{ color: 'var(--ink)', textDecoration: 'underline' }}>
+          <a href="/privacy" target="_blank" rel="noopener">
             Privacy Policy
           </a>
         </p>
