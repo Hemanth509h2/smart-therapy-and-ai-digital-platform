@@ -10,6 +10,7 @@ import { Home, Users, CalendarDays, Puzzle, User, ClipboardList, LifeBuoy, Credi
 import { cx, toast } from '@/components/practice/ui';
 import { initials as toInitials } from '@/lib/practice';
 import { adminNavFor } from '@/lib/adminNav';
+import LogoutConfirm from '@/components/LogoutConfirm';
 
 interface SidebarProps {
   role: 'THERAPIST' | 'CLIENT' | 'ADMIN' | null;
@@ -60,6 +61,8 @@ export default function Sidebar({
   const isActive = (href: string) =>
     href === '/' || href === '/admin' ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
 
+  // Logout asks first (LogoutConfirm) so a stray click doesn't sign out.
+  const [confirmLogout, setConfirmLogout] = React.useState(false);
   const handleLogout = async () => {
     try {
       await signOut(auth);
@@ -155,10 +158,11 @@ export default function Sidebar({
             <span className={hideWhenCollapsed}>Refresh</span>
           </button>
         )}
-        <button type="button" onClick={handleLogout} className={cx('ds-side-link w-full', linkLayout)} title={collapsed ? 'Logout' : undefined}>
+        <button type="button" onClick={() => setConfirmLogout(true)} className={cx('ds-side-link w-full', linkLayout)} title={collapsed ? 'Logout' : undefined}>
           <LogOut className="h-[19px] w-[19px] shrink-0" />
           <span className={hideWhenCollapsed}>Logout</span>
         </button>
+        <LogoutConfirm open={confirmLogout} onOpenChange={setConfirmLogout} onConfirm={handleLogout} />
         {onToggleCollapse && (
           <button
             type="button"

@@ -11,6 +11,7 @@ import { useTheme } from '@/components/ThemeProvider';
 import { initials, fullName } from '@/lib/practice';
 import { adminNavFor } from '@/lib/adminNav';
 import TermsUpdateGate from '@/components/TermsUpdateGate';
+import LogoutConfirm from '@/components/LogoutConfirm';
 import { ADMIN_ROLE_LABELS, adminRoleOf } from '@/lib/adminRoles';
 import { usePageRefresh } from '@/lib/pageRefresh';
 import {
@@ -106,6 +107,8 @@ export function StaadShell({ children, className }: { children: React.ReactNode;
   const isActive = (href: string) =>
     href === home ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
 
+  // Logout asks first (LogoutConfirm) so a stray click doesn't sign out.
+  const [confirmLogout, setConfirmLogout] = useState(false);
   const handleLogout = async () => {
     try {
       await signOut(auth);
@@ -178,12 +181,13 @@ export function StaadShell({ children, className }: { children: React.ReactNode;
             </span>
             <span className="nav-label">Refresh</span>
           </button>
-          <button className="nav-item" type="button" onClick={handleLogout}>
+          <button className="nav-item" type="button" onClick={() => setConfirmLogout(true)}>
             <span className="nav-ic">
               <IconLogout />
             </span>
             <span className="nav-label">Logout</span>
           </button>
+          <LogoutConfirm open={confirmLogout} onOpenChange={setConfirmLogout} onConfirm={handleLogout} />
           <button
             className="nav-item collapse-row"
             type="button"
