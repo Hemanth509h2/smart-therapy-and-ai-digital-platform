@@ -218,6 +218,14 @@
   }
 }
 
+/* Keyboard focus on the always-dark surfaces (top pill bar, Client Focus
+   panel). The global ring is dark blue in light mode, which is only 2.9:1
+   against #0b0b0b; use the light ring there (the value dark mode already uses). */
+.staad-ui .pill-bar,
+.staad-ui .panel {
+  --focus-ring: #93c5fd;
+}
+
 /* ---- Dialogs & drawers ------------------------------------------------- */
 /* The dialogs (Add Client, Book Session, Notes…) were built against the older
    `ds-*` system, so they arrived in the old cream/clay palette and squared-off
@@ -315,7 +323,7 @@
   height: 48px;
   padding: 0 18px;
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line, var(--line));
   border-radius: 999px;
   color: var(--ink);
   font-family: var(--font-text);
@@ -330,7 +338,7 @@
   line-height: 20px;
 }
 .staad-ui .ds-input:focus {
-  border-color: var(--line-2);
+  border-color: var(--ctl-line, var(--line-2));
   background: var(--surface-2);
   box-shadow: none;
 }
@@ -647,7 +655,7 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--lime);
+  background: var(--meter, var(--lime));
 }
 
 .staad-ui .note-row {
@@ -763,11 +771,13 @@
  * shell match too. Chart colors were checked with the dataviz validator
  * against the STAAD card surfaces (#fff light, #232323 dark). */
 :root:has(.admin-ui) {
-  --ink: #0b0b0b;
+  --ink: #18181a;
   --ink-muted: #5c5c61;
   --glass-bg: #ffffff;
   --glass-strong: #ffffff;
   --glass-border: rgba(11, 11, 11, 0.14);
+  /* Admin form fields (kit Input/Select/Textarea): 3:1 outline on white cards. */
+  --field-border: rgba(11, 11, 11, 0.46);
   --glass-shadow: none;
   --sage: #0b0b0b;
   --sage-light: #f1f1ef;
@@ -782,6 +792,7 @@
     --glass-bg: #232323;
     --glass-strong: #232323;
     --glass-border: rgba(255, 255, 255, 0.09);
+    --field-border: rgba(255, 255, 255, 0.09);
     --sage: #c6f43a;
     --sage-light: #191919;
     --on-sage: #0b0b0b;
@@ -795,6 +806,7 @@ html[data-theme="dark"]:has(.admin-ui) {
   --glass-bg: #232323;
   --glass-strong: #232323;
   --glass-border: rgba(255, 255, 255, 0.09);
+  --field-border: rgba(255, 255, 255, 0.09);
   --sage: #c6f43a;
   --sage-light: #191919;
   --on-sage: #0b0b0b;

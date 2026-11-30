@@ -23,7 +23,8 @@ import { adminRoleOf, canAdmin, type AdminPermission } from '@/lib/adminRoles';
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
 export const CARD = 'rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg)]';
-const inputStyle = { background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', color: 'var(--ink)' } as const;
+// --field-border (admin shell only) gives form fields a 3:1 outline in light mode.
+const inputStyle = { background: 'var(--glass-bg)', border: '1px solid var(--field-border, var(--glass-border))', color: 'var(--ink)' } as const;
 
 // ─── Access ──────────────────────────────────────────────────────────────────
 

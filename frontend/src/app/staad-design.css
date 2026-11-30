@@ -9,8 +9,12 @@
 /* Manrope and Sora are self-hosted: see app/fonts.ts. */
 .staad-ui{
   --bg:#e6e6e4; --surface:#f1f1ef; --surface-2:#ffffff;
-  --ink:#0b0b0b; --muted:#5c5c61; --lime:#c6f43a;
-  --line:rgba(11,11,11,.12); --line-2:rgba(11,11,11,.3);
+  --ink:#18181a; --muted:#5c5c61; --lime:#c6f43a;
+  --line:rgba(11,11,11,.16); --line-2:rgba(11,11,11,.3);
+  /* Light-mode legibility: form-field and toggle outlines reach 3:1 against the
+     cards they sit on, and progress fills use a deeper lime that stands off the
+     grey track (the bright lime is ~1:1 against it). Dark mode keeps its values. */
+  --field-line:rgba(11,11,11,.46); --ctl-line:rgba(11,11,11,.46); --meter:#4f7a00;
   --side:rgba(250,250,248,.82); --pill:#0b0b0b; --panel:#0b0b0b;
   --strong-bg:#0b0b0b; --strong-fg:#ffffff; --strong-ic-bg:#c6f43a; --strong-ic-fg:#0b0b0b;
   --ok:#3d6a08; --ok-soft:#e2f6a0; --red:#b3311f; --red-soft:#ffe2dc;
@@ -27,6 +31,7 @@
     --side:rgba(21,21,21,.9); --pill:#050505; --panel:#050505;
     --strong-bg:#c6f43a; --strong-fg:#0b0b0b; --strong-ic-bg:#0b0b0b; --strong-ic-fg:#c6f43a;
     --ok:#c6f43a; --ok-soft:rgba(198,244,58,.16); --red:#ff7562; --red-soft:rgba(255,99,78,.16);
+    --field-line:rgba(255,255,255,.09); --ctl-line:rgba(255,255,255,.2); --meter:#c6f43a;
   }
 }
 
@@ -37,6 +42,7 @@ html[data-theme="dark"] .staad-ui{
   --side:rgba(21,21,21,.9); --pill:#050505; --panel:#050505;
   --strong-bg:#c6f43a; --strong-fg:#0b0b0b; --strong-ic-bg:#0b0b0b; --strong-ic-fg:#c6f43a;
   --ok:#c6f43a; --ok-soft:rgba(198,244,58,.16); --red:#ff7562; --red-soft:rgba(255,99,78,.16);
+  --field-line:rgba(255,255,255,.09); --ctl-line:rgba(255,255,255,.2); --meter:#c6f43a;
 }
 
 
@@ -485,7 +491,7 @@ html[data-theme="dark"] .staad-ui .hero__dot{background:transparent;border:2px s
 .toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
 
 .search{display:flex;align-items:center;gap:10px;height:48px;box-sizing:border-box;padding:0 18px;flex:1;min-width:220px;
-  background:var(--surface-2);border:1px solid var(--line);border-radius:999px;transition:border-color .2s;}
+  background:var(--surface-2);border:1px solid var(--field-line,var(--line));border-radius:999px;transition:border-color .2s;}
 
 .search:focus-within{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink);}
 /* The pill above shows focus, so the input inside doesn't need its own ring. */
@@ -547,7 +553,7 @@ html[data-theme="dark"] .staad-ui .hero__dot{background:transparent;border:2px s
 /* ---------- Progress ---------- */
 .bar{height:8px;border-radius:999px;background:var(--line);overflow:hidden;}
 
-.bar__fill{height:100%;border-radius:999px;background:var(--lime);}
+.bar__fill{height:100%;border-radius:999px;background:var(--meter,var(--lime));}
 
 .card--lime .bar{background:rgba(11,11,11,.18);}
 
@@ -611,14 +617,14 @@ html[data-theme="dark"] .staad-ui .hero__dot{background:transparent;border:2px s
 .field label{font-size:11.5px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);}
 
 .field input,.field select,.field textarea{box-sizing:border-box;width:100%;height:48px;padding:0 18px;
-  background:var(--surface);border:1px solid var(--line);border-radius:999px;color:var(--ink);
+  background:var(--surface);border:1px solid var(--field-line,var(--line));border-radius:999px;color:var(--ink);
   font-family:var(--font-text);font-size:13.5px;font-weight:600;outline:0;transition:border-color .2s,background .2s;}
 
 .field input:focus-visible,.field select:focus-visible,.field textarea:focus-visible{border-color:var(--ink);}
 
 .field textarea{height:auto;min-height:104px;padding:14px 18px;border-radius:24px;resize:vertical;line-height:20px;}
 
-.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--line-2);background:var(--surface-2);}
+.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--ctl-line,var(--line-2));background:var(--surface-2);}
 
 .field input:focus-visible,.field textarea:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 
@@ -632,7 +638,7 @@ html[data-theme="dark"] .staad-ui .hero__dot{background:transparent;border:2px s
 
 .switchrow__s{font-size:12px;line-height:17px;font-weight:600;color:var(--muted);}
 
-.switch{width:52px;height:30px;border-radius:999px;background:var(--line);border:1px solid var(--line-2);
+.switch{width:52px;height:30px;border-radius:999px;background:var(--line);border:1px solid var(--ctl-line,var(--line-2));
   position:relative;cursor:pointer;flex:none;transition:background .2s,border-color .2s;padding:0;}
 
 .switch::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:999px;

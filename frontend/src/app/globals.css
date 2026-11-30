@@ -42,14 +42,18 @@
 
   /* Borders #D4C4A8 ≈ hsl(38 34% 75%) */
   --border: 38 34% 75%;
-  --input: 38 34% 75%;
+  /* Input outlines: #A18E72, 3.2:1 on the card (was 38 34% 75%, 1.7:1) */
+  --input: 36 20% 54%;
   --ring: 28 37% 40%;
 
   --radius: 14px;
 
   /* Glass / surface tokens (warm creamy) */
   --glass-bg: rgba(255, 251, 244, 0.75);
-  --glass-border: #D4C4A8;
+  /* Card + form-field outline on the cream pages (auth, onboarding, progress).
+     #A18E72 is 3.2:1 on white / 2.8:1 on the page (was #D4C4A8, 1.6:1 / 1.5:1),
+     so field boundaries meet WCAG 1.4.11 and cards separate from the page. */
+  --glass-border: #A18E72;
   --glass-strong: rgba(255, 251, 244, 0.92);
   --nav-bg: rgba(245, 239, 228, 0.7);
   --ink: #2C1F0E;
@@ -57,17 +61,17 @@
   --ink-faint: rgba(107, 88, 67, 0.9); /* 4.8:1 on the page background (was .75, 3.5:1) */
   --glass-shadow: 0 1px 3px rgba(139, 99, 64, 0.07), 0 6px 18px rgba(139, 99, 64, 0.06);
   --glass-shadow-lg: 0 10px 24px rgba(139, 99, 64, 0.14);
-  /* `--sage` = primary accent #8B6340 (variable name kept for compatibility) */
-  --sage: #8B6340;
+  /* `--sage` = primary accent (variable name kept for compatibility) */
+  --sage: #835C3A; /* 4.9:1 on --sage-light (was #8B6340, 4.4:1) */
   --sage-light: #F0E8D8;
   /* Admin charts — validated (dataviz validator) against the light glass surface */
   --viz-series: #B8662A;
   --viz-grid: rgba(44, 31, 14, 0.08);
   --sage-mid: #A87A4F;
-  /* `--c-accent` = secondary accent #A35A2E (highlights, tags, live dot) */
-  --c-accent: #A35A2E;
+  /* `--c-accent` = secondary accent (highlights, tags, live dot) */
+  --c-accent: #954F28; /* 4.7:1 on --c-accent-bg tags (was #A35A2E, 4.0:1) */
   --c-accent-bg: rgba(196, 120, 74, 0.14);
-  --accent: #A35A2E;
+  --accent: #954F28;
   --accent-bg: rgba(196, 120, 74, 0.14);
 }
 
@@ -268,7 +272,7 @@ h1, h2, h3, h4, h5, h6 {
   --ds-border-strong: #C9B99F;
   --ds-ink: #1C2A25;
   --ds-muted: #545D58;
-  --ds-faint: #6C7470;
+  --ds-faint: #646C68; /* 4.8:1 on --ds-bg (was #6C7470, 4.3:1) */
   --ds-forest: #1F4136;
   --ds-forest-hover: #16332A;
   --ds-forest-soft: #E4EEE8;
@@ -502,6 +506,9 @@ select.ds-input {
   outline: 2px solid var(--ds-clay);
   outline-offset: 2px;
 }
+/* The sidebar is dark forest in both themes; the light-mode blue focus ring is
+   only 1.8:1 on it, so use the light ring (the value dark mode already uses). */
+.ds-side-link { --focus-ring: #93c5fd; }
 
 /* Pulsing dot for live session times */
 @keyframes livePulse {
