@@ -523,14 +523,16 @@ export default function PlansPage() {
                   <p className="mod__p">{p.description || 'Everything your practice needs to run its day.'}</p>
                 </div>
 
+                {/* The large figure is what this term costs in total, so it
+                    changes with the Monthly / 3 / 6 / 12 months chips. */}
                 <div>
-                  <span className="plan__price">{p.priceMonthly === 0 ? 'Free' : inr(p.priceMonthly)}</span>
+                  <span className="plan__price">{p.priceMonthly === 0 ? 'Free' : inr(total)}</span>
                   <div className="plan__per">
                     {p.priceMonthly === 0
                       ? 'no charge'
                       : term === 1
-                        ? 'per month · paid once, no auto-renewal'
-                        : `per month · ${inr(total)} for ${term} months`}
+                        ? 'for 1 month · paid once, no auto-renewal'
+                        : `for ${term} months (${inr(p.priceMonthly)}/month) · paid once, no auto-renewal`}
                   </div>
                 </div>
 
