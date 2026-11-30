@@ -118,7 +118,7 @@ const securityHeaders = [
     key: 'Permissions-Policy',
     value:
       'camera=(self), microphone=(self), display-capture=(self), fullscreen=(self), ' +
-      'payment=(self "https://*.cashfree.com"), geolocation=(), usb=(), serial=(), bluetooth=(), browsing-topics=()',
+      'payment=(self "https://*.cashfree.com"), geolocation=(), usb=(), serial=(), browsing-topics=()',
   },
 ];
 

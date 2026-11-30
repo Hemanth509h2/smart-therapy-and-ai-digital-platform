@@ -58,21 +58,11 @@ async function request(input: RequestInfo | URL, init?: RequestInit) {
     // has restored the signed-in user; wait for it so the token is attached.
     await auth.authStateReady();
     const user = auth.currentUser;
-    if (user) {
-      if (!headers.has('Authorization')) {
-        // Tolerate token-refresh failures on flaky networks; the backend
-        // decides whether a token is required (AUTH_DISABLED bypass) or not.
-        const token = await user.getIdToken().catch(() => null);
-        if (token) {
-          headers.set('Authorization', `Bearer ${token}`);
-        }
-      }
-      // These dev-only identity headers are rejected by the backend in
-      // production; send them only when running the local dev server.
-      if (process.env.NODE_ENV !== 'production') {
-        headers.set('x-dev-uid', user.uid);
-        if (user.email) headers.set('x-dev-email', user.email);
-      }
+    if (user && !headers.has('Authorization')) {
+      // Tolerate token-refresh failures on flaky networks; the backend
+      // decides whether a token is required.
+      const token = await user.getIdToken().catch(() => null);
+      if (token) headers.set('Authorization', `Bearer ${token}`);
     }
     const method = (init?.method || 'GET').toUpperCase();
     // Any write may change what a cached read returned — drop them all.
