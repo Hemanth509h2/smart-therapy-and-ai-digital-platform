@@ -32,7 +32,7 @@ In the Cloudflare dashboard (Workers & Pages → Create → Import a repository)
 - Deploy command: `npx wrangler deploy`
 
 The Worker's name in the dashboard must match `name` in `wrangler.jsonc`
-(`staad-backend`). Add every variable from `.env.example` under the Worker's
+(`smart-backend`). Add every variable from `.env.example` under the Worker's
 Settings → Variables and Secrets (as secrets), or with
 `npx wrangler secret put <NAME>`. `keep_vars` keeps them across deploys, and
 `NODE_ENV=production` comes from `wrangler.jsonc`. `AUTH_DISABLED` is ignored

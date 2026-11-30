@@ -1,7 +1,7 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	// Must match the Worker's name in the Cloudflare dashboard.
-	"name": "staad-backend",
+	"name": "smart-backend",
 	"main": "worker/index.ts",
 	"compatibility_date": "2025-12-01",
 	// Node APIs (Express, pg, nodemailer, crypto) and process.env filled from
