@@ -9,14 +9,11 @@
 
 import { useState } from 'react';
 import { EmailAuthProvider, linkWithCredential, type User } from 'firebase/auth';
+import { KeyRound, Loader2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { toast } from '@/components/practice/ui';
-
-// Same minimum as the sign-up form on /auth.
-const MIN_PASSWORD = 8;
+import { FormError, NewPasswordFields, PRIMARY_BTN, passwordProblem } from '@/components/auth/NewPasswordFields';
 
 export default function SetPasswordDialog({
   user,
@@ -35,8 +32,8 @@ export default function SetPasswordDialog({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user?.email) return onDone();
-    if (password.length < MIN_PASSWORD) return setError(`Use at least ${MIN_PASSWORD} characters.`);
-    if (password !== confirm) return setError("The two passwords don't match.");
+    const invalid = passwordProblem(password, confirm);
+    if (invalid) return setError(invalid);
     setError(null);
     setSaving(true);
     try {
@@ -58,56 +55,63 @@ export default function SetPasswordDialog({
 
   return (
     <Dialog open={!!user} modal onOpenChange={(open) => !open && !saving && onDone()}>
-      <DialogContent className="sm:max-w-md p-6">
-        <DialogTitle className="font-heading text-xl" style={{ color: 'var(--ink)' }}>
+      <DialogContent
+        // Solid card (the shared dialog background is see-through over this
+        // page) and a real dim behind it, so the sign-in page doesn't compete.
+        overlayClassName="bg-black/55 supports-backdrop-filter:backdrop-blur-sm"
+        className="gap-0 rounded-2xl border bg-white p-6 ring-0 shadow-2xl sm:max-w-md sm:p-8 dark:bg-[#16221e]"
+        style={{ borderColor: 'var(--glass-border)' }}
+      >
+        <div
+          className="flex h-12 w-12 items-center justify-center rounded-2xl"
+          style={{ background: 'var(--sage-light)', color: 'var(--sage)', border: '1px solid var(--glass-border)' }}
+        >
+          <KeyRound className="h-6 w-6" />
+        </div>
+
+        <DialogTitle className="mt-4 font-heading text-2xl leading-tight" style={{ color: 'var(--ink)' }}>
           Set a password
         </DialogTitle>
-        <DialogDescription style={{ color: 'var(--ink-muted)' }}>
-          You signed in with Google. Add a password so you can also sign in with{' '}
-          <strong style={{ color: 'var(--ink)' }}>{user?.email}</strong> and a password.
+        <DialogDescription className="mt-2 text-sm leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
+          You signed in with Google. Add a password so you can also sign in with your email and a password.
         </DialogDescription>
+        <p
+          className="mt-3 inline-block max-w-full truncate justify-self-start rounded-full px-3 py-1 text-sm font-semibold"
+          style={{ background: 'var(--sage-light)', color: 'var(--ink)', border: '1px solid var(--glass-border)' }}
+          title={user?.email ?? undefined}
+        >
+          {user?.email}
+        </p>
 
-        <form onSubmit={submit} className="grid gap-4" noValidate>
-          <div className="grid gap-1.5">
-            <Label htmlFor="set-password">New password</Label>
-            <Input
-              id="set-password"
-              type="password"
-              autoComplete="new-password"
-              autoFocus
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              aria-describedby="set-password-hint"
-            />
-            <p id="set-password-hint" className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-              At least {MIN_PASSWORD} characters.
-            </p>
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="set-password-confirm">Confirm password</Label>
-            <Input
-              id="set-password-confirm"
-              type="password"
-              autoComplete="new-password"
-              value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-            />
-          </div>
-
-          {error && (
-            <p role="alert" className="text-sm text-red-700 dark:text-red-400">
-              {error}
-            </p>
-          )}
-
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button type="button" variant="ghost" onClick={onDone} disabled={saving}>
-              Skip for now
-            </Button>
-            <Button type="submit" disabled={saving}>
+        <form onSubmit={submit} className="mt-6 space-y-5" noValidate>
+          <NewPasswordFields
+            idPrefix="set-password"
+            password={password}
+            confirm={confirm}
+            onPassword={setPassword}
+            onConfirm={setConfirm}
+            autoFocus
+          />
+          {error && <FormError>{error}</FormError>}
+          <div className="space-y-2">
+            <Button type="submit" disabled={saving} className={PRIMARY_BTN}>
+              {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {saving ? 'Saving…' : 'Set password'}
             </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={onDone}
+              disabled={saving}
+              className="h-10 w-full rounded-xl text-sm font-semibold"
+              style={{ color: 'var(--ink-muted)' }}
+            >
+              Skip for now
+            </Button>
           </div>
+          <p className="text-center text-xs" style={{ color: 'var(--ink-muted)' }}>
+            You can keep signing in with Google either way.
+          </p>
         </form>
       </DialogContent>
     </Dialog>
