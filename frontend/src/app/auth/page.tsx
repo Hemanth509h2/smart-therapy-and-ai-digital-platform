@@ -6,7 +6,8 @@ import {
   createUserWithEmailAndPassword, 
   signInWithPopup, 
   signOut,
-  GoogleAuthProvider 
+  GoogleAuthProvider,
+  type User,
 } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -19,6 +20,7 @@ import { Heart, Sparkles, Video, ShieldCheck, Mail, Clock } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { SUPPORT_EMAIL, SUPPORT_HOURS } from '@/content/help';
 import { toast } from '@/components/practice/ui';
+import SetPasswordDialog from '@/components/auth/SetPasswordDialog';
 
 function AuthForm() {
   const [isLogin, setIsLogin] = useState(true);
@@ -31,6 +33,10 @@ function AuthForm() {
   const clientsRemoved = searchParams.get('clients') === 'removed';
   const { uid, setRoleAndProfile } = useAuthStore();
   const redirecting = useRef(false);
+  // True while a Google sign-in is in progress: the redirect waits for it,
+  // because a Google user without a password is first asked to set one.
+  const googleSignIn = useRef(false);
+  const [passwordFor, setPasswordFor] = useState<User | null>(null);
 
   // Single place that routes a signed-in user (email, Google, signup, or
   // arriving here already signed in). The role is loaded BEFORE navigating:
@@ -38,7 +44,13 @@ function AuthForm() {
   // rendered the therapist/client dashboard until the role arrived and its
   // guard bounced admins to /admin.
   useEffect(() => {
-    if (!uid || redirecting.current) return;
+    if (!uid || googleSignIn.current) return;
+    routeSignedIn();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uid]);
+
+  const routeSignedIn = () => {
+    if (redirecting.current) return;
     redirecting.current = true;
     // Pages that sent the user here to sign in (e.g. an admin invite) leave
     // their path behind; only same-site paths are honoured.
@@ -75,8 +87,7 @@ function AuthForm() {
         router.replace('/');
       }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uid]);
+  };
 
   const noticeShown = useRef(false);
   useEffect(() => {
@@ -150,16 +161,30 @@ function AuthForm() {
   const handleGoogleAuth = async () => {
     setLoading(true);
     const provider = new GoogleAuthProvider();
+    googleSignIn.current = true;
     try {
-      // Redirect (by role, or to onboarding) happens in the uid effect above.
-      await signInWithPopup(auth, provider);
+      const result = await signInWithPopup(auth, provider);
+      // No password on the account yet: ask for one before moving on, on every
+      // Google sign-in until one is set. Everyone else is routed (by role, or
+      // to onboarding) straight away.
+      const hasPassword = result.user.providerData.some((p) => p.providerId === 'password');
+      if (!hasPassword && result.user.email) setPasswordFor(result.user);
+      else routeSignedIn();
     } catch (err) {
+      googleSignIn.current = false;
       const code = (err as { code?: string })?.code;
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
       toast(authErrorMessage(err, 'sign you in with Google'), 'error');
     } finally {
       setLoading(false);
     }
+  };
+
+  // The password dialog was saved or skipped: carry on (by role, or to onboarding).
+  const finishGoogleSignUp = () => {
+    setPasswordFor(null);
+    googleSignIn.current = false;
+    routeSignedIn();
   };
 
   return (
@@ -375,6 +400,7 @@ function AuthForm() {
       </Card>
         </div>
       </div>
+      <SetPasswordDialog user={passwordFor} onDone={finishGoogleSignUp} />
     </div>
   );
 }
