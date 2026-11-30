@@ -39,6 +39,21 @@ Settings → Variables and Secrets (as secrets), or with
 on Workers. Then set the frontend's `NEXT_PUBLIC_API_URL` to the Worker's URL
 and add the frontend's origin to `ALLOWED_ORIGINS`.
 
+Production requirements (measured in a local load test, 2026-11-30):
+- **Workers Paid plan.** A typical request uses about 25-30 ms of CPU (most of
+  it Prisma starting a client for each database the request touches), above
+  the free plan's 10 ms limit.
+- **Hyperdrive, or Neon's `-pooler` connection strings.** Every request in
+  flight holds its own connections (up to 2 per database), so a burst of a few
+  hundred requests needs a few hundred connections, more than Neon's direct
+  endpoints accept. Hyperdrive also makes opening them cheap. Create one
+  configuration per database with caching off (query results must never be
+  served stale, and this is patient data):
+  `npx wrangler hyperdrive create staad-hipaa --connection-string="<DATABASE_URL_2>" --caching-disabled`
+  (and `staad-app` for `DATABASE_URL`), then add to `wrangler.jsonc`:
+  `"hyperdrive": [{ "binding": "HYPERDRIVE_HIPAA", "id": "<id>" }, { "binding": "HYPERDRIVE_APP", "id": "<id>" }]`.
+  `worker/index.ts` uses them when present and falls back to the URLs.
+
 Notes:
 - Smart Placement (`placement` in `wrangler.jsonc`) runs the Worker near the
   Neon databases (Singapore) rather than near each visitor.
