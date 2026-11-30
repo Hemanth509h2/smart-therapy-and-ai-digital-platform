@@ -15,7 +15,8 @@ import {
   SearchBox,
   cx,
 } from '@/components/staad/parts';
-import { IconArrowRightXs, IconModules, IconPlus } from '@/components/staad/icons';
+import { IconArrowRightXs, IconModules, IconPlus, IconSessions } from '@/components/staad/icons';
+import { Play } from 'lucide-react';
 import { toast } from '@/components/practice/ui';
 import { AddClientDialog, StartSessionDialog } from '@/components/practice/dialogs';
 import { MODULE_CATEGORIES, resolveAllowedModuleIds } from '@/lib/modules';
@@ -284,17 +285,6 @@ function ModulesInner() {
                     ) : (
                       <span>{m.focus}</span>
                     )}
-                    {canOpenAlone && !locked && (
-                      <button
-                        type="button"
-                        className="as-button"
-                        aria-label={`Start a session with ${m.name}`}
-                        onClick={() => setLaunch({ id: m.id, name: m.name })}
-                        style={{ fontSize: 11.5, fontWeight: 700, textDecoration: 'underline' }}
-                      >
-                        Use in session
-                      </button>
-                    )}
                     <button
                       type="button"
                       className="as-button"
@@ -306,6 +296,29 @@ function ModulesInner() {
                       {isSaved ? 'Saved' : 'Save'}
                     </button>
                   </div>
+                  {canOpenAlone && !locked && (
+                    // Try: open the module on its own (no session, no client).
+                    // Use in session: pick a client and start a live session.
+                    <div className="mod__acts">
+                      <Btn
+                        sm
+                        variant={isSaved ? 'onlime' : 'primary'}
+                        icon={<Play size={14} aria-hidden />}
+                        onClick={() => router.push(`/modules/try/${m.id}`)}
+                        aria-label={`Try ${m.name}`}
+                      >
+                        Try
+                      </Btn>
+                      <Btn
+                        sm
+                        icon={<IconSessions />}
+                        onClick={() => setLaunch({ id: m.id, name: m.name })}
+                        aria-label={`Use in session: ${m.name}`}
+                      >
+                        Use in session
+                      </Btn>
+                    </div>
+                  )}
                 </div>
               </article>
             );

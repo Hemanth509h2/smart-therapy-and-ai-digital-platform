@@ -226,6 +226,10 @@
   --focus-ring: #93c5fd;
 }
 
+/* ---- Module cards: Try / Use in session (app/modules/page.tsx) --------- */
+.staad-ui .mod__acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.staad-ui .mod__acts .btn { flex: 1 1 auto; justify-content: flex-start; }
+
 /* ---- Before you join: camera & microphone choice (DeviceConsent.tsx) ---- */
 .staad-ui.dc-screen {
   position: fixed;
