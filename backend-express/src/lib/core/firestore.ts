@@ -197,6 +197,7 @@ async function request<T>(method: string, pathAndQuery: string, body?: unknown):
     method,
     headers: { Authorization: `Bearer ${token}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(15_000),
   });
   const json = (await res.json().catch(() => ({}))) as any;
   if (!res.ok) {

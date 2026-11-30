@@ -70,6 +70,7 @@ async function call<T>(action: string, body: Record<string, unknown>): Promise<T
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
   });
   const json = (await res.json().catch(() => ({}))) as any;
   if (!res.ok) {
