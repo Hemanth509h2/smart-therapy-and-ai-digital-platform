@@ -268,7 +268,10 @@ export default function SocialStorySequencing({ sessionId, role, isLocked }: Soc
       if (!snap.exists()) return
       const s = snap.data().moduleState || {}
       if (typeof s.ssStoryId === 'string') setStoryId(s.ssStoryId)
-      if (typeof s.ssDifficulty === 'string') setDifficulty(s.ssDifficulty)
+      // Not `ssDifficulty`: Simon Says uses that key in the same shared
+      // moduleState with different values (easy/medium/hard), so each game
+      // picked up the other's level.
+      if (typeof s.ssStoryDifficulty === 'string') setDifficulty(s.ssStoryDifficulty)
       if (typeof s.ssAttempts === 'number') setAttempts(s.ssAttempts)
       if (typeof s.ssCompleted === 'boolean') setCompleted(s.ssCompleted)
       if (typeof s.ssStoriesCompleted === 'number') setStoriesDone(s.ssStoriesCompleted)
@@ -579,7 +582,7 @@ export default function SocialStorySequencing({ sessionId, role, isLocked }: Soc
   }, [storyId, loadStory, stopReplay])
 
   const setLevel = useCallback((d: string) => {
-    write({ 'moduleState.ssDifficulty': d, 'moduleState.ssPlaced': {}, 'moduleState.ssAttempts': 0, 'moduleState.ssCompleted': false })
+    write({ 'moduleState.ssStoryDifficulty': d, 'moduleState.ssPlaced': {}, 'moduleState.ssAttempts': 0, 'moduleState.ssCompleted': false })
     setDifficulty(d)
     setPlaced({})
     setAttempts(0)

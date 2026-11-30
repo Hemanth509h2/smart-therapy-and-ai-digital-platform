@@ -1,6 +1,6 @@
 'use client'
-import { useState, useEffect, useRef, useCallback } from 'react'
-import { doc, onSnapshot, updateDoc } from 'firebase/firestore'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { doc, onSnapshot, updateDoc, arrayUnion } from 'firebase/firestore'
 import { db } from '@/lib/firestore'
 import { logModuleEvent } from '@/lib/sessionEvents'
 
@@ -329,6 +329,45 @@ function MatchFlash() {
   return <div ref={host} aria-hidden style={{ position: 'absolute', inset: '-18%', pointerEvents: 'none', zIndex: 6 }} />
 }
 
+/* How long the therapist's browser waits after a run ends before logging the
+   result, so a response to the final stimulus that is still crossing the
+   network from the child's browser is counted. */
+const RESULT_SETTLE_MS = 1500
+
+/**
+ * Hits and misses are DERIVED from the shared response list, never counted.
+ *
+ * They used to be two counters that both browsers wrote as absolute values from
+ * their own copy: the child's browser wrote `hits + 1` / `misses + 1` on a tap,
+ * while the therapist's timer wrote `misses + 1` for every match that scrolled
+ * past "unanswered" — judged against a response list that, over a live call,
+ * did not yet contain the tap still in flight. A caught match near the end of
+ * its window therefore scored a hit AND a miss, and two writes landing together
+ * overwrote one another, so the totals drifted from what the child did.
+ *
+ * Now each browser only appends the index it answered (arrayUnion, so
+ * concurrent answers merge), and both screens compute the same score from
+ * (sequence, n, responses, position).
+ */
+function scoreRun(sequence: string[], n: number, responded: number[], currentIndex: number) {
+  const answered = new Set(responded)
+  let hits = 0
+  let misses = 0
+  answered.forEach((i) => {
+    if (i < n || i >= sequence.length) return
+    if (sequence[i] === sequence[i - n]) hits++
+    else misses++ // false alarm
+  })
+  // An unanswered match counts as missed only once the NEXT stimulus has also
+  // gone by (or the run is over): one stimulus of grace for a response that is
+  // still on its way from the other browser.
+  const settledUpTo = currentIndex >= sequence.length ? sequence.length : currentIndex - 1
+  for (let i = n; i < settledUpTo; i++) {
+    if (sequence[i] === sequence[i - n] && !answered.has(i)) misses++ // omission
+  }
+  return { hits, misses }
+}
+
 export default function NBackChallenge({ sessionId, role, isLocked }: NBackChallengeProps) {
   const isTherapist = role === 'therapist'
   const canInteract = isTherapist || !isLocked
@@ -340,8 +379,6 @@ export default function NBackChallenge({ sessionId, role, isLocked }: NBackChall
   const [isPlaying, setIsPlaying] = useState(false)
   const [sequence, setSequence] = useState<string[]>([])
   const [currentIndex, setCurrentIndex] = useState(-1)
-  const [hits, setHits] = useState(0)
-  const [misses, setMisses] = useState(0)
   const [feedback, setFeedback] = useState<{ type: 'correct' | 'wrong' | 'missed'; text: string } | null>(null)
   const [complete, setComplete] = useState(false)
   const [animKey, setAnimKey] = useState(0)
@@ -354,6 +391,10 @@ export default function NBackChallenge({ sessionId, role, isLocked }: NBackChall
      accuracy. It also drives the "Missed!" flash, which used to fire on top of
      "Correct!" for the same stimulus. */
   const [responded, setResponded] = useState<number[]>([])
+  const { hits, misses } = useMemo(
+    () => scoreRun(sequence, n, responded, currentIndex),
+    [sequence, n, responded, currentIndex]
+  )
 
   /* Practice-round state. practiceActive/practiceIdx mirror the two non-clinical
      Firestore fields; the score and feedback stay local and are never persisted. */
@@ -366,8 +407,13 @@ export default function NBackChallenge({ sessionId, role, isLocked }: NBackChall
   const practiceFbTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const timerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
-  const gameRef = useRef({ isPlaying, sequence, currentIndex, n, hits, misses, responded })
-  gameRef.current = { isPlaying, sequence, currentIndex, n, hits, misses, responded }
+  const gameRef = useRef({ isPlaying, sequence, currentIndex, n, responded })
+  gameRef.current = { isPlaying, sequence, currentIndex, n, responded }
+  // Last stimulus index seen from Firestore: the card animation restarts only
+  // when the stimulus actually changes, not on every unrelated room write.
+  const lastIndexRef = useRef<number | null>(null)
+  // The index the client last flashed "Missed!" for, so it flashes once.
+  const flashedMissRef = useRef(-1)
 
   /* Match chime — a side effect of the existing hit path only. */
   const pingRef = useRef<HTMLAudioElement | null>(null)
@@ -441,10 +487,11 @@ export default function NBackChallenge({ sessionId, role, isLocked }: NBackChall
       if (Array.isArray(s.nbSequence)) setSequence(s.nbSequence)
       if (typeof s.nbCurrentIndex === 'number') {
         setCurrentIndex(s.nbCurrentIndex)
-        setAnimKey((k) => k + 1)
+        if (lastIndexRef.current !== s.nbCurrentIndex) {
+          lastIndexRef.current = s.nbCurrentIndex
+          setAnimKey((k) => k + 1)
+        }
       }
-      if (typeof s.nbHits === 'number') setHits(s.nbHits)
-      if (typeof s.nbMisses === 'number') setMisses(s.nbMisses)
       if (Array.isArray(s.nbResponded)) setResponded(s.nbResponded as number[])
       // Non-clinical warm-up coordination only.
       if (typeof s.nbPracticeActive === 'boolean') setPracticeActive(s.nbPracticeActive)
@@ -463,8 +510,11 @@ export default function NBackChallenge({ sessionId, role, isLocked }: NBackChall
       return
     }
 
+    // The timer only advances the stimulus. It no longer charges misses: an
+    // unanswered match is derived by scoreRun once its grace period is over, so
+    // a response still crossing the network can't be scored as a miss as well.
     timerRef.current = setInterval(() => {
-      const { sequence, currentIndex, n } = gameRef.current
+      const { sequence, currentIndex } = gameRef.current
       const nextIdx = currentIndex + 1
 
       if (nextIdx >= sequence.length) {
@@ -477,25 +527,16 @@ export default function NBackChallenge({ sessionId, role, isLocked }: NBackChall
         return
       }
 
-      // Charge a miss only for a match that scrolled past UNANSWERED. Answered
-      // indices were already scored by handleMatchPress, so counting them here
-      // too is what made every correct answer also a miss.
-      const { misses: m, responded } = gameRef.current
-      const wasMatch = currentIndex >= n && sequence[currentIndex] === sequence[currentIndex - n]
-      if (wasMatch && !responded.includes(currentIndex)) {
-        writeToFirestore({
-          'moduleState.nbCurrentIndex': nextIdx,
-          'moduleState.nbMisses': m + 1,
-        })
-      } else {
-        writeToFirestore({ 'moduleState.nbCurrentIndex': nextIdx })
-      }
+      writeToFirestore({ 'moduleState.nbCurrentIndex': nextIdx })
     }, speed)
 
     return () => {
       if (timerRef.current) clearInterval(timerRef.current)
     }
-  }, [isTherapist, isPlaying, sequence, currentIndex, speed, writeToFirestore])
+    // sequence.length, not sequence: every room snapshot hands back a NEW array,
+    // so depending on it restarted this interval on every write by anyone (a
+    // tap, a reaction, presence), stretching stimuli unpredictably mid-run.
+  }, [isTherapist, isPlaying, sequence.length, currentIndex, speed, writeToFirestore])
 
   // Detect completion
   useEffect(() => {
@@ -513,7 +554,10 @@ export default function NBackChallenge({ sessionId, role, isLocked }: NBackChall
     if (isTherapist || currentIndex < n || currentIndex > sequence.length) return
     const prevIdx = currentIndex - 1
     if (prevIdx < n || responded.includes(prevIdx)) return
+    // Snapshots hand back new arrays on every room write; flash each miss once.
+    if (flashedMissRef.current === prevIdx) return
     if (sequence[prevIdx] === sequence[prevIdx - n]) {
+      flashedMissRef.current = prevIdx
       setFeedback({ type: 'missed', text: 'Missed!' })
       playMiss()
       setTimeout(() => setFeedback(null), 800)
@@ -595,34 +639,32 @@ export default function NBackChallenge({ sessionId, role, isLocked }: NBackChall
   const handleMatchPress = () => {
     if (!canInteract || !isPlaying || currentIndex < n || complete) return
 
-    const { sequence, currentIndex: ci, hits, misses, responded } = gameRef.current
+    const { sequence, currentIndex: ci, responded } = gameRef.current
+    if (ci >= sequence.length) return
     // One response per stimulus. Without this a second tap on the same item
     // scored twice, and the optimistic local update below would drift.
     if (responded.includes(ci)) return
     const isMatch = sequence[ci] === sequence[ci - n]
     const nextResponded = [...responded, ci]
-    // Applied locally as well as written, so the timer's miss check sees the
-    // response even if it ticks before the Firestore round trip lands.
+    // Shown locally at once; the score is derived from this list on both screens.
     setResponded(nextResponded)
+    // arrayUnion, not the whole list: the index is merged server-side, so a
+    // response can't be overwritten by a write the other browser made from an
+    // older copy.
+    const recordResponse = () => writeToFirestore({ 'moduleState.nbResponded': arrayUnion(ci) })
 
     if (isMatch) {
       setFeedback({ type: 'correct', text: '✓ Correct!' })
       setTimeout(() => setFeedback(null), 800)
       playPing()
       setFlashKey((k) => k + 1)
-      writeToFirestore({
-        'moduleState.nbHits': hits + 1,
-        'moduleState.nbResponded': nextResponded,
-      })
+      recordResponse()
     } else {
       // A false alarm still costs a miss, so it gets the miss cue too.
       setFeedback({ type: 'wrong', text: '✗ Not a match' })
       playMiss()
       setTimeout(() => setFeedback(null), 800)
-      writeToFirestore({
-        'moduleState.nbMisses': misses + 1,
-        'moduleState.nbResponded': nextResponded,
-      })
+      recordResponse()
     }
   }
 
@@ -642,24 +684,26 @@ export default function NBackChallenge({ sessionId, role, isLocked }: NBackChall
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [isPlaying, complete])
 
-  const handleStart = () => {
+  // `runN` matters for "Increase N": setN has not re-rendered yet when this
+  // runs, so the sequence was generated for the OLD n while every screen scored
+  // it against the new one.
+  const handleStart = (runN: number = n) => {
     if (!isTherapist) return
-    const seq = generateSequence(n, stimulusType, seqLength)
+    const seq = generateSequence(runN, stimulusType, seqLength)
     setSequence(seq)
     setCurrentIndex(0)
-    setHits(0)
-    setMisses(0)
     setResponded([])
     setComplete(false)
     setFeedback(null)
     setAnimKey((k) => k + 1)
+    flashedMissRef.current = -1
 
     writeToFirestore({
       'moduleState.nbIsPlaying': true,
+      // Written with the sequence so both screens score it against the same n.
+      'moduleState.nbN': runN,
       'moduleState.nbSequence': seq,
       'moduleState.nbCurrentIndex': 0,
-      'moduleState.nbHits': 0,
-      'moduleState.nbMisses': 0,
       'moduleState.nbResponded': [],
       // The warm-up never overlaps the real exercise.
       'moduleState.nbPracticeActive': false,
@@ -678,17 +722,14 @@ export default function NBackChallenge({ sessionId, role, isLocked }: NBackChall
     if (timerRef.current) clearInterval(timerRef.current)
     setSequence([])
     setCurrentIndex(-1)
-    setHits(0)
-    setMisses(0)
     setResponded([])
     setComplete(false)
     setFeedback(null)
+    flashedMissRef.current = -1
     writeToFirestore({
       'moduleState.nbIsPlaying': false,
       'moduleState.nbSequence': [],
       'moduleState.nbCurrentIndex': -1,
-      'moduleState.nbHits': 0,
-      'moduleState.nbMisses': 0,
       'moduleState.nbResponded': [],
     })
   }
@@ -720,28 +761,52 @@ export default function NBackChallenge({ sessionId, role, isLocked }: NBackChall
   const accuracy = hits + misses > 0 ? Math.round((hits / (hits + misses)) * 100) : 0
 
   // Log the working-memory result once per completed run (therapist browser only).
+  // Written a moment after the run ends, from the latest values, so a response
+  // to the final stimulus that is still crossing the network is included. If the
+  // module closes or restarts first, the cleanup writes it straight away.
   const loggedDoneRef = useRef(false)
+  // Captured only while the run is complete, so a restart (which clears the
+  // score before the cleanup below runs) can't log the new run's zeroes.
+  const resultRef = useRef({ n, stimTypeLabel, accuracy, hits, misses })
+  if (complete) resultRef.current = { n, stimTypeLabel, accuracy, hits, misses }
+  // Only runs this browser watched being played are logged. Reopening the module
+  // restores a finished run from Firestore, and used to log it again each time.
+  const sawPlayingRef = useRef(false)
+  if (isPlaying) sawPlayingRef.current = true
   useEffect(() => {
-    if (complete && isTherapist && !loggedDoneRef.current) {
-      loggedDoneRef.current = true
+    if (!complete) {
+      loggedDoneRef.current = false
+      return
+    }
+    if (!isTherapist || loggedDoneRef.current || !sawPlayingRef.current) return
+    loggedDoneRef.current = true
+    sawPlayingRef.current = false
+    let written = false
+    const writeResult = () => {
+      if (written) return
+      written = true
+      const r = resultRef.current
       logModuleEvent(sessionId, {
         module: 'n-back-challenge',
         type: 'completed',
-        detail: `Completed a ${n}-back working-memory round (${stimTypeLabel}) with ${accuracy}% accuracy (${hits} hits, ${misses} misses)`,
+        detail: `Completed a ${r.n}-back working-memory round (${r.stimTypeLabel}) with ${r.accuracy}% accuracy (${r.hits} hits, ${r.misses} misses)`,
       })
     }
-    if (!complete) loggedDoneRef.current = false
-  }, [complete, isTherapist, sessionId, n, stimTypeLabel, accuracy, hits, misses])
+    const t = setTimeout(writeResult, RESULT_SETTLE_MS)
+    return () => {
+      clearTimeout(t)
+      writeResult()
+    }
+  }, [complete, isTherapist, sessionId])
 
   const handleTryAgain = () => {
     handleStart()
   }
 
   const handleIncreaseN = () => {
-    if (n < 3) {
-      handleNChange(n + 1)
-    }
-    handleStart()
+    const nextN = n < 3 ? n + 1 : n
+    if (nextN !== n) handleNChange(nextN)
+    handleStart(nextN)
   }
 
   /* ── Derived presentation values (no new state, no new Firestore fields) ─── */
@@ -1487,7 +1552,7 @@ export default function NBackChallenge({ sessionId, role, isLocked }: NBackChall
                   ) : (
                     <button
                       type="button"
-                      onClick={handleStart}
+                      onClick={() => handleStart()}
                       disabled={complete}
                       style={{
                         width: '100%',

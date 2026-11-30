@@ -651,8 +651,19 @@ export default function SimonSays({ sessionId, role, isLocked }: SimonSaysProps)
     }
   }, [cmdIdx, mode, isPlaying, gameOver, lastCmdIdx])
 
+  /* One response per command. Without it every extra tap on the same command
+     scored again (or cost another life) — and over a live call, where the
+     child's tap takes a moment to show on the therapist's screen, repeat taps
+     are exactly what happens. Cleared between games. */
+  const answeredCmdRef = useRef(-1)
+  useEffect(() => {
+    if (!isPlaying || gameOver || cmdIdx < answeredCmdRef.current) answeredCmdRef.current = -1
+  }, [cmdIdx, isPlaying, gameOver])
+
   const handleSimonRespond = useCallback((doIt: boolean) => {
     if (!canInteract || !currentCmd || gameOver || !isPlaying) return
+    if (answeredCmdRef.current === cmdIdx) return
+    answeredCmdRef.current = cmdIdx
     const shouldDoIt = currentCmd.hasSimonSays
     if (doIt === shouldDoIt) {
       playSuccessChime()
@@ -682,7 +693,7 @@ export default function SimonSays({ sessionId, role, isLocked }: SimonSaysProps)
         write({ 'moduleState.ssGameOver': true, 'moduleState.ssIsPlaying': false })
       }
     }
-  }, [canInteract, currentCmd, gameOver, isPlaying, score, trapsAv, trapsHit, livesRem, write, showFeedback, showToast, clearAllTimeouts, playSuccessChime, playGentleRetryTone])
+  }, [canInteract, currentCmd, cmdIdx, gameOver, isPlaying, score, trapsAv, trapsHit, livesRem, write, showFeedback, showToast, clearAllTimeouts, playSuccessChime, playGentleRetryTone])
 
   // Keyboard handlers
   useEffect(() => {

@@ -7,6 +7,7 @@ import {
   loadModule, 
   preloadModule, 
   isModuleLoaded,
+  getLoadedModule,
   MODULE_METADATA, 
   MODULE_CATEGORIES,
   isSkillModule,
@@ -70,6 +71,47 @@ function ModuleErrorFallback({ moduleId, onRetry }: { moduleId: string; onRetry:
   )
 }
 
+/**
+ * Load the component for `moduleId`, and only ever hand back the component that
+ * belongs to the id asked for NOW.
+ *
+ * The previous version kept the last loaded component in state and swapped it
+ * when the next load resolved. Two live-session failures followed from that:
+ *   - While the next module's chunk downloaded, the PREVIOUS module stayed
+ *     mounted under the new id, its Firestore listener and timers still running
+ *     (N-Back's therapist timer kept ticking and writing after the therapist had
+ *     moved on).
+ *   - Loads were never cancelled, so a slow earlier load that resolved after a
+ *     later one replaced the module the therapist had actually launched, and the
+ *     two browsers could end up showing different activities.
+ */
+function useLoadedModule(moduleId: string | null) {
+  const [loaded, setLoaded] = useState<{ id: string; Component: React.ComponentType<any> } | null>(null)
+  const [failedId, setFailedId] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    if (!moduleId) return
+    let stale = false
+    setFailedId(null)
+    loadModule(moduleId).then((Component) => {
+      if (stale) return
+      if (Component) setLoaded({ id: moduleId, Component })
+      else setFailedId(moduleId)
+    })
+    return () => {
+      stale = true
+    }
+  }, [moduleId, attempt])
+
+  const cached = moduleId ? getLoadedModule(moduleId) : null
+  return {
+    Component: cached ?? (moduleId && loaded?.id === moduleId ? loaded.Component : null),
+    loadError: !!moduleId && failedId === moduleId,
+    retry: () => setAttempt((n) => n + 1),
+  }
+}
+
 export function ModuleContent({
   activeModule,
   sessionId,
@@ -77,45 +119,7 @@ export function ModuleContent({
   isLocked,
   isTherapist,
 }: ModuleContentProps) {
-  const [loadedModule, setLoadedModule] = useState<React.ComponentType<any> | null>(null)
-  const [loadError, setLoadError] = useState(false)
-  const loadAttempted = useRef<string | null>(null)
-
-  // Load module when activeModule changes
-  useEffect(() => {
-    if (!activeModule) {
-      setLoadedModule(null)
-      setLoadError(false)
-      loadAttempted.current = null
-      return
-    }
-
-    // Skip if already loaded
-    if (loadAttempted.current === activeModule && loadedModule) return
-
-    setLoadError(false)
-    loadAttempted.current = activeModule
-
-    loadModule(activeModule).then(Component => {
-      if (Component) {
-        setLoadedModule(() => Component)
-      } else {
-        setLoadError(true)
-      }
-    })
-  }, [activeModule])
-
-  const handleRetry = () => {
-    if (!activeModule) return
-    setLoadError(false)
-    loadModule(activeModule).then(Component => {
-      if (Component) {
-        setLoadedModule(() => Component)
-      } else {
-        setLoadError(true)
-      }
-    })
-  }
+  const { Component: loadedModule, loadError, retry: handleRetry } = useLoadedModule(activeModule)
 
   if (!activeModule) {
     const info = isTherapist ? 'Select a module below to begin' : 'Your therapist will choose an activity soon.'
@@ -145,6 +149,7 @@ export function ModuleContent({
   return (
     <Suspense fallback={<ModuleLoadingFallback moduleId={activeModule} />}>
       <DynamicModule
+        key={activeModule}
         sessionId={sessionId}
         role={role}
         isLocked={isLocked}
@@ -168,38 +173,21 @@ export function SkillModuleView({
   role: 'therapist' | 'client'
   isLocked: boolean
 }) {
-  if (!moduleId || !isSkillModule(moduleId)) return null
-
-  const [loadedModule, setLoadedModule] = useState<React.ComponentType<any> | null>(null)
-  const [loadError, setLoadError] = useState(false)
-  const loadAttempted = useRef<string | null>(null)
-
-  useEffect(() => {
-    if (!moduleId) return
-    if (loadAttempted.current === moduleId && loadedModule) return
-
-    setLoadError(false)
-    loadAttempted.current = moduleId
-
-    loadModule(moduleId).then(Component => {
-      if (Component) {
-        setLoadedModule(() => Component)
-      } else {
-        setLoadError(true)
-      }
-    })
-  }, [moduleId])
+  // Hooks first: returning before them changed the hook count between renders.
+  const skillId = moduleId && isSkillModule(moduleId) ? moduleId : null
+  const { Component: loadedModule, loadError, retry } = useLoadedModule(skillId)
+  if (!skillId) return null
 
   if (loadError) {
-    return <ModuleErrorFallback moduleId={moduleId} onRetry={() => {}} />
+    return <ModuleErrorFallback moduleId={skillId} onRetry={retry} />
   }
 
   if (!loadedModule) {
-    return <ModuleLoadingFallback moduleId={moduleId} />
+    return <ModuleLoadingFallback moduleId={skillId} />
   }
 
   const DynamicModule = loadedModule
-  return <DynamicModule sessionId={sessionId} role={role} isLocked={isLocked} />
+  return <DynamicModule key={skillId} sessionId={sessionId} role={role} isLocked={isLocked} />
 }
 
 // ============================================================================

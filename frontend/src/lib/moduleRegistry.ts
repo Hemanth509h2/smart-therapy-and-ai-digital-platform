@@ -133,6 +133,15 @@ export function preloadModule(moduleId: string): void {
 }
 
 /**
+ * The component for a module that has already finished loading, synchronously,
+ * so switching to a cached module renders it at once instead of flashing the
+ * loading state for a tick.
+ */
+export function getLoadedModule(moduleId: string): ComponentType<ModuleComponentProps> | null {
+  return moduleCache.get(moduleId) ?? null
+}
+
+/**
  * Check if module is already loaded
  */
 export function isModuleLoaded(moduleId: string): boolean {

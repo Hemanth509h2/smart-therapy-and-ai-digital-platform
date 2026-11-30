@@ -91,7 +91,10 @@ interface MazeModuleProps {
 export default function MazeModule({ sessionId, role, isLocked }: MazeModuleProps) {
   const { uid } = useAuthStore();
   const isTherapist = role === 'therapist';
-  const isInteractive = !isLocked;
+  // The lock restricts the CLIENT only, as in every other module. `!isLocked`
+  // alone also locked the therapist out, so with client controls locked the
+  // therapist could not move, reset, change difficulty or end the maze.
+  const isInteractive = isTherapist || !isLocked;
 
   const [difficulty, setDifficulty] = useState<Difficulty>('easy');
   const [state, setState] = useState<MazeState>({
