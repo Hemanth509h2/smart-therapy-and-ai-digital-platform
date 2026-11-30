@@ -67,10 +67,14 @@ export default function TalkingCalculatorModule({ sessionId, isLocked }: Talking
     setState(nextState);
     updateModuleState(sessionId, 'talking_calculator', nextState, uid || 'anonymous');
 
-    // Synthesis speech browser compatibility support
-    // Numbers and operators are read out in English.
+    // Numbers and operators are read out in English. staadVoice turns the
+    // operator keys into words ("*" → "times", "/" → "divided by", "-3" →
+    // "minus 3"); the display keeps the symbols. A floating-point result such as
+    // 0.30000000000000004 is rounded for speech only, so it is not read out as a
+    // string of seventeen digits.
+    const spokenText = nextSpeech.replace(/\d+\.\d{5,}/g, (num) => String(Number(Number(num).toFixed(4))));
     staadCancel();
-    staadSpeak({ text: nextSpeech, language: 'en-IN', type: 'feedback' });
+    staadSpeak({ text: spokenText, language: 'en-IN', type: 'feedback' });
   };
 
   return (

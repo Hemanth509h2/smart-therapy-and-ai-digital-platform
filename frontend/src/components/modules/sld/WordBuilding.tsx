@@ -137,6 +137,24 @@ const TE_ACCENT: Record<string, string> = {
   thunder: 'థండర్', support: 'సపోర్ట్',
 }
 
+/* The same idea for Hindi. A Hindi voice reads a Latin word through Hindi
+   letter-to-sound rules (or spells it), so the English word is written in
+   Devanagari as an Indian English speaker says it. Custom words have no entry
+   and are passed through as typed; staadVoice then reads them with the English
+   voice. */
+const HI_ACCENT: Record<string, string> = {
+  cat: 'कैट', dog: 'डॉग', hat: 'हैट', sun: 'सन', run: 'रन', big: 'बिग',
+  red: 'रेड', cup: 'कप', sit: 'सिट', hot: 'हॉट', man: 'मैन', bus: 'बस',
+  fog: 'फ़ॉग', pen: 'पेन', web: 'वेब', zip: 'ज़िप', jam: 'जैम', mud: 'मड',
+  leg: 'लेग', fin: 'फ़िन',
+  apple: 'ऐपल', chair: 'चेयर', bread: 'ब्रेड', cloud: 'क्लाउड', flame: 'फ़्लेम',
+  grass: 'ग्रास', plant: 'प्लांट', tiger: 'टाइगर', stone: 'स्टोन', crown: 'क्राउन',
+  shelf: 'शेल्फ़', train: 'ट्रेन', globe: 'ग्लोब', stamp: 'स्टैम्प',
+  captain: 'कैप्टन', explore: 'एक्सप्लोर', blanket: 'ब्लैंकेट', freedom: 'फ़्रीडम',
+  justice: 'जस्टिस', dolphin: 'डॉल्फ़िन', journey: 'जर्नी', primary: 'प्राइमरी',
+  thunder: 'थंडर', support: 'सपोर्ट',
+}
+
 /* Everything else this module says, in each supported language. */
 const LINES: Record<VoiceLanguage, { start: string; tryAgain: string; finished: string }> = {
   'en-IN': {
@@ -146,7 +164,8 @@ const LINES: Record<VoiceLanguage, { start: string; tryAgain: string; finished: 
   },
   'hi-IN': {
     start: 'चलो शब्द बनाते हैं!',
-    tryAgain: 'बिलकुल नहीं। फिर से कोशिश करो!',
+    // "Not quite" — the earlier 'बिलकुल नहीं' means "absolutely not".
+    tryAgain: 'लगभग सही। फिर से कोशिश करो!',
     finished: 'शाबाश! तुमने सारे शब्द पूरे कर लिए!',
   },
   'te-IN': {
@@ -444,8 +463,10 @@ export default function WordBuilding({ sessionId, role, isLocked }: WordBuilding
       })
       return
     }
+    // The Hindi meaning, then the English word in a Hindi accent.
+    const spoken = HI_ACCENT[key] ?? word
     staadSpeak({
-      text: translated ? `${translated}, ${word}` : word,
+      text: translated && translated !== spoken ? `${translated}, ${spoken}` : spoken,
       language: lang,
       type: 'instruction',
     })

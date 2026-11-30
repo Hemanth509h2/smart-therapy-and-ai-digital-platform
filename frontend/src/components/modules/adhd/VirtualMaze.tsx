@@ -5,7 +5,7 @@ import { doc, onSnapshot, updateDoc } from 'firebase/firestore'
 import { Leaf, Waves, Moon, Timer, Box, Ban, Footprints, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Lock, RotateCcw, Square, Route } from 'lucide-react';
 import { db } from '@/lib/firestore'
 import { logModuleEvent } from '@/lib/sessionEvents'
-import { staadPraise, staadSpeak } from '@/lib/voice/staadVoice'
+import { staadPraise, staadSpeak, type VoiceLanguage } from '@/lib/voice/staadVoice'
 import { useVoiceLanguage } from '@/lib/voice/useVoiceLanguage'
 
 interface VirtualMazeProps {
@@ -21,6 +21,19 @@ type Direction = 'up' | 'down' | 'left' | 'right'
 interface Pos {
   row: number
   col: number
+}
+
+/* Spoken when the exit is reached by a longer route. Written per language so a
+   Hindi/Telugu session is not handed an English sentence to read through Hindi
+   or Telugu pronunciation rules. */
+function extraMovesLine(lang: VoiceLanguage, extra: number): string {
+  if (lang === 'hi-IN') {
+    return `तुमने रास्ता ढूँढ लिया, ${extra} ज़्यादा ${extra === 1 ? 'चाल' : 'चालों'} के साथ। क्या तुम सबसे छोटा रास्ता ढूँढ सकते हो?`
+  }
+  if (lang === 'te-IN') {
+    return `నువ్వు దారి కనుగొన్నావు, ${extra} అదనపు ${extra === 1 ? 'అడుగుతో' : 'అడుగులతో'}. అతి చిన్న దారి కనుగొనగలవా?`
+  }
+  return `You found the way out, with ${extra} extra move${extra === 1 ? '' : 's'}. Can you find the shortest path?`
 }
 
 const DIFFICULTY_MAP: Record<Difficulty, number> = {
@@ -414,7 +427,7 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
         staadPraise(voiceLangRef.current, 'Amazing! You found the shortest way out!')
       } else {
         staadSpeak({
-          text: `You found the way out, with ${extra} extra move${extra === 1 ? '' : 's'}. Can you find the shortest path?`,
+          text: extraMovesLine(voiceLangRef.current, extra),
           language: voiceLangRef.current,
           type: 'feedback',
         })

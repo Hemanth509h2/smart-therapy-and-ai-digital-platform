@@ -183,9 +183,13 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
   const speakStep = useCallback((n: number, text = thought) => {
     const lang = voiceLangRef.current
     const line = VOICE_LINES[lang].steps[n] ?? ''
-    // Steps 1 and 2 are about the thought itself, so it's read after the prompt.
-    const withThought = n <= 1 && text ? `${line} ${text}` : line
-    staadSpeak({ text: withThought, language: lang, type: 'instruction' })
+    staadSpeak({ text: line, language: lang, type: 'instruction' })
+    // Steps 1 and 2 are about the thought itself, so it's read after the prompt
+    // as its own line (queued behind it). The thought is typed by the therapist
+    // and is often English in a Hindi/Telugu session; spoken separately,
+    // staadVoice gives it the voice for its own script instead of having the
+    // Hindi/Telugu voice mispronounce it as part of one mixed sentence.
+    if (n <= 1 && text) staadSpeak({ text, language: lang, type: 'instruction' })
   }, [thought])
 
   const spokenStepRef = useRef<number | null>(null)

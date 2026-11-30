@@ -15,6 +15,7 @@ import {
   staadCancel,
   randomPraise,
   getVoiceDiagnostics,
+  normaliseForSpeech,
   PRAISE_PHRASES,
   type VoiceLanguage,
 } from '@/lib/voice/staadVoice'
@@ -22,6 +23,24 @@ import WordBuilding from '@/components/modules/sld/WordBuilding'
 import DragDropSorting from '@/components/modules/id/DragDropSorting'
 
 const LANGS: VoiceLanguage[] = ['en-IN', 'hi-IN', 'te-IN']
+
+/* Lines that browser voices used to misread, as the modules pass them. The
+   table shows what staadSpeak() actually sends to the engine after
+   normaliseForSpeech(), with a button to hear it. */
+const PRONUNCIATION_SAMPLES: { text: string; language: VoiceLanguage; note: string }[] = [
+  { text: 'A', language: 'en-IN', note: 'Drag & Drop letter tile' },
+  { text: 'a', language: 'en-IN', note: 'lone lowercase letter (was "uh")' },
+  { text: '*', language: 'en-IN', note: 'calculator key' },
+  { text: '/', language: 'en-IN', note: 'calculator key' },
+  { text: 'Equals -3', language: 'en-IN', note: 'calculator result' },
+  { text: '12 ÷ 4 = 3', language: 'en-IN', note: 'maths symbols' },
+  { text: '⭐⭐ Great job!', language: 'en-IN', note: 'emoji in text' },
+  { text: 'GREAT JOB', language: 'en-IN', note: 'all caps' },
+  { text: 'c-a-t', language: 'en-IN', note: 'spelled word' },
+  { text: 'Say: "I am having the thought that…"', language: 'en-IN', note: 'quotes + ellipsis' },
+  { text: 'You found the way out', language: 'hi-IN', note: 'English line in a Hindi session (routed to English voice)' },
+  { text: 'బాగా చేసావు!', language: 'te-IN', note: 'Telugu (transliterated if only a Hindi voice exists)' },
+]
 
 export default function VoiceDiagnosticsPage() {
   if (process.env.NODE_ENV === 'production') notFound()
@@ -130,6 +149,35 @@ export default function VoiceDiagnosticsPage() {
               </tr>
             )
           })}
+        </tbody>
+      </table>
+
+      <h2 style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>Pronunciation check</h2>
+      <table style={{ borderCollapse: 'collapse', width: '100%', maxWidth: 900, marginBottom: 28 }}>
+        <thead>
+          <tr style={{ textAlign: 'left', background: '#f3f5f8' }}>
+            <th style={cell}>Module text</th>
+            <th style={cell}>Sent to the voice</th>
+            <th style={cell}>Case</th>
+            <th style={cell}>Test</th>
+          </tr>
+        </thead>
+        <tbody>
+          {PRONUNCIATION_SAMPLES.map(({ text, language, note }) => (
+            <tr key={`${language}-${text}`}>
+              <td style={{ ...cell, fontFamily: 'monospace' }}>{text}</td>
+              <td style={{ ...cell, fontFamily: 'monospace', fontWeight: 600 }}>{normaliseForSpeech(text, language)}</td>
+              <td style={{ ...cell, color: '#6b7280' }}>{language} · {note}</td>
+              <td style={cell}>
+                <button
+                  onClick={() => { staadCancel(); staadSpeak({ text, language, type: 'instruction' }) }}
+                  style={{ padding: '5px 10px', borderRadius: 8, border: '1px solid #e7eaef', background: '#f3f5f8', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
+                >
+                  Speak
+                </button>
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
 
