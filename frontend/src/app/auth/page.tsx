@@ -91,8 +91,16 @@ function AuthForm() {
     if (inviteToken) router.replace(`/join/${encodeURIComponent(inviteToken)}`);
   }, [inviteToken, router]);
 
+  // Firebase's own default minimum is 6; ask for 8 here. The real policy is
+  // the password policy set in the Firebase console (Authentication > Settings).
+  const MIN_PASSWORD = 8;
+
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isLogin && password.length < MIN_PASSWORD) {
+      toast(`Choose a password with at least ${MIN_PASSWORD} characters.`, 'error');
+      return;
+    }
     setLoading(true);
 
     // Redirect happens in the uid effect above once Firebase reports the user.
@@ -104,6 +112,36 @@ function AuthForm() {
       }
     } catch (err) {
       toast(authErrorMessage(err, isLogin ? 'sign you in' : 'create your account'), 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // The backend emails a single-use reset link (through STAAD's own mail) to
+  // the website's /reset-password page; it expires after about an hour. The
+  // same message is shown whether or not an account exists, so the form can't
+  // be used to find out which emails are registered.
+  const handleForgotPassword = async () => {
+    const target = email.trim();
+    if (!target) {
+      toast('Enter your email above, then choose "Forgot password?" again.', 'info');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await apiFetch('/api/auth/password-reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: target }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || "We couldn't send the reset email. Please try again, or contact support.", 'error');
+        return;
+      }
+      toast(`If an account exists for ${target}, we’ve emailed a link to reset the password. It expires in about an hour.`, 'success');
+    } catch {
+      toast('No internet connection. Check your connection and try again.', 'error');
     } finally {
       setLoading(false);
     }
@@ -227,11 +265,30 @@ function AuthForm() {
                 value={password} 
                 onChange={(e) => setPassword(e.target.value)} 
                 required 
+                minLength={isLogin ? undefined : MIN_PASSWORD}
+                autoComplete={isLogin ? 'current-password' : 'new-password'}
+                aria-describedby={isLogin ? undefined : 'password-hint'}
                 className="rounded-xl border focus-visible:ring-[var(--sage)]/40"
                 style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
               />
+              {isLogin ? (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleForgotPassword}
+                    disabled={loading}
+                    className="text-xs font-semibold hover:underline"
+                    style={{ color: 'var(--sage)' }}
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+              ) : (
+                <p id="password-hint" className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+                  At least {MIN_PASSWORD} characters.
+                </p>
+              )}
             </div>
-            
 
             <Button 
               type="submit" 
@@ -307,6 +364,10 @@ function AuthForm() {
               {' · '}
               <a href="/terms" target="_blank" rel="noopener" className="font-semibold hover:underline" style={{ color: 'var(--sage)' }}>
                 Terms &amp; Conditions
+              </a>
+              {' · '}
+              <a href="/privacy#contact" target="_blank" rel="noopener" className="font-semibold hover:underline" style={{ color: 'var(--sage)' }}>
+                Grievances
               </a>
             </p>
           </div>

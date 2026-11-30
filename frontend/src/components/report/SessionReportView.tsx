@@ -6,7 +6,7 @@ import type { ReportStats } from '@/lib/report/stats'
 import { toast } from '@/components/practice/ui'
 
 // The session report is stored as a small, controlled Markdown subset produced
-// by the LLM (see src/lib/report/generate.ts): "## Section" headings, "-" /
+// by the LLM (see backend-express/src/lib/reports/generate.ts and ai/report): "## Section" headings, "-" /
 // "1." lists, and **bold** inline. We render that to a branded, read-friendly
 // document — both on screen and in a print/PDF window — without pulling in a
 // heavy markdown or PDF dependency.
@@ -29,7 +29,7 @@ function inline(text: string): string {
 
 // Convert the controlled Markdown subset into HTML. Shared by the on-screen
 // view and the print window so they always match.
-export function reportMarkdownToHtml(md: string): string {
+function reportMarkdownToHtml(md: string): string {
   const lines = (md || '').replace(/\r\n/g, '\n').split('\n')
   const out: string[] = []
   let listType: 'ul' | 'ol' | null = null
@@ -76,7 +76,7 @@ export function reportMarkdownToHtml(md: string): string {
   return out.join('\n')
 }
 
-export interface ReportMeta {
+interface ReportMeta {
   clientName?: string
   dateLabel?: string
   sessionLabel?: string
@@ -175,7 +175,7 @@ export default function SessionReportView({
 // Opens a clean, branded print window for the report and triggers the browser's
 // print dialog (which can "Save as PDF"). Self-contained so it never prints the
 // surrounding app chrome.
-export function printSessionReport(
+function printSessionReport(
   content: string,
   meta?: ReportMeta,
   stats?: ReportStats | null

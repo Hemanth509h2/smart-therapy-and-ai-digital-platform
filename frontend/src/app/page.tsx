@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useNow, usePracticeData, useTherapistGuard } from '@/hooks/usePracticeData';
@@ -20,6 +20,7 @@ import {
 import { IconArrowRightXs, IconCalendarPlus, IconModules, IconPlus, IconSchTile, IconStatA, IconStatB, IconStatE, IconStatF, IconTrendUp, IconUserPlus } from '@/components/staad/icons';
 import { AddClientDialog, BookSessionDialog, StartSessionDialog } from '@/components/practice/dialogs';
 import { useSessionActions } from '@/components/practice/useSessionActions';
+import { SessionFeedbackDialog } from '@/components/practice/SessionFeedbackDialog';
 import {
   SESSION_KIND,
   byStartAsc,
@@ -66,13 +67,27 @@ export default function DashboardPage() {
   useTherapistGuard();
   const { profile } = useAuthStore();
   const now = useNow(30_000);
-  const { sessions, bookings, clients, loading, error, refresh } = usePracticeData();
+  const { sessions, bookings, clients, ready, error, refresh } = usePracticeData();
+  // Each section shows as soon as the data it needs has arrived.
+  const statsReady = ready.sessions && ready.clients;
+  const scheduleReady = ready.sessions && ready.bookings;
+  const focusReady = scheduleReady && ready.clients;
   useErrorToast(error, refresh);
   const actions = useSessionActions(refresh);
 
   const [addOpen, setAddOpen] = useState(false);
   const [book, setBook] = useState<{ open: boolean; clientId?: string }>({ open: false });
   const [start, setStart] = useState<{ open: boolean; clientId?: string }>({ open: false });
+  // Set by the session room after the therapist ends a call (/?feedback=<id>).
+  const [feedbackFor, setFeedbackFor] = useState<string | null>(null);
+
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('feedback');
+    if (!id) return;
+    setFeedbackFor(id);
+    // Drop it from the address, so a reload doesn't ask again.
+    window.history.replaceState(null, '', window.location.pathname);
+  }, []);
 
   const live = useMemo(() => {
     const active = sessions.filter((s) => s.status !== 'CANCELLED');
@@ -183,7 +198,7 @@ export default function DashboardPage() {
       </div>
 
       <div className="stats">
-        {loading ? (
+        {!statsReady ? (
           <>
             <SkeletonCard />
             <SkeletonCard />
@@ -258,7 +273,7 @@ export default function DashboardPage() {
               sub="Your appointments for today"
               link={{ href: '/schedule', label: 'View Full Schedule' }}
             >
-              {loading ? (
+              {!scheduleReady ? (
                 <SkeletonCard height={300} />
               ) : live.featured ? (
                 <SessionCard
@@ -289,7 +304,7 @@ export default function DashboardPage() {
             </Section>
 
             <Section title="Next Session">
-              {loading ? (
+              {!scheduleReady ? (
                 <SkeletonCard height={300} />
               ) : live.next ? (
                 <NextSession
@@ -349,7 +364,7 @@ export default function DashboardPage() {
             </Link>
           </div>
 
-          {loading ? (
+          {!focusReady ? (
             <div style={{ marginTop: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
               <SkeletonCard height={120} />
               <SkeletonCard height={120} />
@@ -408,6 +423,7 @@ export default function DashboardPage() {
         }}
       />
       {actions.dialogs}
+      <SessionFeedbackDialog sessionId={feedbackFor} onClose={() => setFeedbackFor(null)} />
     </StaadShell>
   );
 }

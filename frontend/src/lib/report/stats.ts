@@ -13,7 +13,7 @@
 // than drawing an empty chart.
 
 import { moduleName } from '@/lib/modules'
-import type { ReportInputs } from './session-data'
+import type { ReportInputs } from './types'
 
 export interface TalkStats {
   captured: boolean
@@ -76,7 +76,7 @@ function compress(buckets: TimelineBucket[], maxBuckets = 20): TimelineBucket[] 
   return out
 }
 
-export function computeReportStats(inputs: ReportInputs): ReportStats {
+function computeReportStats(inputs: ReportInputs): ReportStats {
   const { transcript, moduleEvents, therapistNotes } = inputs
 
   let therapistLines = 0

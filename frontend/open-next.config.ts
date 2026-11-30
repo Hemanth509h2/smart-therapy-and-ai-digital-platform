@@ -1,5 +1,5 @@
 // OpenNext adapter config for deploying to Cloudflare Workers.
-// Pinned to @opennextjs/cloudflare 1.15.1: the last release supporting Next 14.
+// @opennextjs/cloudflare 1.20.x, which supports Next 16 (>=16.4.5).
 import { defineCloudflareConfig } from "@opennextjs/cloudflare/config";
 
 export default defineCloudflareConfig();
