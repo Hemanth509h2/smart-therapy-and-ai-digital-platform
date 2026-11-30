@@ -226,6 +226,18 @@
   --focus-ring: #93c5fd;
 }
 
+/* ---- Page canvas ------------------------------------------------------- */
+/* What shows when the page is scrolled past its top or bottom (overscroll
+   bounce) is the <body> background, not the shell's. On STAAD pages, match it
+   to the shell (--bg) in both themes, so dark mode no longer reveals a cream
+   band above the page. Keyed on the shell itself (.staad-ui.app), not on
+   dialogs that portal a .staad-ui into other pages. */
+html:has(.staad-ui.app) body { background: #e6e6e4; }
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]):has(.staad-ui.app) body { background: #0e0e0e; }
+}
+html[data-theme="dark"]:has(.staad-ui.app) body { background: #0e0e0e; }
+
 /* ---- Dialogs & drawers ------------------------------------------------- */
 /* The dialogs (Add Client, Book Session, Notes…) were built against the older
    `ds-*` system, so they arrived in the old cream/clay palette and squared-off

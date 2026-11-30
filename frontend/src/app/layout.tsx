@@ -53,7 +53,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className="bg-[#f6f0e3]">
+      <body>
         <ThemeProvider>
           <AuthProvider>
             {/* The sidebar's Refresh button remounts the page from here. */}
