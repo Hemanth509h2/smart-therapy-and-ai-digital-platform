@@ -28,6 +28,7 @@ import {
   type PracticeSession,
 } from '@/lib/practice';
 import { apiFetch } from '@/lib/api';
+import { usePracticeData } from '@/hooks/usePracticeData';
 import { apiErrorMessage, caughtErrorMessage } from '@/lib/apiError';
 import { whatsappLink } from '@/lib/whatsapp';
 import { MODULE_CATEGORIES, resolveAllowedModuleIds } from '@/lib/modules';
@@ -204,6 +205,8 @@ export function StartSessionDialog({
 }) {
   const router = useRouter();
   const { profile } = useAuthStore();
+  // Re-syncs the shared sessions (dashboard, schedule) after ending one here.
+  const { refresh: refreshPractice } = usePracticeData();
   const [clientId, setClientId] = useState('');
   const [starting, setStarting] = useState(false);
   const [patientLink, setPatientLink] = useState<string | null>(null);
@@ -290,6 +293,8 @@ export function StartSessionDialog({
       if (!res.ok) throw new Error(await apiErrorMessage(res, 'end the session'));
       setEndedIds((prev) => new Set(prev).add(id));
       if (pickedSession === id) setPickedSession('');
+      // So Today's Schedule and the schedule stop showing it as live.
+      refreshPractice().catch(() => {});
       toast("Session ended. Its patient link no longer works.");
     } catch (e) {
       toast(caughtErrorMessage(e, 'end the session'), 'error');

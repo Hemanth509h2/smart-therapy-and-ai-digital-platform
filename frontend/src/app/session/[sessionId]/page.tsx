@@ -49,6 +49,7 @@ import StaadWhiteboard from '@/components/session/StaadWhiteboard';
 import ModuleStage from '@/components/session/ModuleStage';
 import { ModuleContent } from '@/components/GlassModulePanel';
 import { apiFetch } from '@/lib/api';
+import { clearPracticeData } from '@/hooks/usePracticeData';
 import ErrorScreen from '@/components/ErrorScreen';
 import { toast } from '@/components/practice/ui';
 import { apiErrorMessage, caughtErrorMessage } from '@/lib/apiError';
@@ -759,6 +760,11 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   };
 
   const handleLeaveSession = () => {
+    // The dashboard, schedule and client pages keep a shared copy of the
+    // sessions (usePracticeData, fresh for 60s). It still holds this session as
+    // upcoming/live; drop it so the next page loads the ended state instead of
+    // showing the session under Today's Schedule.
+    clearPracticeData();
     // Leave FIRST, clean up in the background. Every call below is
     // fire-and-forget: on slow/offline networks awaiting them can hang for a
     // long time (Firestore queues writes while offline; the PATCH hits Prisma

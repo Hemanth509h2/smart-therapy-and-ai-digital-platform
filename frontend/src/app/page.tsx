@@ -101,12 +101,13 @@ export default function DashboardPage() {
       .filter((s) => ['upcoming', 'live'].includes(sessionState(s, now, sessionDuration(s, bookings))))
       .sort(byStartAsc);
 
+    // Only a session that is live now or still to come today. Ended ones
+    // (notes are under Pending Notes / the client's page) and ones whose slot
+    // has passed without starting ("missed", see the schedule) aren't shown,
+    // so the card moves on as soon as a session is over.
     const featured =
       today.find((s) => sessionState(s, now, sessionDuration(s, bookings)) === 'live') ??
-      today.filter((s) => sessionState(s, now, sessionDuration(s, bookings)) === 'upcoming').sort(byStartAsc)[0] ??
-      // A finished session has nothing left to do here; its notes are under
-      // Pending Notes / the client's page.
-      today.filter((s) => s.status !== 'COMPLETED').sort(byStartAsc)[0];
+      today.filter((s) => sessionState(s, now, sessionDuration(s, bookings)) === 'upcoming').sort(byStartAsc)[0];
 
     const focus = clients
       .map((c) => ({ c, f: clientFocus(c, sessions, bookings, now) }))
@@ -290,7 +291,7 @@ export default function DashboardPage() {
                   title={live.today.length ? 'All done for today' : 'No sessions today'}
                   body={
                     live.today.length
-                      ? "Today's sessions are complete. New appointments for today will appear here."
+                      ? 'Nothing else is scheduled for today. New appointments for today will appear here.'
                       : 'When you book an appointment for today it will appear here.'
                   }
                   notch={<NotchLink href="/schedule" label="Book appointment" />}
