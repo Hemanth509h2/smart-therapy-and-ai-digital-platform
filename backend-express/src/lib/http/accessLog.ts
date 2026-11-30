@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { prisma } from '@/lib/core/db';
+import { background } from '@/lib/core/runtime';
 import { safeErrorSummary } from '@/lib/http/apiError';
 
 // Security access log (DPDP Rules 2025, rule 6): who called which API route,
@@ -54,7 +55,8 @@ export function accessLog(req: Request, res: Response, next: NextFunction) {
       if (recent.size > MAX_REMEMBERED) recent.clear();
     }
 
-    prisma.accessLog
+    // Runs after the response: background() keeps it alive on Workers.
+    background(prisma.accessLog
       .create({
         data: {
           uid: uid.slice(0, 128),
@@ -66,7 +68,7 @@ export function accessLog(req: Request, res: Response, next: NextFunction) {
           userAgent: clip(req.get('user-agent'), 300),
         },
       })
-      .catch((e) => console.error('[access-log] could not record:', safeErrorSummary(e)));
+      .catch((e) => console.error('[access-log] could not record:', safeErrorSummary(e))));
   });
   next();
 }
