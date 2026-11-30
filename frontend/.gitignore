@@ -37,3 +37,8 @@ next-env.d.ts
 
 # Generated MediaPipe assets (created by `npm run setup:mediapipe`)
 public/mediapipe/
+
+# OpenNext / Cloudflare
+.open-next
+.wrangler
+.dev.vars*

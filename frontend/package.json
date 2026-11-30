@@ -55,6 +55,7 @@
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.2",
+    "@opennextjs/cloudflare": "1.15.1",
     "@types/node": "^20.19.41",
     "@types/nodemailer": "^8.0.1",
     "@types/pdf-parse": "^1.1.5",
@@ -72,7 +73,8 @@
     "tailwindcss": "^3.4.1",
     "tsx": "^4.22.4",
     "typescript": "^5",
-    "vitest": "^4.1.7"
+    "vitest": "^4.1.7",
+    "wrangler": "^4.169.1"
   },
   "allowScripts": {
     "@firebase/util@1.15.1": true,
