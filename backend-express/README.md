@@ -21,7 +21,10 @@ same environment variables as `.env`. `vercel.json` sets `framework: null`, so
 Vercel does not treat it as a Next.js app (the "No Next.js version detected"
 error), runs `npm run build`, and sends every request to `api/index.js`, which
 serves the compiled Express app from `dist/`. `public/` is an intentionally
-empty output directory.
+empty output directory. Set `ALLOWED_ORIGINS` in Vercel to the comma-separated
+browser frontend origins, including `https://staad.hemanth-d58.workers.dev`.
+The local `.env` file is not deployed to Vercel; redeploy after changing this
+environment variable.
 
 ## Layout
 

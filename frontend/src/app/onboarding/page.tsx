@@ -3,6 +3,8 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { signOut } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -29,6 +31,24 @@ function OnboardingForm() {
   const [marketingOptIn, setMarketingOptIn] = useState(false);
 
   const [loading, setLoading] = useState(false);
+  // Shown under the phone field (not just a toast) when the number is
+  // rejected, e.g. it already belongs to another account.
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+
+  // Every page sends a signed-in account without a profile back here, so
+  // signing out is the only way to switch to a different email or account.
+  const handleSignOut = async () => {
+    setSigningOut(true);
+    try {
+      await signOut(auth);
+    } catch {
+      toast('Could not sign out. Please try again.', 'error');
+      setSigningOut(false);
+      return;
+    }
+    router.replace('/auth');
+  };
 
   // Patients don't have accounts any more: an old invite link goes to the guest join page.
   useEffect(() => {
@@ -48,6 +68,7 @@ function OnboardingForm() {
       return;
     }
     setLoading(true);
+    setPhoneError(null);
 
     const specialty = specialtyInput.split(',').map(s => s.trim()).filter(s => s.length > 0);
 
@@ -69,7 +90,16 @@ function OnboardingForm() {
         }),
       });
 
-      if (!response.ok) throw new Error(await apiErrorMessage(response, 'save your profile details'));
+      if (!response.ok) {
+        const message = await apiErrorMessage(response, 'save your profile details');
+        // 409 = phone number already registered; 400 = invalid number.
+        if (response.status === 409 || /phone/i.test(message)) {
+          setPhoneError(message);
+          document.getElementById('phone')?.focus();
+          return;
+        }
+        throw new Error(message);
+      }
 
       const data = await response.json();
       setRoleAndProfile('THERAPIST', data.profile);
@@ -134,7 +164,17 @@ function OnboardingForm() {
                   style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
                 />
                 <p id="email-hint" className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-                  You sign in with this email. To use a different one, sign out and create the account with that email.
+                  You sign in with this email. To use a different one,{' '}
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    disabled={signingOut}
+                    className="font-semibold underline disabled:opacity-60"
+                    style={{ color: 'var(--sage)' }}
+                  >
+                    sign out
+                  </button>{' '}
+                  and create the account with that email.
                 </p>
               </div>
               <div className="space-y-1">
@@ -143,12 +183,22 @@ function OnboardingForm() {
                   id="phone"
                   type="tel"
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => {
+                    setPhone(e.target.value);
+                    setPhoneError(null);
+                  }}
                   placeholder="+91 98765 43210"
                   required
+                  aria-invalid={phoneError ? true : undefined}
+                  aria-describedby={phoneError ? 'phone-error' : undefined}
                   className="rounded-xl border"
-                  style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
+                  style={{ background: 'var(--glass-bg)', borderColor: phoneError ? '#dc2626' : 'var(--glass-border)', color: 'var(--ink)' }}
                 />
+                {phoneError && (
+                  <p id="phone-error" role="alert" className="text-sm font-medium" style={{ color: '#dc2626' }}>
+                    {phoneError} If this is your number, sign in with the account that already uses it.
+                  </p>
+                )}
               </div>
               <div className="space-y-1">
                 <Label htmlFor="specialty" className="font-medium" style={{ color: 'var(--ink-muted)' }}>Specialties (comma-separated)</Label>
@@ -209,6 +259,16 @@ function OnboardingForm() {
               style={{ background: 'var(--sage)', color: '#fff', border: 'none' }}
             >
               {loading ? 'Setting up account...' : 'Save Profile'}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={handleSignOut}
+              disabled={signingOut || loading}
+              className="w-full rounded-xl font-medium"
+              style={{ color: 'var(--ink-muted)' }}
+            >
+              {signingOut ? 'Signing out...' : 'Sign out and use a different account'}
             </Button>
           </form>
         </CardContent>
