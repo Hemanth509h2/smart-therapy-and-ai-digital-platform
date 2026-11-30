@@ -188,7 +188,7 @@ function ModulesInner() {
           <h1 className="phead__title">{isTherapist ? 'Modules' : 'Activities & Games'}</h1>
           <p className="phead__lead">
             {isTherapist
-              ? 'Activities you can run live with a client in the session room, or preview in 3D.'
+              ? 'Open any module on its own to preview it or use it with a client in person, or run it live in a session.'
               : 'Interactive 3D games and exercises to build communication, focus, and life skills.'}
           </p>
         </div>
@@ -244,7 +244,10 @@ function ModulesInner() {
                       onClick={() =>
                         locked
                           ? toast('That module is not enabled for your account yet.', 'error')
-                          : setLaunch({ id: m.id, name: m.name })
+                          : isTherapist
+                            // Opens the module on its own, no session needed.
+                            ? router.push(`/modules/try/${m.id}`)
+                            : setLaunch({ id: m.id, name: m.name })
                       }
                     >
                       <IconArrowRightXs />
@@ -272,6 +275,17 @@ function ModulesInner() {
                       <Badge tone="green">Featured</Badge>
                     ) : (
                       <span>{m.focus}</span>
+                    )}
+                    {isTherapist && !locked && (
+                      <button
+                        type="button"
+                        className="as-button"
+                        aria-label={`Start a session with ${m.name}`}
+                        onClick={() => setLaunch({ id: m.id, name: m.name })}
+                        style={{ fontSize: 11.5, fontWeight: 700, textDecoration: 'underline' }}
+                      >
+                        Use in session
+                      </button>
                     )}
                     <button
                       type="button"

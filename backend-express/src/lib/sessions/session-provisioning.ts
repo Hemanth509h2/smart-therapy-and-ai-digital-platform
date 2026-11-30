@@ -131,12 +131,14 @@ export async function provisionSessionDocs(
 }
 
 /**
- * An admin's private "Try module" room: a liveSessions doc only this admin may
- * use, with no Postgres session behind it. Reset on every call so each try
- * starts from a clean module state. Returns the room's id.
+ * A private "open a module on its own" room: a liveSessions doc only this user
+ * may use, with no Postgres session behind it. Admins use it to try modules
+ * ('admin'), therapists to preview a module or run it with a client in person
+ * ('therapist'). Reset on every call so each opening starts from a clean
+ * module state. Returns the room's id.
  */
-export async function provisionPreviewRoom(uid: string): Promise<string> {
-  const sessionId = `admin-preview-${uid}`
+export async function provisionPreviewRoom(uid: string, kind: 'admin' | 'therapist' = 'admin'): Promise<string> {
+  const sessionId = `${kind}-preview-${uid}`
   const db = adminDb()
   await db.collection('liveSessions').doc(sessionId).set({
     sessionId,
