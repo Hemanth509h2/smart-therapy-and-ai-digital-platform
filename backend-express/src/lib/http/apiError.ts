@@ -1,4 +1,5 @@
 import { reply } from '@/lib/http/reply';
+import { currentRequestId } from '@/lib/http/requestId';
 
 /**
  * An error whose message is safe to show to the API caller (validation and
@@ -74,9 +75,14 @@ export function safeErrorSummary(err: unknown): Record<string, unknown> {
   return summary;
 }
 
-/** Logs an unexpected error under a short context label, without sensitive detail. */
-export function logError(context: string, err: unknown) {
-  console.error(`[${context}]`, safeErrorSummary(err));
+/**
+ * Logs an unexpected error under a short context label, without sensitive
+ * detail. Inside a request the request id is added (see requestId.ts), or
+ * `requestId` when the caller passes it.
+ */
+export function logError(context: string, err: unknown, requestId = currentRequestId()) {
+  const summary = safeErrorSummary(err);
+  console.error(`[${context}]`, requestId ? { requestId, ...summary } : summary);
 }
 
 /**
@@ -89,13 +95,15 @@ export function logError(context: string, err: unknown) {
 export function errorResponse(
   err: unknown,
   context: string,
-  fallbackMessage = 'Something went wrong on our side. Please try again, and contact support if it keeps happening.'
+  fallbackMessage = 'Something went wrong on our side. Please try again, and contact support if it keeps happening.',
+  requestId?: string
 ) {
   if (err instanceof PublicError) {
     return reply({ error: err.message }, err.status);
   }
 
-  logError(context, err);
+  const rid = requestId ?? currentRequestId();
+  logError(context, err, rid);
 
   let status = 500;
   let error = fallbackMessage;
@@ -114,6 +122,8 @@ export function errorResponse(
   }
 
   const body: Record<string, unknown> = { error };
+  // Lets support match a user's report to the server log line.
+  if (rid) body.requestId = rid;
   if (!isProduction() && typeof e.message === 'string') body.detail = e.message;
   return reply(body, status);
 }

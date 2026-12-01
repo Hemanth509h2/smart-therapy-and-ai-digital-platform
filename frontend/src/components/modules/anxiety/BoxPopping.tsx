@@ -23,7 +23,7 @@ interface BoxPoppingProps {
 const BP_BG = (file: string) => `/assets/modules/Background/${encodeURIComponent(file)}`
 
 
-const BP_SCENE = BP_BG('worry balloon popping.png')
+const BP_SCENE = BP_BG('worry balloon popping.webp')
 
 const POP_SFX = `/assets/modules/${encodeURIComponent('Anxiety and depression')}/${encodeURIComponent('Balloon popping and bubble pop')}/bubble_pop.wav`
 

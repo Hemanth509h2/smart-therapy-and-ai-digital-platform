@@ -11,7 +11,8 @@ import { db } from '@/lib/firestore'
  *
  * WHY A SUBCOLLECTION, not an array field on the session doc:
  * the rest of Staad keeps time-series data in arrays on `sessions/{id}`
- * (`transcript`, `moduleEvents`, `therapistNotes`) via `arrayUnion`. That
+ * (`transcript`, `moduleEvents`; `therapistNotes` on its private/clinical
+ * subdocument) via `arrayUnion`. That
  * pattern does not extend here. Attention samples land every 5-10s for the
  * whole session, and `arrayUnion` rewrites the ENTIRE document on every write
  * — cost and contention grow with session length, and Firestore's 1MB
@@ -28,13 +29,6 @@ import { db } from '@/lib/firestore'
 
 type SessionLogEntryType = 'transcript' | 'attention'
 
-interface SessionLogEntry {
-  /** Server-assigned; the ordering key for interleaving. */
-  timestamp: unknown
-  type: SessionLogEntryType
-  /** string for `transcript`, whole number 0-100 for `attention`. */
-  value: string | number
-}
 
 /**
  * Append one attention score to the diary.

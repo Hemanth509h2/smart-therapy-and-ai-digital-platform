@@ -4,15 +4,40 @@ import { apiRouter } from '@/routes';
 import { errorResponse } from '@/lib/http/apiError';
 import { logPath, send } from '@/lib/http/reply';
 import { accessLog } from '@/lib/http/accessLog';
+import { assignRequestId, requestContext, requestIdOf } from '@/lib/http/requestId';
+
+/**
+ * Which proxies to believe for X-Forwarded-For / -Proto (req.ip, req.protocol),
+ * from TRUST_PROXY:
+ *   unset      on Vercel (VERCEL is set) one hop, Vercel's edge; elsewhere none
+ *   false / 0  none: req.ip is the TCP peer
+ *   true / 1   one hop (2, 3 … for that many proxies in a row)
+ *   other      passed to Express as-is: comma-separated addresses, subnets or
+ *              the presets loopback, linklocal, uniquelocal (e.g. "uniquelocal"
+ *              for Caddy on the Docker network).
+ * Trusting a proxy that isn't always there lets a client that reaches the
+ * backend directly (Docker publishes port 4000) choose its own req.ip, which
+ * rate limits and the access log are keyed on, so the default is off.
+ */
+export function trustProxySetting(env = process.env): boolean | number | string {
+  const raw = env.TRUST_PROXY?.trim();
+  if (!raw) return env.VERCEL ? 1 : false;
+  const lower = raw.toLowerCase();
+  if (lower === 'false' || lower === 'off' || lower === 'no') return false;
+  if (lower === 'true' || lower === 'on' || lower === 'yes') return 1;
+  if (/^\d+$/.test(raw)) return Number(raw) || false;
+  return raw;
+}
 
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
-  // Behind exactly one proxy (Vercel's edge, or Caddy in Docker): trust the
-  // X-Forwarded-* values that proxy added, for req.protocol and req.ip. Only
-  // one hop, so an X-Forwarded-For sent by the client itself can't choose the
-  // IP that rate limits are keyed on.
-  app.set('trust proxy', 1);
+  // See trustProxySetting: off unless configured (or on Vercel), so a client
+  // reaching the backend directly can't pick req.ip with X-Forwarded-For.
+  app.set('trust proxy', trustProxySetting());
+
+  // X-Request-Id on every response; logs inside the request carry the same id.
+  app.use(assignRequestId);
 
   // Security headers on every response. The API only returns JSON, so the
   // content policy allows nothing to load and nothing to frame it. No
@@ -36,7 +61,7 @@ export function createApp() {
     const start = Date.now();
     res.on('finish', () => {
       if (req.originalUrl.startsWith('/favicon')) return;
-      console.log(`[api] ${req.method} ${logPath(req)} → ${res.statusCode} (${Date.now() - start}ms)`);
+      console.log(`[api] ${req.method} ${logPath(req)} → ${res.statusCode} (${Date.now() - start}ms) rid=${requestIdOf(res)}`);
     });
     next();
   });
@@ -56,6 +81,9 @@ export function createApp() {
     req.body ??= {};
     next();
   });
+  // From here on, currentRequestId() works (after the body parsers, which
+  // resume the chain from stream events and would lose the context).
+  app.use(requestContext);
 
   // Backend only serves /api/*; give the root URL a friendly status response.
   app.get('/', (_req, res) => {
@@ -73,7 +101,7 @@ export function createApp() {
   // Errors thrown outside a route's own try/catch, and malformed JSON bodies
   // (body-parser throws a SyntaxError, which errorResponse maps to 400).
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    send(res, errorResponse(err, 'express'));
+    send(res, errorResponse(err, 'express', undefined, requestIdOf(res)));
   });
 
   return app;

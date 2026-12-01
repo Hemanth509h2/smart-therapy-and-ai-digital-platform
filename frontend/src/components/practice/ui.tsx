@@ -1,11 +1,9 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { sileo, Toaster as SileoToaster } from 'sileo';
-import { useTheme } from '@/components/ThemeProvider';
-import { Loader2, MoreVertical, Search, X } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { STATE_META, TONES, avatarColor, initials, tagTone, type SessionState, type Tone } from '@/lib/practice';
+import { toast } from './toast';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -13,269 +11,20 @@ type Icon = React.ComponentType<{ className?: string; style?: React.CSSPropertie
 
 /* ─────────────────────────── surfaces ─────────────────────────── */
 
-function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cx('ds-card', className)} {...props} />;
-}
 
-function PageHeader({
-  title,
-  subtitle,
-  icon,
-  actions,
-}: {
-  title: React.ReactNode;
-  subtitle?: React.ReactNode;
-  icon?: React.ReactNode;
-  actions?: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-      <div className="flex min-w-0 items-center gap-4">
-        {icon && (
-          <div
-            className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full"
-            style={{ background: 'var(--ds-clay-soft)', color: 'var(--ds-clay-ink)' }}
-          >
-            {icon}
-          </div>
-        )}
-        <div className="min-w-0">
-          <h1 className="ds-title text-[34px] leading-[1.1] sm:text-[42px]">{title}</h1>
-          {subtitle && <div className="ds-muted mt-1.5 text-[15px] sm:text-[16px]">{subtitle}</div>}
-        </div>
-      </div>
-      {actions && <div className="flex flex-wrap items-center gap-3">{actions}</div>}
-    </div>
-  );
-}
 
-function SectionTitle({
-  title,
-  subtitle,
-  action,
-}: {
-  title: React.ReactNode;
-  subtitle?: React.ReactNode;
-  action?: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h2 className="ds-title text-[24px] leading-tight sm:text-[26px]">{title}</h2>
-        {subtitle && <p className="ds-muted mt-0.5 text-[13.5px]">{subtitle}</p>}
-      </div>
-      {action}
-    </div>
-  );
-}
 
 /* ─────────────────────────── chips ─────────────────────────── */
 
-function Pill({
-  tone,
-  dot,
-  children,
-  className,
-}: {
-  tone: Tone;
-  dot?: boolean;
-  children: React.ReactNode;
-  className?: string;
-}) {
-  const t = TONES[tone];
-  return (
-    <span className={cx('ds-chip', className)} style={{ color: t.fg, background: t.bg }}>
-      {dot && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: t.fg }} />}
-      {children}
-    </span>
-  );
-}
 
-const StatusPill = ({ state }: { state: SessionState }) => (
-  <Pill tone={STATE_META[state].tone} dot>
-    {STATE_META[state].label}
-  </Pill>
-);
 
-const Tag = ({ label }: { label: string }) => <Pill tone={tagTone(label)}>{label}</Pill>;
 
-function Avatar({
-  first,
-  last,
-  size = 44,
-  className,
-}: {
-  first?: string;
-  last?: string;
-  size?: number;
-  className?: string;
-}) {
-  const seed = `${first ?? ''} ${last ?? ''}`;
-  return (
-    <div
-      className={cx('flex shrink-0 items-center justify-center rounded-full font-semibold text-white', className)}
-      style={{ width: size, height: size, fontSize: Math.round(size * 0.36), background: avatarColor(seed) }}
-      aria-hidden
-    >
-      {initials(first, last)}
-    </div>
-  );
-}
 
-function IconBubble({
-  tone = 'clay',
-  size = 50,
-  children,
-}: {
-  tone?: Tone;
-  size?: number;
-  children: React.ReactNode;
-}) {
-  const t = TONES[tone];
-  return (
-    <div
-      className="flex shrink-0 items-center justify-center rounded-full"
-      style={{ width: size, height: size, background: t.bg, color: t.fg }}
-    >
-      {children}
-    </div>
-  );
-}
 
 /* ─────────────────────────── data viz ─────────────────────────── */
 
-function ProgressRing({
-  value,
-  size = 68,
-  stroke = 7,
-  color = 'var(--ds-forest)',
-  children,
-  label,
-}: {
-  value: number; // 0..1
-  size?: number;
-  stroke?: number;
-  color?: string;
-  children?: React.ReactNode;
-  label?: string;
-}) {
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const v = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
-  return (
-    <div className="relative shrink-0" style={{ width: size, height: size }} role="img" aria-label={label}>
-      <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--ds-border)" strokeWidth={stroke} />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke={color}
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          strokeDasharray={c}
-          strokeDashoffset={c * (1 - v)}
-          style={{ transition: 'stroke-dashoffset 0.6s ease' }}
-        />
-      </svg>
-      <div className="absolute inset-0 flex items-center justify-center text-[13px] font-semibold" style={{ color: 'var(--ds-ink)' }}>
-        {children}
-      </div>
-    </div>
-  );
-}
 
-/** Tiny bar sparkline. `values` are raw counts; bars are scaled to the max. */
-function MiniBars({
-  values,
-  color = 'var(--ds-green)',
-  height = 40,
-  label,
-}: {
-  values: number[];
-  color?: string;
-  height?: number;
-  label?: string;
-}) {
-  const max = Math.max(1, ...values);
-  const w = 7;
-  const gap = 5;
-  return (
-    <svg
-      width={values.length * (w + gap) - gap}
-      height={height}
-      role="img"
-      aria-label={label}
-      className="shrink-0"
-    >
-      {values.map((v, i) => {
-        const h = Math.max(4, (v / max) * height);
-        return (
-          <rect
-            key={i}
-            x={i * (w + gap)}
-            y={height - h}
-            width={w}
-            height={h}
-            rx={3}
-            fill={color}
-            opacity={v === 0 ? 0.25 : 0.45 + 0.55 * (i / Math.max(1, values.length - 1))}
-          >
-            <title>{v}</title>
-          </rect>
-        );
-      })}
-    </svg>
-  );
-}
 
-function StatCard({
-  icon: IconCmp,
-  tone = 'clay',
-  label,
-  value,
-  hint,
-  visual,
-  onClick,
-  highlight,
-}: {
-  icon: Icon;
-  tone?: Tone;
-  label: string;
-  value: React.ReactNode;
-  hint?: React.ReactNode;
-  visual?: React.ReactNode;
-  onClick?: () => void;
-  highlight?: boolean;
-}) {
-  const body = (
-    <>
-      <IconBubble tone={tone}>
-        <IconCmp className="h-[22px] w-[22px]" />
-      </IconBubble>
-      <div className="min-w-0 flex-1">
-        <p className="text-[13.5px] font-medium" style={{ color: 'var(--ds-ink)' }}>
-          {label}
-        </p>
-        <p className="ds-title mt-0.5 text-[34px] leading-none">{value}</p>
-        {hint && <p className="ds-muted mt-1.5 text-[12.5px]">{hint}</p>}
-      </div>
-      {visual}
-    </>
-  );
-  const className = cx('ds-card flex w-full items-center gap-4 p-5 text-left', onClick && 'ds-card-hover');
-  const style = highlight ? { background: 'var(--ds-red-soft)', borderColor: 'transparent' } : undefined;
-  return onClick ? (
-    <button type="button" onClick={onClick} className={className} style={style}>
-      {body}
-    </button>
-  ) : (
-    <div className={className} style={style}>
-      {body}
-    </div>
-  );
-}
 
 /* ─────────────────────────── feedback ─────────────────────────── */
 
@@ -283,12 +32,6 @@ export const Spinner = ({ className }: { className?: string }) => (
   <Loader2 className={cx('animate-spin', className ?? 'h-5 w-5')} style={{ color: 'var(--ds-clay)' }} />
 );
 
-const LoadingBlock = ({ label = 'Loading…' }: { label?: string }) => (
-  <div className="flex flex-col items-center justify-center gap-3 py-16" role="status">
-    <Spinner className="h-7 w-7" />
-    <span className="ds-muted text-[13px]">{label}</span>
-  </div>
-);
 
 export function EmptyState({
   icon,
@@ -316,46 +59,9 @@ export function EmptyState({
 // Errors are shown as Sileo toasts, not inline. Kept as a component so any
 // remaining `<ErrorBanner message onRetry />` still surfaces its message: it
 // toasts once per new message (with Retry as the toast button) and renders nothing.
-function ErrorBanner({ message, onRetry }: { message: string; onRetry?: () => void }) {
-  const retry = useRef(onRetry);
-  retry.current = onRetry;
-  useEffect(() => {
-    if (!message) return;
-    toast(message, 'error', retry.current ? { button: { title: 'Try again', onClick: () => retry.current?.() } } : {});
-  }, [message]);
-  return null;
-}
 
 /* ─────────────────────────── inputs ─────────────────────────── */
 
-function SearchInput({
-  value,
-  onChange,
-  placeholder,
-  className,
-  label,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  className?: string;
-  label?: string;
-}) {
-  return (
-    <div className={cx('relative', className)}>
-      <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" style={{ color: 'var(--ds-faint)' }} />
-      <input
-        type="search"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        aria-label={label ?? placeholder}
-        className="ds-input"
-        style={{ paddingLeft: '2.5rem' }}
-      />
-    </div>
-  );
-}
 
 export function Field({
   label,
@@ -432,54 +138,6 @@ export interface MenuItem {
   hidden?: boolean;
 }
 
-/** "⋮" overflow menu. Renders nothing when every item is hidden. */
-function Menu({ items, label = 'More actions' }: { items: MenuItem[]; label?: string }) {
-  const visible = items.filter((i) => !i.hidden);
-  if (visible.length === 0) return null;
-  return (
-    <Dropdown
-      width={210}
-      trigger={({ open, toggle }) => (
-        <button
-          type="button"
-          className="ds-icon-btn"
-          aria-label={label}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          onClick={(e) => {
-            e.stopPropagation();
-            toggle();
-          }}
-        >
-          <MoreVertical className="h-[18px] w-[18px]" />
-        </button>
-      )}
-    >
-      {(close) => (
-        <div role="menu">
-          {visible.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              role="menuitem"
-              disabled={item.disabled}
-              className="ds-menu-item"
-              style={item.danger ? { color: 'var(--ds-red)' } : undefined}
-              onClick={(e) => {
-                e.stopPropagation();
-                close();
-                item.onClick();
-              }}
-            >
-              {item.icon && <item.icon className="h-4 w-4 shrink-0" />}
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </Dropdown>
-  );
-}
 
 /* ─────────────────────────── dialogs & drawers ─────────────────────────── */
 
@@ -573,31 +231,7 @@ export function Drawer({
 
 /* ─────────────────────────── toasts ─────────────────────────── */
 
-// Every app notification goes through Sileo. `toast(message, tone)` is the one
-// call sites use; the message becomes the toast's description under a short
-// tone title, so long server errors still fit.
-type ToastTone = 'success' | 'error' | 'info' | 'warning';
-const TOAST_TITLES: Record<ToastTone, string> = {
-  success: 'Done',
-  error: 'Something went wrong',
-  info: 'Heads up',
-  warning: 'Please note',
-};
-
-export const toast = (
-  message: string,
-  tone: ToastTone = 'success',
-  opts: { title?: string; button?: { title: string; onClick: () => void }; duration?: number } = {}
-) =>
-  sileo[tone]({
-    title: opts.title ?? TOAST_TITLES[tone],
-    description: message,
-    button: opts.button,
-    duration: opts.duration ?? (tone === 'error' ? 7000 : undefined),
-  });
-
-/** Mounted once in the root layout; follows the app's light/dark theme. */
-export function Toaster() {
-  const { theme } = useTheme();
-  return <SileoToaster position="top-center" theme={theme} />;
-}
+// `toast` lives in its own small module (so AuthProvider and the root layout
+// don't pull in this file); re-exported here for existing call sites. The
+// <Toaster /> is mounted from components/LazyToaster.
+export { toast };

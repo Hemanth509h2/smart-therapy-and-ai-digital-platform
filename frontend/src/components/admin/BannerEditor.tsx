@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { PanelTop } from 'lucide-react';
 import { Badge, Btn, CARD, Checkbox, cx, Field, Input, Modal, Textarea } from '@/components/admin/kit';
 import { adminFetch } from '@/lib/adminApi';

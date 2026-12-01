@@ -16,7 +16,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter }
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Heart, Sparkles, Video, ShieldCheck, Mail, Clock } from 'lucide-react';
+import { Heart, Sparkles, Video, ShieldCheck, Mail, Clock, Eye, EyeOff, Link2, Lock } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { SUPPORT_EMAIL, SUPPORT_HOURS } from '@/content/help';
 import { toast } from '@/components/practice/ui';
@@ -31,6 +31,12 @@ function AuthForm() {
   // marketing emails. Carried to onboarding (rememberSignupConsent), which
   // records them on the server with the account.
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  // Errors shown under the field they belong to (and announced), not as toasts.
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const setFieldError = (next: FieldErrors) => setErrors(next);
+  const clearError = (field: keyof FieldErrors) =>
+    setErrors((prev) => (prev[field] || prev.form ? { ...prev, [field]: undefined, form: undefined } : prev));
   const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
@@ -118,10 +124,6 @@ function AuthForm() {
     if (inviteToken) router.replace(`/join/${encodeURIComponent(inviteToken)}`);
   }, [inviteToken, router]);
 
-  // Firebase's own default minimum is 6; ask for 8 here. The real policy is
-  // the password policy set in the Firebase console (Authentication > Settings).
-  const MIN_PASSWORD = 8;
-
   const TERMS_REQUIRED = 'Please confirm you are 18 or older and agree to the Privacy Policy and Terms & Conditions.';
 
   // Onboarding pre-ticks its consent boxes from this; the server records
@@ -134,12 +136,12 @@ function AuthForm() {
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isLogin && !termsAccepted) {
-      toast(TERMS_REQUIRED, 'warning');
-      return;
-    }
-    if (!isLogin && password.length < MIN_PASSWORD) {
-      toast(`Choose a password with at least ${MIN_PASSWORD} characters.`, 'error');
+    const pre: FieldErrors = {};
+    if (!isLogin && password.length < MIN_PASSWORD) pre.password = `Choose a password with at least ${MIN_PASSWORD} characters.`;
+    if (!isLogin && !termsAccepted) pre.terms = TERMS_REQUIRED;
+    setFieldError(pre);
+    if (pre.password || pre.terms) {
+      document.getElementById(pre.password ? 'password' : 'terms')?.focus();
       return;
     }
     setLoading(true);
@@ -155,7 +157,7 @@ function AuthForm() {
       }
     } catch (err) {
       freshSignIn.current = false;
-      toast(authErrorMessage(err, isLogin ? 'sign you in' : 'create your account'), 'error');
+      setFieldError(authErrorFields(err, isLogin ? 'sign you in' : 'create your account'));
     } finally {
       setLoading(false);
     }
@@ -168,9 +170,11 @@ function AuthForm() {
   const handleForgotPassword = async () => {
     const target = email.trim();
     if (!target) {
-      toast('Enter your email above, then choose "Forgot password?" again.', 'info');
+      setFieldError({ email: 'Enter your email here, then choose “Forgot password?” again.' });
+      document.getElementById('email')?.focus();
       return;
     }
+    setFieldError({});
     setLoading(true);
     try {
       const res = await apiFetch('/api/auth/password-reset', {
@@ -180,12 +184,12 @@ function AuthForm() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        toast(data.error || "We couldn't send the reset email. Please try again, or contact support.", 'error');
+        setFieldError({ form: data.error || "We couldn't send the reset email. Please try again, or contact support." });
         return;
       }
       toast(`If an account exists for ${target}, we’ve emailed a link to reset the password. It expires in about an hour.`, 'success');
     } catch {
-      toast('No internet connection. Check your connection and try again.', 'error');
+      setFieldError({ form: 'No internet connection. Check your connection and try again.' });
     } finally {
       setLoading(false);
     }
@@ -193,9 +197,11 @@ function AuthForm() {
 
   const handleGoogleAuth = async () => {
     if (!isLogin && !termsAccepted) {
-      toast(TERMS_REQUIRED, 'warning');
+      setFieldError({ terms: TERMS_REQUIRED });
+      document.getElementById('terms')?.focus();
       return;
     }
+    setFieldError({});
     if (!isLogin) rememberSignupConsent();
     setLoading(true);
     const provider = new GoogleAuthProvider();
@@ -214,7 +220,7 @@ function AuthForm() {
       freshSignIn.current = false;
       const code = (err as { code?: string })?.code;
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
-      toast(authErrorMessage(err, 'sign you in with Google'), 'error');
+      setFieldError({ form: authErrorMessage(err, 'sign you in with Google') });
     } finally {
       setLoading(false);
     }
@@ -263,14 +269,15 @@ function AuthForm() {
               style={{ height: 132, width: 'auto', display: 'block' }}
             />
             <p className="mt-4 max-w-md text-lg font-medium" style={{ color: 'var(--ink-muted)' }}>
-              A calm, emotionally safe, and interactive space for neurodivergent learners and their therapists.
+              For therapists: run calm, emotionally safe, interactive online sessions with your clients, including
+              neurodivergent children and adults.
             </p>
 
             <div className="mt-10 space-y-3">
               {[
                 { icon: Video, title: 'Live, collaborative sessions', desc: 'Real-time video with shared interactive modules.' },
                 { icon: Heart, title: 'Calming, playful tools', desc: 'Gentle activities designed to ease anxiety.' },
-                { icon: ShieldCheck, title: 'Private & consent-first', desc: 'AI insights only with explicit consent.' },
+                { icon: ShieldCheck, title: 'Private & consent-first', desc: 'AI transcription, captions and insights run only after both you and your client agree in the session.' },
               ].map(({ icon: Icon, title, desc }, i) => (
                 <div
                   key={title}
@@ -290,6 +297,23 @@ function AuthForm() {
                 </div>
               ))}
             </div>
+
+            {/* Only claims the product enforces in code: invite-only guest
+                access with waiting-room admission (GuestAdmissionGate), the
+                link expiring when the session ends (410 from /api/invites),
+                and WebRTC media, which is always encrypted in transit. */}
+            <ul className="mt-4 space-y-2 text-sm" style={{ color: 'var(--ink)' }}>
+              {[
+                { icon: Link2, text: 'Clients don’t need an account: they join from a private invite link, and you admit them from the waiting room.' },
+                { icon: Lock, text: 'An invite link stops working as soon as you end that session.' },
+                { icon: ShieldCheck, text: 'Video and audio are encrypted in transit.' },
+              ].map(({ icon: Icon, text }) => (
+                <li key={text} className="flex items-start gap-2.5">
+                  <Icon className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--sage)' }} aria-hidden />
+                  <span>{text}</span>
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
 
@@ -305,38 +329,74 @@ function AuthForm() {
             />
           </CardTitle>
           <CardDescription className="font-medium" style={{ color: 'var(--ink-muted)' }}>
-            {isLogin ? 'Welcome back to your calming space' : 'Begin your journey with dynamic therapy tools'}
+            {isLogin ? 'Therapist sign in' : 'Create your therapist account'}
           </CardDescription>
+          <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+            Are you a client? Use the invite link your therapist sent you.
+          </p>
         </CardHeader>
         <CardContent className="space-y-4">
-          <form onSubmit={handleAuth} className="space-y-4">
+          <form onSubmit={handleAuth} className="space-y-4" noValidate>
             <div className="space-y-1">
               <Label htmlFor="email" className="font-medium" style={{ color: 'var(--ink-muted)' }}>Email</Label>
               <Input 
                 id="email" 
                 type="email" 
                 value={email} 
-                onChange={(e) => setEmail(e.target.value)} 
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  clearError('email');
+                }}
                 required 
+                autoComplete="email"
                 placeholder="you@domain.com"
+                aria-invalid={errors.email ? true : undefined}
+                aria-describedby={errors.email ? 'email-error' : undefined}
                 className="rounded-xl border focus-visible:ring-[var(--sage)]/40"
-                style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
+                style={{ background: 'var(--glass-bg)', borderColor: errors.email ? '#dc2626' : 'var(--glass-border)', color: 'var(--ink)' }}
               />
+              {errors.email && (
+                <p id="email-error" role="alert" className="text-sm font-medium" style={{ color: '#dc2626' }}>
+                  {errors.email}
+                </p>
+              )}
             </div>
             <div className="space-y-1">
               <Label htmlFor="password" className="font-medium" style={{ color: 'var(--ink-muted)' }}>Password</Label>
-              <Input 
-                id="password" 
-                type="password" 
-                value={password} 
-                onChange={(e) => setPassword(e.target.value)} 
-                required 
-                minLength={isLogin ? undefined : MIN_PASSWORD}
-                autoComplete={isLogin ? 'current-password' : 'new-password'}
-                aria-describedby={isLogin ? undefined : 'password-hint'}
-                className="rounded-xl border focus-visible:ring-[var(--sage)]/40"
-                style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
-              />
+              <div className="relative">
+                <Input 
+                  id="password" 
+                  type={showPassword ? 'text' : 'password'} 
+                  value={password} 
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    clearError('password');
+                  }}
+                  required 
+                  minLength={isLogin ? undefined : MIN_PASSWORD}
+                  autoComplete={isLogin ? 'current-password' : 'new-password'}
+                  aria-invalid={errors.password ? true : undefined}
+                  aria-describedby={[errors.password ? 'password-error' : '', isLogin ? '' : 'password-hint'].filter(Boolean).join(' ') || undefined}
+                  className="rounded-xl border pr-11 focus-visible:ring-[var(--sage)]/40"
+                  style={{ background: 'var(--glass-bg)', borderColor: errors.password ? '#dc2626' : 'var(--glass-border)', color: 'var(--ink)' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  aria-controls="password"
+                  className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-xl"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
+                </button>
+              </div>
+              {errors.password && (
+                <p id="password-error" role="alert" className="text-sm font-medium" style={{ color: '#dc2626' }}>
+                  {errors.password}
+                </p>
+              )}
               {isLogin ? (
                 <div className="flex justify-end">
                   <button
@@ -363,9 +423,15 @@ function AuthForm() {
               >
                 <label className="flex items-start gap-2.5 cursor-pointer select-none">
                   <input
+                    id="terms"
                     type="checkbox"
                     checked={termsAccepted}
-                    onChange={(e) => setTermsAccepted(e.target.checked)}
+                    onChange={(e) => {
+                      setTermsAccepted(e.target.checked);
+                      clearError('terms');
+                    }}
+                    aria-invalid={errors.terms ? true : undefined}
+                    aria-describedby={errors.terms ? 'terms-error' : undefined}
                     className="mt-0.5 h-4 w-4 shrink-0 rounded-[3px] border border-white/40 bg-white accent-[var(--sage)] cursor-pointer"
                   />
                   <span>
@@ -380,6 +446,11 @@ function AuthForm() {
                     . <span style={{ color: 'var(--ink-muted)' }}>(Required)</span>
                   </span>
                 </label>
+                {errors.terms && (
+                  <p id="terms-error" role="alert" className="text-sm font-medium" style={{ color: '#dc2626' }}>
+                    {errors.terms}
+                  </p>
+                )}
 
                 <label className="flex items-start gap-2.5 cursor-pointer select-none">
                   <input
@@ -394,6 +465,12 @@ function AuthForm() {
                   </span>
                 </label>
               </div>
+            )}
+
+            {errors.form && (
+              <p id="form-error" role="alert" className="text-sm font-medium" style={{ color: '#dc2626' }}>
+                {errors.form}
+              </p>
             )}
 
             <Button 
@@ -442,7 +519,11 @@ function AuthForm() {
         </CardContent>
         <CardFooter className="flex-col gap-3 pt-2 pb-6">
           <button 
-            onClick={() => setIsLogin(!isLogin)} 
+            type="button"
+            onClick={() => {
+              setIsLogin(!isLogin);
+              setErrors({});
+            }} 
             className="text-sm font-semibold transition-all rounded-lg px-3 py-1.5"
             style={{ color: 'var(--sage)' }}
           >
@@ -494,6 +575,31 @@ export default function AuthPage() {
   );
 }
 
+// Firebase's own default minimum is 6; ask for 8 here. The real policy is
+// the password policy set in the Firebase console (Authentication > Settings).
+const MIN_PASSWORD = 8;
+
+type FieldErrors = { email?: string; password?: string; terms?: string; form?: string };
+
+// Which field a Firebase auth error belongs under.
+function authErrorFields(err: unknown, action: string): FieldErrors {
+  const code = (err as { code?: string })?.code || '';
+  const message = authErrorMessage(err, action);
+  switch (code) {
+    case 'auth/invalid-email':
+    case 'auth/email-already-in-use':
+      return { email: message };
+    case 'auth/weak-password':
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+    case 'auth/invalid-login-credentials':
+      return { password: message };
+    default:
+      return { form: message };
+  }
+}
+
 // Firebase errors read like "Firebase: Error (auth/invalid-credential)."; show a sentence instead.
 function authErrorMessage(err: unknown, action: string) {
   const code = (err as { code?: string })?.code || '';
@@ -508,7 +614,7 @@ function authErrorMessage(err: unknown, action: string) {
     case 'auth/email-already-in-use':
       return 'An account with this email already exists. Sign in instead.';
     case 'auth/weak-password':
-      return 'Choose a stronger password (at least 6 characters).';
+      return `Choose a stronger password (at least ${MIN_PASSWORD} characters).`;
     case 'auth/too-many-requests':
       return 'Too many sign-in attempts. Wait a few minutes and try again.';
     case 'auth/user-disabled':

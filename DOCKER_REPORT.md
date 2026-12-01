@@ -1,66 +1,129 @@
-# Docker report: running STAAD on a cloud server
+# Docker report: running STAAD with Docker Compose
 
-Updated 2026-10-17.
+Updated 2026-12-01.
 
-This guide puts the whole platform on one Linux cloud server (any provider:
-AWS EC2, DigitalOcean, Hetzner, Azure, GCP, ...). It runs with Docker Compose
-behind Caddy, which serves everything over HTTPS with free certificates.
+This guide runs the platform on one Linux machine with Docker Compose: your
+own computer for testing, or a cloud server (AWS EC2, DigitalOcean, Hetzner,
+Azure, GCP, ...) for production.
+
+`docker-compose.yml` runs **four services and nothing else**. There is no
+HTTPS, no reverse proxy and no n8n in it (Caddy and n8n were removed from the
+compose file in commit `bb2f866`, and the `Caddyfile` was deleted in
+`d494312`). On a public server you must add the HTTPS part yourself: see
+[section 2, Production requirements](#2-production-requirements).
 
 ---
 
 ## 1. What runs where
 
 ```
-                    internet
-                       |
-              ports 80 and 443 only
-                       |
-                 +-----------+
-                 |   caddy   |  HTTPS certificates, forwards each request
-                 +-----------+
-        ┌──────────────┴───────────────────┐
-        |                                  |
- https://APP_DOMAIN                 https://N8N_DOMAIN
-        |                                  |
-  /            -> frontend:3000         n8n:5678
-  /api/...     -> backend:4000      (calls backend:4000)
-  /sarvam-stream -> ai:4100
+ browser ──► frontend  :3000   website (Next.js)
+ browser ──► backend   :4000   API, /api/...  (Express + Prisma)
+ browser ──► ai        :4100   speech-to-text and call-plan WebSockets, /health
+
+ backend ──► http://ai:4100            AI insights, session reports, health
+ cron    ──► http://backend:4000       the two daily jobs (no port of its own)
 ```
 
-| Service | What it is | Public address |
-|---|---|---|
-| caddy | HTTPS front door | ports 80 and 443 |
-| frontend | the website | `https://APP_DOMAIN` |
-| backend | the API | `https://APP_DOMAIN/api/...` |
-| ai | speech-to-text relay | `wss://APP_DOMAIN/sarvam-stream` |
-| n8n | automation workflows | `https://N8N_DOMAIN` |
+| Service | What it is | Port (published on `BIND_ADDRESS`) | Health check |
+|---|---|---|---|
+| frontend | the website | 3000 | `GET /` |
+| backend | the API | 4000 | `GET /` answers `{"status":"ok"}` |
+| ai | Python AI service (gunicorn) | 4100 | `GET /health` |
+| cron | calls the backend's daily jobs | none | none (it only sleeps and calls) |
 
-Why one domain for the website, API and speech-to-text: the browser only ever
-talks to its own address. That avoids CORS problems, needs only one
-certificate, and the microphone works because the page is served over HTTPS.
+The browser talks to **three addresses**: the website, the API and the AI
+service. They come from `WEBSITE_URL`, `API_URL` and `AI_URL` in the root
+`.env` (default `http://localhost:3000`, `:4000`, `:4100`). Inside the compose
+network the containers reach each other by service name (`http://ai:4100`).
 
-The main database is not in Docker. The backend keeps using the Postgres in
-`DATABASE_URL` (Neon), so nothing moves.
+The databases are not in Docker. The backend and the AI service use the
+Postgres databases in `DATABASE_URL` / `DATABASE_URL_2` (Neon) and Firebase,
+as before.
 
----
-
-## 2. What you need
-
-- **A cloud server:** Ubuntu 24.04 (or similar), with at least **4 GB RAM** and
-  **30 GB disk**. Building the Next.js website needs a lot of memory. With
-  2 GB, add swap (step 3) and build one service at a time (step 7).
-- **A domain** where you can add DNS records, for example `staad.in`.
-- **Two names on that domain**, for example:
-  - `app.staad.in` (main app)
-  - `n8n.staad.in` (n8n)
-- **The `.env` files you already use locally** for `backend-express/`, `frontend/`
-  and `ai/`.
+Every image built from this repository runs as a non-root user, and each
+container keeps at most 30 MB of logs (3 files of 10 MB).
 
 ---
 
-## 3. Prepare the server (once)
+## 2. Production requirements
 
-Log in with SSH, then:
+The compose file alone is fine on your own computer (`localhost`). On a
+server reachable from the internet, **all of these are required**:
+
+1. **An HTTPS reverse proxy in front of the three ports.** Browsers only allow
+   the camera and microphone on `https://` pages (or `localhost`), so sessions
+   do not work over plain `http://`. The proxy must also pass WebSocket
+   upgrades to the ai service (`wss://`). Caddy, nginx, Traefik or a cloud
+   load balancer all work; see the example below.
+2. **Real domain names.** Firebase sign-in only works on domains listed as
+   *Authorized domains* in the Firebase console, and Cashfree only delivers
+   payment webhooks to a public `https://` URL. An IP address is not enough.
+3. **Do not expose ports 3000, 4000 and 4100 publicly.** With the proxy on the
+   same machine, set `BIND_ADDRESS=127.0.0.1` in the root `.env`, so the ports
+   only listen on the machine itself and the proxy is the only way in.
+4. **Docker-published ports bypass ufw.** Docker writes its own iptables
+   rules, so `ufw deny 4000` does **not** block a port published on
+   `0.0.0.0`. Use `BIND_ADDRESS=127.0.0.1` (point 3) or your cloud provider's
+   firewall / security group, not ufw alone.
+5. **`TRUST_PROXY=1` only behind a proxy.** Set `TRUST_PROXY=1` in
+   `backend-express/.env` when the backend is reached through exactly one
+   reverse proxy, so it reads the client's IP (rate limits, access log) and
+   `https` from the `X-Forwarded-*` headers the proxy adds. Leave it unset when
+   clients reach port 4000 directly: otherwise anyone can send a fake
+   `X-Forwarded-For` and choose the IP their rate limit is counted against.
+   See `backend-express/.env.example`.
+6. **`CRON_SECRET` set in both places** (root `.env` and
+   `backend-express/.env`, same value), or the daily transcript cleanup
+   (patient data) and subscription expiry never run. See section 7.
+7. **`https://` addresses** in `WEBSITE_URL`, `API_URL` and `AI_URL`, then
+   rebuild the website (`docker compose up -d --build frontend`): the API and
+   AI addresses are built into its JavaScript.
+
+### Example: Caddy on the same server
+
+Not part of the repository; one way to do it. Three names pointing to the
+server (for example `app.example.com`, `api.example.com`, `ai.example.com`).
+Caddy gets the certificates itself and forwards WebSockets automatically.
+
+```
+app.example.com {
+	reverse_proxy 127.0.0.1:3000
+}
+api.example.com {
+	reverse_proxy 127.0.0.1:4000
+}
+ai.example.com {
+	reverse_proxy 127.0.0.1:4100
+}
+```
+
+Matching root `.env`:
+
+```
+WEBSITE_URL=https://app.example.com
+API_URL=https://api.example.com
+AI_URL=https://ai.example.com
+BIND_ADDRESS=127.0.0.1
+CRON_SECRET=<same value as in backend-express/.env>
+```
+
+and `TRUST_PROXY=1` in `backend-express/.env`.
+
+---
+
+## 3. What you need
+
+- **A machine** with Docker. For a server: Ubuntu 24.04 (or similar) with at
+  least **4 GB RAM** and **30 GB disk**; building the Next.js website needs a
+  lot of memory. With 2 GB, add swap and build one service at a time
+  (section 6).
+- **Domains** (production only): three names on a domain you control, pointed
+  at the server with A records.
+- **The `.env` files** you already use locally for `backend-express/`,
+  `frontend/` and `ai/`.
+
+### Prepare a server (once)
 
 ```bash
 # Install Docker and Docker Compose
@@ -69,15 +132,16 @@ curl -fsSL https://get.docker.com | sudo sh
 # Let your user run docker without sudo (log out and back in afterwards)
 sudo usermod -aG docker $USER
 
-# Firewall: allow SSH, HTTP and HTTPS only
+# Firewall for the host itself: SSH, HTTP and HTTPS only.
+# This does NOT cover ports published by Docker (section 2, point 4).
 sudo ufw allow OpenSSH
 sudo ufw allow 80/tcp
 sudo ufw allow 443
 sudo ufw enable
 ```
 
-Also open ports **80** and **443** in your cloud provider's firewall or
-security group, if it has one (AWS, Azure and GCP do).
+Open only ports **22**, **80** and **443** in your cloud provider's firewall
+or security group, if it has one.
 
 Only on a server with less than 4 GB RAM, add 4 GB of swap:
 
@@ -91,22 +155,7 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 
 ---
 
-## 4. Point the domains to the server
-
-At your DNS provider, add an **A record** for each name, pointing to the
-server's public IP address:
-
-| Type | Name | Value |
-|---|---|---|
-| A | `app` | server IP |
-| A | `n8n` | server IP |
-
-Wait until they resolve (`ping app.staad.in` shows the server IP). Caddy
-cannot get HTTPS certificates before that.
-
----
-
-## 5. Get the code onto the server
+## 4. Get the code
 
 ```bash
 git clone <your repository URL> staad
@@ -115,70 +164,71 @@ cd staad
 
 ---
 
-## 6. Create the settings files
+## 5. Create the settings files
 
-### 6a. Server settings: `.env` next to `docker-compose.yml`
+### 5a. Compose settings: `.env` next to `docker-compose.yml`
 
 ```bash
 cp .env.example .env
 nano .env
 ```
 
-| Setting | Example | What it is |
+| Setting | Default | What it is |
 |---|---|---|
-| `APP_DOMAIN` | `app.staad.in` | website, API and speech-to-text |
-| `N8N_DOMAIN` | `n8n.staad.in` | n8n |
-| `ACME_EMAIL` | `you@staad.in` | Let's Encrypt expiry warnings |
+| `WEBSITE_URL` | `http://localhost:3000` | the website as the browser opens it; links in emails; the only origin allowed to call the API and the AI service |
+| `API_URL` | `http://localhost:4000` | the API as the browser reaches it (built into the website) |
+| `AI_URL` | `http://localhost:4100` | the AI service as the browser reaches it (built into the website) |
+| `BIND_ADDRESS` | `0.0.0.0` | where ports 3000/4000/4100 listen; `127.0.0.1` behind a reverse proxy |
+| `CRON_SECRET` | empty | same value as `CRON_SECRET` in `backend-express/.env`; the `cron` service sends it to the daily jobs |
 
-### 6b. Each service's own settings
-
-Copy your local files to the server (for example with `scp`), or create them
-from the examples:
+### 5b. Each service's own settings
 
 ```bash
-cp backend-express/.env.example        backend-express/.env
-cp frontend/.env.example       frontend/.env
-cp ai/.env.example             ai/.env
+cp backend-express/.env.example  backend-express/.env
+cp frontend/.env.example         frontend/.env
+cp ai/.env.example               ai/.env
 ```
 
-You do **not** need to change localhost addresses in these files. On the
-server, `docker-compose.yml` replaces them:
+Localhost addresses in these files can stay; `docker-compose.yml` replaces
+them:
 
-| File | Replaced automatically on the server |
-|---|---|
-| `backend-express/.env` | `APP_URL`, `ALLOWED_ORIGINS` → `https://APP_DOMAIN`; `STT_RELAY_URL` → the ai container |
-| `frontend/.env` | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_STT_RELAY_URL` → `https://APP_DOMAIN` |
-| `ai/.env` | `ALLOWED_ORIGINS` → `https://APP_DOMAIN`; `NODE_ENV` → `production` |
+| File | How it is used | Replaced by compose |
+|---|---|---|
+| `backend-express/.env` | mounted read-only at `/app/.env`, loaded on start | `APP_URL`, `ALLOWED_ORIGINS` → `WEBSITE_URL`; `STT_RELAY_URL` → `http://ai:4100` |
+| `frontend/.env` | read while **building** the image (only public `NEXT_PUBLIC_*` values) | `NEXT_PUBLIC_API_URL` → `API_URL`, `NEXT_PUBLIC_STT_RELAY_URL` → `AI_URL` (build arguments) |
+| `ai/.env` | passed as environment variables | `ALLOWED_ORIGINS` → `WEBSITE_URL`; `NODE_ENV` → `production` |
 
-These must still be filled in by you:
+Still to fill in yourself:
 
-- **backend-express/.env:** `DATABASE_URL`, `FIREBASE_*`, `LIVEKIT_*`, `STT_TOKEN_SECRET`
-  and the API keys you use. `AUTH_DISABLED` must be `false`.
+- **backend-express/.env:** `DATABASE_URL`, `DATABASE_URL_2`, `FIREBASE_*`,
+  `LIVEKIT_*`, `STT_TOKEN_SECRET`, `CRON_SECRET`, the API keys you use, and
+  `TRUST_PROXY=1` when behind a reverse proxy. `AUTH_DISABLED` must be `false`.
 - **frontend/.env:** the `NEXT_PUBLIC_FIREBASE_*` values and
-  `NEXT_PUBLIC_LIVEKIT_URL`.
-- **ai/.env:** `SARVAM_API_KEY`, and `STT_TOKEN_SECRET` with the **same value**
-  as in `backend-express/.env`.
+  `NEXT_PUBLIC_LIVEKIT_URL`. Put nothing secret in this file: it is copied
+  into the build. (`SERVER_STATS_SECRET` goes in the container environment,
+  see `frontend/.env.example`.)
+- **ai/.env:** `SARVAM_API_KEY`, `OPENROUTER_API_KEY`, the database URLs, and
+  `STT_TOKEN_SECRET` with the **same value** as in `backend-express/.env`.
 
 ---
 
-## 7. Start everything
+## 6. Start everything
 
 ```bash
 docker compose up -d --build
 ```
 
-The first build takes several minutes. Later builds are much faster: the npm
-downloads and the Next.js compile cache are kept in Docker's build cache
-(`docker builder prune` clears it). Then:
+The first build takes several minutes; later builds reuse the npm downloads
+and the Next.js compile cache from Docker's build cache (`docker builder
+prune` clears it). Then:
 
 ```bash
-docker compose ps          # every service should be "running" (and "healthy")
+docker compose ps          # backend, frontend and ai should become "healthy"
 docker compose logs -f     # watch the logs; Ctrl+C to stop watching
 ```
 
-`up --build` compiles the three Next.js apps at the same time. With 8 GB RAM or
-less this runs out of memory and slows to a crawl (swapping), so build one
-service at a time instead:
+With 4 GB RAM or less, building the backend and the website at the same time
+can run out of memory. Build one at a time instead:
 
 ```bash
 docker compose build backend
@@ -186,21 +236,44 @@ docker compose build frontend
 docker compose up -d
 ```
 
-Open `https://APP_DOMAIN`. The first visit can take a few seconds while Caddy
-gets the certificate.
+---
+
+## 7. Daily jobs (the `cron` service)
+
+On Vercel, `backend-express/vercel.json` runs two daily jobs. Under Docker
+nothing else would, so the `cron` service (`cron/Dockerfile`,
+`cron/staad-cron.sh`: an Alpine image with `curl`, running as a non-root user)
+calls them over the compose network on the same schedule, in UTC:
+
+| Time (UTC) | Call | What it does |
+|---|---|---|
+| 02:00 | `GET /api/cleanup-transcripts` | clears live-session transcripts past the retention window (patient data), old WhatsApp logs, job history and access logs |
+| 02:30 | `GET /api/cron/subscriptions` | marks ended plans as expired, sends renewal reminders |
+
+- It sends the `x-cron-secret` header with `CRON_SECRET` from the root `.env`
+  (the backend also accepts `Authorization: Bearer`, which Vercel uses). The
+  secret is passed as an environment variable when the container starts; it
+  is not in the image.
+- Each run logs one line. Failures start with `ERROR` (missing secret, backend
+  unreachable, HTTP error) and are retried 3 times, 1 minute apart; a `401`
+  means the two `CRON_SECRET` values differ. Check with
+  `docker compose logs cron`. Admin > System health also shows the last runs.
+- Run a job by hand, for example to test the secret:
+  `docker compose exec cron staad-cron run "/api/cron/subscriptions?dryRun=1"`
+- A job whose time passes while the container is stopped is not made up
+  later; it runs at the next day's time.
+- When you change the schedule in `vercel.json`, change `cron/staad-cron.sh`
+  too.
 
 ---
 
-## 8. Settings outside the server (once)
-
-These services need to know your new public address:
+## 8. Settings outside the server (once, production)
 
 | Where | What to set |
 |---|---|
-| Firebase console → Authentication → Settings → Authorized domains | add `APP_DOMAIN`, otherwise sign-in fails |
-| Cashfree dashboard → Developers → Webhooks | `https://APP_DOMAIN/api/payments/cashfree/webhook` |
-| n8n editor (`https://N8N_DOMAIN`) | create the owner account, the credentials, then activate the workflows (see `n8n/README.md`) |
-| Meta WhatsApp webhook (n8n workflow 04) | the webhook URL n8n shows, on `https://N8N_DOMAIN` |
+| Firebase console → Authentication → Settings → Authorized domains | add the website's domain, otherwise sign-in fails |
+| Cashfree dashboard → Developers → Webhooks | `https://<API domain>/api/payments/cashfree/webhook` |
+| n8n (optional, runs outside this compose file) | point its HTTP calls at the API domain; see `n8n/README.md` and `n8n/Dockerfile` |
 
 ---
 
@@ -212,17 +285,13 @@ These services need to know your new public address:
 | Restart one service | `docker compose restart backend` |
 | Logs of one service | `docker compose logs -f backend` |
 | Stop everything | `docker compose down` |
-| Change a frontend `NEXT_PUBLIC_*` value | edit `frontend/.env`, then `docker compose up -d --build frontend` |
+| Change a frontend `NEXT_PUBLIC_*` value, `API_URL` or `AI_URL` | edit the file, then `docker compose up -d --build frontend` |
 | Change a backend or ai setting | edit its `.env`, then `docker compose up -d backend` (or `ai`) |
+| Change `CRON_SECRET` | change it in **both** `.env` files, then `docker compose up -d backend cron` |
 | Backend database schema change | from `backend-express/` on your own machine: HIPAA database `npx prisma db push`; app database **never** `db push` (it would drop tables), apply the SQL in `scripts/maintenance/` with `npx prisma db execute --schema prisma/app/schema.prisma --file <file>` |
 | Free disk space from old builds | `docker image prune -f` and `docker builder prune -f` |
 
-Data kept between restarts (Docker volumes):
-
-| Volume | Holds | If lost |
-|---|---|---|
-| `caddy-data` | HTTPS certificates | Caddy requests new ones (Let's Encrypt has rate limits) |
-| `n8n-data` | workflows, credentials, n8n encryption key | n8n must be set up again; back it up |
+No Docker volumes are used: nothing inside the containers needs a backup.
 
 ---
 
@@ -230,57 +299,49 @@ Data kept between restarts (Docker volumes):
 
 | File | What it does |
 |---|---|
-| `docker-compose.yml` | starts all services, connects them, replaces the localhost addresses |
-| `Caddyfile` | HTTPS and which path or domain goes to which container |
-| `.env.example` | server settings: domains and e-mail |
+| `docker-compose.yml` | starts the four services, connects them, replaces the localhost addresses |
+| `.env.example` | compose settings: addresses, `BIND_ADDRESS`, `CRON_SECRET` |
 | `backend-express/Dockerfile` | builds the API: install, compile TypeScript to `dist/`, keep production packages only |
-| `frontend/Dockerfile` | builds the website as a small standalone Next.js server |
-| `ai/Dockerfile` | the speech-to-text relay, started by gunicorn |
-| `n8n/Dockerfile` | n8n plus a one-time import of the STAAD workflows |
+| `frontend/Dockerfile` | builds the website as a small standalone Next.js server; stops early if `frontend/.env` is missing |
+| `ai/Dockerfile` | the Python AI service, started by gunicorn |
+| `cron/Dockerfile`, `cron/staad-cron.sh` | the daily-job scheduler |
+| `n8n/Dockerfile` | n8n plus the STAAD workflows; **not** used by `docker-compose.yml` |
 
-Every Dockerfile explains each of its steps in comments. The five images built
-from this repository run as a normal (non-root) user and have a health check.
-Every container keeps at most 30 MB of logs.
+Every Dockerfile explains its steps in comments. Versions: Node 22 (as
+`engines` in `backend-express/package.json`, `/.nvmrc` and CI), Python 3.12,
+Alpine 3.22. The Node and Python images follow the latest patch release of
+those versions (`node:22-bookworm-slim`, `python:3.12-slim`), so a rebuild
+picks up security fixes.
 
----
+### CI (GitHub Actions)
 
-## 11. Code changes made for Docker
-
-1. **Backend clients start on first use.** The NVIDIA client, the Deepgram
-   client and the RAG database connection were created as soon as their files
-   loaded, so the build failed without secrets. They are now created the first
-   time they are used, like the OpenRouter client already was.
-2. **Frontend lockfile repaired.** `npm ci` refused the old
-   `package-lock.json`, which was missing three `@emnapi/*` entries.
-3. **Standalone build, only in Docker.** `frontend/next.config.mjs` builds a
-   standalone server only when
-   `NEXT_OUTPUT=standalone`, which the Dockerfiles set. Other hosts build as
-   before.
-4. **AI service runs on gunicorn**, with one log line per request.
-
----
-
-## 12. What was tested
-
-| Part | Result |
+| Workflow | What it checks |
 |---|---|
-| backend | real `docker build` succeeded; the built app started and answered, and the Prisma engine loaded |
-| frontend | built and started outside Docker with the same steps; pages, JS and the MediaPipe model loaded |
-| ai | under gunicorn: health check, token check, relaying audio and clean shutdown all worked |
-| n8n | the import-once script was tested with stand-in commands; not run in real n8n |
-| `docker-compose.yml` | `docker compose config` is valid; it stops with a clear message if the server `.env` is missing |
-| `Caddyfile` | `caddy validate` (Caddy 2.11.7): valid configuration |
+| `docker-backend.yml` | builds the backend image; pushes it to ghcr.io on `main`/`master` |
+| `docker-frontend.yml` | writes `frontend/.env` from the repository's Actions **variables**, builds the website image, pushes on `main`/`master` |
+| `frontend-ci.yml` | website build and type check (same variables) |
+| `backend-ci.yml` | type check, build, email template checks, Firestore rules against the emulator |
+| `ai-ci.yml` | the ai pytest suite |
 
-**Not tested yet:** the whole stack together on a real server with real
-domains (`docker compose up` and HTTPS). Do that first and check every item in
-step 8.
+The frontend workflows need these repository **variables** (Settings →
+Secrets and variables → Actions → Variables; all public values):
+`NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`,
+`NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID` (required),
+and optionally the other `NEXT_PUBLIC_*` names in `frontend/.env.example`
+(`NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_STT_RELAY_URL`, `NEXT_PUBLIC_LIVEKIT_URL`,
+`NEXT_PUBLIC_FIREBASE_DATABASE_URL`, `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`,
+`NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`, `NEXT_PUBLIC_SITE_URL`,
+`NEXT_PUBLIC_STT_TEST_MODE`) and `BACKEND_URL`. The pushed image contains
+these values, so set them to the production ones.
 
 ---
 
-## 13. Known notes
+## 11. Known notes
 
+- **Local development is unchanged.** `npm run dev` and `python server.py`
+  work as before; Docker is optional.
 - **`npm warn install-scripts` during builds:** `allowScripts` in
   `package.json` lists older versions than are installed, so those install
   scripts are skipped. Nothing depends on them.
-- **Local development is unchanged.** `npm run dev` and `python server.py` work
-  as before; Docker is only for the server.
+- **Not tested yet:** the whole stack together on a real server behind an
+  HTTPS proxy. Do that first and check every item in sections 2 and 8.

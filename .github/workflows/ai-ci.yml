@@ -1,0 +1,44 @@
+name: AI CI
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'ai/**'
+      - '.github/workflows/ai-ci.yml'
+  pull_request:
+    branches: [main, master]
+    paths:
+      - 'ai/**'
+      - '.github/workflows/ai-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Same Python minor version as ai/Dockerfile.
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: |
+            ai/requirements.txt
+            ai/requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      # The tests need no API keys or databases (they stub the network).
+      - name: Run tests
+        run: python -m pytest -q

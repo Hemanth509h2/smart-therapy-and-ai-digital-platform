@@ -31,7 +31,6 @@ import {
   IconThemeB,
 } from './icons';
 
-type Role = 'THERAPIST' | 'CLIENT' | 'ADMIN' | null;
 
 interface NavItem {
   href: string;

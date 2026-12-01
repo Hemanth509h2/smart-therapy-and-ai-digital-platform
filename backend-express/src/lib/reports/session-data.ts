@@ -1,5 +1,6 @@
 import { adminDb } from '@/lib/core/firebaseAdmin'
 import { logError } from '@/lib/http/apiError'
+import { clinicalRef, getClinicalData } from '@/lib/sessions/clinical'
 
 export interface ModuleEvent {
   module: string
@@ -45,7 +46,9 @@ export interface ReportInputs {
  */
 export async function saveReportStats(sessionId: string, stats: unknown): Promise<void> {
   try {
-    await adminDb().collection('sessions').doc(sessionId).set({ reportStats: stats }, { merge: true })
+    // In the professional-only clinical doc: the client sees stats only through
+    // GET /api/session-report, once the therapist has released the report.
+    await clinicalRef(sessionId).set({ reportStats: stats }, { merge: true })
   } catch (e) {
     // A stats failure must never block the report itself.
     logError('report: failed to save session stats', e)
@@ -54,6 +57,10 @@ export async function saveReportStats(sessionId: string, stats: unknown): Promis
 
 export async function getReportStats(sessionId: string): Promise<unknown | null> {
   try {
+    const priv = await clinicalRef(sessionId).get()
+    const stats = priv.exists ? priv.data()?.reportStats : undefined
+    if (stats !== undefined) return stats
+    // Reports generated before the clinical doc existed kept stats on the parent.
     const snap = await adminDb().collection('sessions').doc(sessionId).get()
     return snap.exists ? (snap.data()?.reportStats ?? null) : null
   } catch (e) {
@@ -62,16 +69,21 @@ export async function getReportStats(sessionId: string): Promise<unknown | null>
   }
 }
 
-// Everything the report needs lives on the single persistent `sessions/{id}`
-// Firestore doc: the (English) transcript, the in-module activity timeline, the
-// therapist's in-call notes, and the AI call plan.
+// What the report needs: the (English) transcript and the in-module activity
+// timeline from the persistent `sessions/{id}` Firestore doc, and the
+// therapist's in-call notes and the AI call plan from its professional-only
+// `private/clinical` subdocument.
 export async function getReportInputs(sessionId: string): Promise<ReportInputs> {
-  const snap = await adminDb().collection('sessions').doc(sessionId).get()
+  const [snap, clinical] = await Promise.all([
+    adminDb().collection('sessions').doc(sessionId).get(),
+    getClinicalData(sessionId),
+  ])
   const d = snap.exists ? snap.data() ?? {} : {}
+  const plan = clinical.callPlan
   return {
     transcript: Array.isArray(d.transcript) ? (d.transcript as TranscriptLine[]) : [],
     moduleEvents: Array.isArray(d.moduleEvents) ? (d.moduleEvents as ModuleEvent[]) : [],
-    therapistNotes: Array.isArray(d.therapistNotes) ? (d.therapistNotes as SessionNote[]) : [],
-    callPlan: d.callPlan && typeof d.callPlan === 'object' ? (d.callPlan as CallPlan) : null,
+    therapistNotes: clinical.therapistNotes as SessionNote[],
+    callPlan: plan && typeof plan === 'object' ? (plan as CallPlan) : null,
   }
 }

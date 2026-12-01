@@ -335,7 +335,6 @@ export default function SocialStorySequencing({ sessionId, role, isLocked }: Soc
 
   const slotCount = activePanels.length
   const placedCount = Object.keys(placed).length
-  const unplacedIds = resolvedShuffled.filter(id => !Object.values(placed).includes(id))
   const allFilled = placedCount === slotCount
   const isCorrect = useMemo(() => {
     if (!allFilled) return false

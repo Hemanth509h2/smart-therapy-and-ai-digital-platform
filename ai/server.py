@@ -39,6 +39,7 @@ from websockets.asyncio.server import ServerConnection, serve
 import call_plan
 import internal
 import openrouter
+import rag
 import stt
 
 log = logging.getLogger("ai")
@@ -144,15 +145,89 @@ SECURITY_HEADERS = {
 }
 
 
-# Per-feature readiness for the admin System health page. Booleans only, never
-# key values.
-def health_body():
+# Database reachability for /health. Checked in the background (a TCP
+# connect to each configured database's host, DB_CHECK_TIMEOUT seconds at
+# most) and cached for DB_CHECK_TTL seconds, so /health itself never waits on
+# the network and is never slow. Only a TCP connect, not a login or query:
+# health probes come every 30 s, and a real query each time would keep a
+# Neon database from ever suspending (billed compute).
+DB_CHECK_TTL = 60
+DB_CHECK_TIMEOUT = 2
+_DATABASES = (("appDatabase", rag.APP_DB), ("hipaaDatabase", rag.HIPAA_DB))
+_db_state = {"at": 0.0, "results": {}, "task": None}
+
+
+def _db_targets(env=os.environ):
+    targets = {}
+    for label, var in _DATABASES:
+        url = env.get(var)
+        if not url:
+            continue
+        try:
+            parts = urlsplit(url)
+            targets[label] = (parts.hostname, parts.port or 5432)
+        except ValueError:
+            targets[label] = (None, None)
+    return targets
+
+
+async def _reachable(host, port):
+    if not host:
+        return "invalid url"
+    try:
+        _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), DB_CHECK_TIMEOUT)
+    except (OSError, asyncio.TimeoutError):
+        return "unreachable"
+    writer.close()
+    return "reachable"
+
+
+async def check_databases(env=os.environ):
+    targets = _db_targets(env)
+    labels = list(targets)
+    statuses = await asyncio.gather(*(_reachable(*targets[label]) for label in labels))
+    _db_state["results"] = dict(zip(labels, statuses))
+    _db_state["at"] = time.monotonic()
+    return _db_state["results"]
+
+
+def _refresh_db_state():
+    """Starts a background check when the cached one is stale. Never blocks."""
+    task = _db_state["task"]
+    if (task and not task.done()) or time.monotonic() - _db_state["at"] < DB_CHECK_TTL:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return  # not inside the server (e.g. a test): report what's cached
+    _db_state["task"] = loop.create_task(check_databases())
+
+
+def database_status(env=os.environ):
+    """{label: "reachable" | "unreachable" | "not configured" | "checking"}."""
+    _refresh_db_state()
+    configured = _db_targets(env)
+    return {label: (_db_state["results"].get(label, "checking") if label in configured else "not configured")
+            for label, _ in _DATABASES}
+
+
+# Readiness for the admin System health page and container health checks.
+# Booleans and statuses only, never key values. `ok` is false when the
+# service can't serve anything (no STT_TOKEN_SECRET, so every connection is
+# refused, unless the dev no-auth mode is on) or a configured database is
+# unreachable. The HTTP status stays 200 either way: the backend's health
+# page reads the per-feature fields and treats any non-2xx as "down".
+def health_body(env=os.environ):
+    auth = bool(env.get("STT_TOKEN_SECRET")) or stt.no_auth_allowed(env)
+    databases = database_status(env)
     return json.dumps({
-        "ok": True,
-        "authConfigured": bool(os.environ.get("STT_TOKEN_SECRET")),
-        "sarvamConfigured": bool(os.environ.get("SARVAM_API_KEY")),
-        "assistantConfigured": openrouter.is_configured(),
-        "callPlanConfigured": call_plan.is_configured(),
+        "ok": auth and "unreachable" not in databases.values(),
+        "authConfigured": bool(env.get("STT_TOKEN_SECRET")),
+        "sarvamConfigured": bool(env.get("SARVAM_API_KEY")),
+        "assistantConfigured": openrouter.is_configured(env),
+        "callPlanConfigured": call_plan.is_configured(env),
+        "studyMaterialSearch": rag.is_configured(rag.HIPAA_DB, env) and rag.can_embed(env),
+        "databases": databases,
     })
 
 

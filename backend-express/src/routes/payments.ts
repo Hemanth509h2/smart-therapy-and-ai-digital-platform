@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { requireAdmin, requireAuth } from '@/lib/http/apiAuth';
-import { logError } from '@/lib/http/apiError';
+import { PublicError, errorResponse, logError } from '@/lib/http/apiError';
+import { verifiedEmailOf } from '@/lib/billing/coupons';
 import { safeReturnUrl } from '@/lib/http/returnUrl';
-import { optEmail, optStr } from '@/lib/http/validate';
+import { optEmail, optNumber, optStr, strList } from '@/lib/http/validate';
 import { cashfreeConfigured, createCashfreeOrder, syncCashfreeOrder, verifyCashfreeSignature } from '@/lib/billing/cashfree';
 import { appDb } from '@/lib/core/db';
 import type { Plan } from '.prisma/app-client';
@@ -31,6 +32,8 @@ router.post('/payments/cashfree/order', handle(async (req, res) => {
     }
 
     const { amount, customerName, customerEmail, customerPhone, returnUrl } = req.body;
+    optStr(customerPhone, 'The phone number', 20);
+    optStr(returnUrl, 'The return address', 2_000);
 
     const orderAmount = Number(amount);
     if (!Number.isFinite(orderAmount) || orderAmount < 1 || orderAmount > 100_000) {
@@ -56,6 +59,7 @@ router.post('/payments/cashfree/order', handle(async (req, res) => {
 
     return res.json(order);
   } catch (error: any) {
+    if (error instanceof PublicError) return send(res, errorResponse(error, 'Cashfree create order'));
     // Cashfree's error body can echo customer details: log a summary only.
     logError('Cashfree create order error', error);
     return res.status(error.status && error.status < 500 ? 400 : 500).json({
@@ -81,7 +85,9 @@ router.get('/payments/cashfree/order/:orderId', handle(async (req, res) => {
       return res.status(503).json({ error: 'Payments are not available right now. An admin needs to finish setting up payments.' });
     }
 
-    const payment = await appDb.payment.findUnique({ where: { id: req.params.orderId } });
+    const payment = req.params.orderId.length <= 64
+      ? await appDb.payment.findUnique({ where: { id: req.params.orderId } })
+      : null;
     if (!payment || payment.userId !== auth.uid) {
       return res.status(404).json({ error: "We couldn't find that payment. If money was taken, contact support with your order ID." });
     }
@@ -138,6 +144,13 @@ router.post('/payments/cashfree/subscription', handle(async (request, res) => {
       'You have started several payments in the last hour. Please wait a little and try again.')) return;
 
     const { requestId, planId, months, modules, customerPhone, returnUrl, couponCode } = request.body;
+    optStr(requestId, 'The plan request', 100);
+    optStr(planId, 'The plan', 100);
+    optNumber(months, 'The number of months', 1, 36);
+    strList(modules, 'Modules', 100, 100);
+    optStr(couponCode, 'The coupon code', 40);
+    optStr(customerPhone, 'The phone number', 20);
+    optStr(returnUrl, 'The return address', 2_000);
 
     const therapist = await appDb.profileTherapist.findUnique({ where: { userId: auth.uid } });
     if (!therapist) {
@@ -184,7 +197,7 @@ router.post('/payments/cashfree/subscription', handle(async (request, res) => {
       const tools = cleanPlanModules(plan, modules);
       if (!tools.ok) return res.status(400).json({ error: tools.error });
       const months_ = Math.max(1, Math.min(36, Number(months) || plan.durationMonths || 1));
-      const price = await pricePurchase({ plan, months: months_, therapistId: therapist.id, couponCode });
+      const price = await pricePurchase({ plan, months: months_, therapistId: therapist.id, couponCode, verifiedEmail: verifiedEmailOf(auth) });
       if (!price.ok) return res.status(400).json({ error: price.error });
       purchase = { plan, months: months_, modules: tools.modules, priced: price.priced };
     }
@@ -230,6 +243,9 @@ router.post('/payments/cashfree/subscription', handle(async (request, res) => {
 
     return res.json(order);
   } catch (error: any) {
+    // Validation failures, and a coupon whose last use was just taken by a
+    // parallel ₹0 checkout (lockAndRecheckCoupon): show their message.
+    if (error instanceof PublicError) return send(res, errorResponse(error, 'Cashfree subscription checkout'));
     // Cashfree's error body can echo customer details: log a summary only.
     logError('Cashfree subscription checkout error', error);
     return res.status(error.status && error.status < 500 ? 400 : 500).json({

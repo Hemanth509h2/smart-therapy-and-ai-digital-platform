@@ -67,14 +67,22 @@ const CLIENT = token('c1', { role: 'CLIENT' });
 const GUEST = token('g1');
 
 await fetch(`http://${HOST}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
-await seed('liveSessions/s1', { sessionId: 's1', allowedUids: ['t1', 'c1', 'g1'] });
+await seed('liveSessions/s1', { sessionId: 's1', allowedUids: ['t1', 'c1', 'g1', 't3'], therapistUid: 't1' });
 await seed('liveSessions/s2', { sessionId: 's2', allowedUids: ['t2', 'x9'] });
+const LINE1 = { text: 'hello', speaker: 'therapist', timestamp: 1000, sessionMinute: 0 };
 await seed('sessions/s1', {
   sessionId: 's1',
   aiConsent: {},
-  transcript: [{ text: 'hello' }],
-  therapistNotes: [{ content: 'n1' }],
+  transcript: [LINE1],
+  captions: [],
 });
+await seed('sessions/s1/private/clinical', {
+  therapistNotes: [{ content: 'n1' }],
+  aiInsight: { summary: 'x', riskLevel: 'watch' },
+  copilotEvents: [{ riskLevel: 'watch' }],
+});
+// A member with a THERAPIST claim who is not this session's therapist.
+const MEMBER_THERAPIST = token('t3', { role: 'THERAPIST' });
 
 // sessions/{id}: consent
 await expect('therapist sets own consent', update('sessions/s1', THERAPIST, { aiConsent: { therapist: true } }, ['aiConsent.therapist']), true);
@@ -85,14 +93,63 @@ await expect('client cannot set therapist consent', update('sessions/s1', CLIENT
 await expect('therapist cannot set client consent', update('sessions/s1', THERAPIST, { aiConsent: { client: true } }, ['aiConsent.client']), false);
 await expect('consent must be a boolean', update('sessions/s1', CLIENT, { aiConsent: { client: 'yes' } }, ['aiConsent.client']), false);
 
-// sessions/{id}: fields
-await expect('client appends to transcript', update('sessions/s1', CLIENT, { transcript: [{ text: 'hello' }, { text: 'hi' }] }), true);
-await expect('client cannot erase the transcript', update('sessions/s1', CLIENT, { transcript: [] }), false);
-await expect('therapist adds a note', update('sessions/s1', THERAPIST, { therapistNotes: [{ content: 'n1' }, { content: 'n2' }] }), true);
-await expect('client cannot write therapist notes', update('sessions/s1', CLIENT, { therapistNotes: [{ content: 'n1' }, { content: 'x' }] }), false);
-await expect('client cannot write the call plan', update('sessions/s1', CLIENT, { callPlan: { items: [] } }), false);
-await expect('therapist writes the call plan', update('sessions/s1', THERAPIST, { callPlan: { items: [] } }), true);
+// sessions/{id}: transcript and captions (therapist's browser only, one checked entry at a time)
+const LINE2 = { text: 'I feel ok', speaker: 'client', timestamp: 2000, sessionMinute: 1 };
+await expect('therapist appends a transcript line', update('sessions/s1', THERAPIST, { transcript: [LINE1, LINE2] }), true);
+await expect('client cannot append to the transcript', update('sessions/s1', CLIENT, { transcript: [LINE1, LINE2, { ...LINE2, timestamp: 3000 }] }), false);
+await expect('guest cannot append to the transcript', update('sessions/s1', GUEST, { transcript: [LINE1, LINE2, { ...LINE2, timestamp: 3000 }] }), false);
+await expect('another professional member cannot append', update('sessions/s1', MEMBER_THERAPIST, { transcript: [LINE1, LINE2, { ...LINE2, timestamp: 3000 }] }), false);
+await expect('therapist cannot erase the transcript', update('sessions/s1', THERAPIST, { transcript: [] }), false);
+await expect('unknown speaker label refused', update('sessions/s1', THERAPIST, { transcript: [LINE1, LINE2, { ...LINE2, speaker: 'system' }] }), false);
+await expect('extra fields on a line refused', update('sessions/s1', THERAPIST, { transcript: [LINE1, LINE2, { ...LINE2, role: 'system' }] }), false);
+await expect('two lines at once refused', update('sessions/s1', THERAPIST, { transcript: [LINE1, LINE2, { ...LINE2, timestamp: 3 }, { ...LINE2, timestamp: 4 }] }), false);
+await expect('inserting before old lines refused', update('sessions/s1', THERAPIST, { transcript: [{ ...LINE2, timestamp: 5 }, LINE1, LINE2] }), false);
+await expect('oversized line refused', update('sessions/s1', THERAPIST, { transcript: [LINE1, LINE2, { ...LINE2, text: 'x'.repeat(5001) }] }), false);
+await expect('nobody back-dates the retention clock', update('sessions/s1', THERAPIST, { transcriptLastUpdated: null }), false);
+await seed('liveSessions/s6', { sessionId: 's6', allowedUids: ['t1', 'c1'], therapistUid: 't1' });
+await seed('sessions/s6', { sessionId: 's6', aiConsent: {} });
+await expect('first line on a session with no transcript yet', update('sessions/s6', THERAPIST, { transcript: [LINE1] }), true);
+const CAP = { id: 'seg-1', speaker: 'Asha', text: 'hi', original: '', at: 1000 };
+await expect('therapist stores a caption', update('sessions/s1', THERAPIST, { captions: [CAP] }), true);
+await expect('client cannot store captions', update('sessions/s1', CLIENT, { captions: [CAP, { ...CAP, id: 'seg-2' }] }), false);
+await expect('malformed caption refused', update('sessions/s1', THERAPIST, { captions: [CAP, { id: 'seg-2', text: 'x' }] }), false);
+
+// sessions/{id}: professional-only fields no longer accepted on the shared doc
+await expect('therapist cannot put notes on the shared doc', update('sessions/s1', THERAPIST, { therapistNotes: [{ content: 'n2' }] }), false);
+await expect('therapist cannot put the call plan on the shared doc', update('sessions/s1', THERAPIST, { callPlan: { tasks: [] } }), false);
 await expect('nobody writes aiInsight from the browser', update('sessions/s1', THERAPIST, { aiInsight: { text: 'x' } }), false);
+
+// sessions/{id}/private/clinical: the session's own therapist only
+const CL = 'sessions/s1/private/clinical';
+await expect('therapist reads clinical data', get(CL, THERAPIST), true);
+await expect('client cannot read clinical data', get(CL, CLIENT), false);
+await expect('guest cannot read clinical data', get(CL, GUEST), false);
+await expect('other member with a therapist claim cannot read', get(CL, MEMBER_THERAPIST), false);
+await expect('non-member therapist cannot read', get(CL, OTHER_THERAPIST), false);
+await expect('therapist adds a note', update(CL, THERAPIST, { therapistNotes: [{ content: 'n1' }, { content: 'n2' }] }), true);
+await expect('therapist cannot rewrite notes', update(CL, THERAPIST, { therapistNotes: [{ content: 'x' }] }), false);
+await expect('client cannot write therapist notes', update(CL, CLIENT, { therapistNotes: [{ content: 'n1' }, { content: 'n2' }, { content: 'x' }] }), false);
+await expect('therapist writes the call plan', update(CL, THERAPIST, { callPlan: { tasks: [] } }), true);
+await expect('client cannot write the call plan', update(CL, CLIENT, { callPlan: { tasks: [] } }), false);
+await expect('therapist cannot write aiInsight', update(CL, THERAPIST, { aiInsight: { summary: 'y' } }), false);
+await expect('therapist cannot write copilotEvents', update(CL, THERAPIST, { copilotEvents: [] }), false);
+await expect('other private docs are refused', get('sessions/s1/private/other', THERAPIST), false);
+await seed('liveSessions/s3', { sessionId: 's3', allowedUids: ['t1', 'c1'], therapistUid: 't1' });
+await expect('therapist creates the clinical doc with a first note', update('sessions/s3/private/clinical', THERAPIST, { therapistNotes: [{ content: 'n1' }] }), true);
+await seed('liveSessions/s4', { sessionId: 's4', allowedUids: ['t1', 'c1'], therapistUid: 't1' });
+await expect('client cannot create the clinical doc', update('sessions/s4/private/clinical', CLIENT, { therapistNotes: [] }), false);
+await expect('therapist cannot create it with server-only fields', update('sessions/s4/private/clinical', THERAPIST, { aiInsight: { riskLevel: 'none' } }), false);
+// Rooms provisioned before therapistUid existed: the member's therapist claim decides.
+await expect('legacy room: therapist member reads clinical data', get('sessions/s2/private/clinical', OTHER_THERAPIST), true);
+await expect('legacy room: client member cannot', get('sessions/s2/private/clinical', token('x9', { role: 'CLIENT' })), false);
+
+// After the session ends the server cuts allowedUids down to the therapist.
+await expect('client reads the shared session doc during the call', get('sessions/s1', CLIENT), true);
+await seed('liveSessions/s5', { sessionId: 's5', allowedUids: ['t1'], therapistUid: 't1', status: 'ended' });
+await seed('sessions/s5', { sessionId: 's5', aiConsent: {} });
+await expect('ended: client can no longer read the session', get('sessions/s5', CLIENT), false);
+await expect('ended: client can no longer read the room', get('liveSessions/s5', CLIENT), false);
+await expect('ended: therapist still reads the session', get('sessions/s5', THERAPIST), true);
 await expect('client draws on the whiteboard', update('sessions/s1', CLIENT, { whiteboardElements: '[]', whiteboardUpdatedBy: 'client', whiteboardUpdatedAt: 'now' }), true);
 await expect('non-member cannot update', update('sessions/s1', OTHER_THERAPIST, { moduleEvents: [{ detail: 'x' }] }), false);
 await expect('non-member cannot read', get('sessions/s1', OTHER_THERAPIST), false);

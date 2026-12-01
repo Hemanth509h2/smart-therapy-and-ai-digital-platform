@@ -5,10 +5,19 @@ on:
     branches: [main, master]
     paths:
       - 'frontend/**'
+      - '.nvmrc'
+      - '.github/workflows/frontend-ci.yml'
+      - '.github/scripts/write-frontend-env.sh'
   pull_request:
     branches: [main, master]
     paths:
       - 'frontend/**'
+      - '.nvmrc'
+      - '.github/workflows/frontend-ci.yml'
+      - '.github/scripts/write-frontend-env.sh'
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -24,15 +33,24 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version-file: .nvmrc
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Type check
-        run: npx tsc --noEmit
+      # `next build` prerenders pages that start Firebase, so it needs the
+      # public NEXT_PUBLIC_* settings (repository variables, see the script).
+      - name: Write frontend/.env from repository variables
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+        run: ../.github/scripts/write-frontend-env.sh .env
 
+      # Build first: it creates next-env.d.ts and .next/types, which the
+      # standalone type check below includes.
       - name: Build
         run: npm run build
+
+      - name: Type check
+        run: npx tsc --noEmit

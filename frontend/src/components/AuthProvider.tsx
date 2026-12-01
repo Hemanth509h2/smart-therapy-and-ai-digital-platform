@@ -1,13 +1,40 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { readCachedAuth, useAuthStore } from '@/store/useAuthStore';
 import { useRouter, usePathname } from 'next/navigation';
 import { apiFetch, PROFILE_MISMATCH_EVENT } from '@/lib/api';
-import { toast } from '@/components/practice/ui';
+import { toast } from '@/components/practice/toast';
 import { apiErrorMessage, networkErrorMessage } from '@/lib/apiError';
+
+// Public pages that render at once, before Firebase has restored the session:
+// they are server-rendered (legal text, sign-in form) or work signed out, so
+// holding them behind the loading spinner only delays the first paint and
+// hides their content from crawlers. Anything that reads auth state on these
+// pages must cope with it still loading (useAuthLoading() says when).
+// Every other route keeps the spinner until auth (and the profile) is known;
+// /session-ended and /admin/invite stay gated because they read the restored
+// Firebase user on mount.
+export function isPublicPath(pathname: string): boolean {
+  return (
+    pathname === '/auth' ||
+    pathname === '/privacy' ||
+    pathname === '/terms' ||
+    pathname === '/refunds' ||
+    pathname === '/subprocessors' ||
+    pathname === '/reset-password' ||
+    pathname === '/unsubscribe' ||
+    pathname === '/join' ||
+    pathname.startsWith('/join/')
+  );
+}
+
+const AuthLoadingContext = createContext(true);
+
+/** True until Firebase has reported the session (and the profile is loaded). */
+export const useAuthLoading = () => useContext(AuthLoadingContext);
 
 export default function AuthProvider({ children }: { children: React.ReactNode }) {
   const { setAuthUser, setRoleAndProfile, clearAuth } = useAuthStore();
@@ -155,7 +182,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     return () => window.removeEventListener(PROFILE_MISMATCH_EVENT, reload);
   }, [setRoleAndProfile]);
 
-  if (loading) {
+  if (loading && !isPublicPath(pathname ?? '')) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-[#f6f8f6]">
         <div className="text-center">
@@ -166,5 +193,5 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     );
   }
 
-  return <>{children}</>;
+  return <AuthLoadingContext.Provider value={loading}>{children}</AuthLoadingContext.Provider>;
 }

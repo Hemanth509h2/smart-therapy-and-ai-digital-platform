@@ -30,8 +30,8 @@
 # Stage 1: build the site
 # -----------------------------------------------------------------------------
 
-# Start from the official Node.js image (same version as local development).
-FROM node:24.21.0-bookworm-slim AS build
+# Start from the official Node.js image: Node 22, as in /.nvmrc and CI.
+FROM node:22-bookworm-slim AS build
 
 # All following commands run inside /app.
 WORKDIR /app
@@ -84,7 +84,7 @@ RUN --mount=type=cache,id=frontend-next-cache,target=/app/.next/cache \
 # -----------------------------------------------------------------------------
 
 # Start again from a clean Node.js image.
-FROM node:24.21.0-bookworm-slim
+FROM node:22-bookworm-slim
 
 WORKDIR /app
 

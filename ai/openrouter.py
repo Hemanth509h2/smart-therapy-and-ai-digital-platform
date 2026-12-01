@@ -8,24 +8,62 @@ Each falls back to DEFAULT_MODEL.
 
 Prompts ask for "JSON only" instead of forcing JSON mode, which some models
 mangle, and replies are parsed tolerantly with extract_json.
+
+Resilience (all settable in ai/.env):
+  OPENROUTER_TIMEOUT_SECONDS        one HTTP call (default 60)
+  OPENROUTER_RETRIES                extra tries of the same model after a 429,
+                                    a 5xx, a timeout or a network error, with
+                                    exponential backoff (default 2)
+  OPENROUTER_FALLBACK_MODELS        comma-separated models tried in order when
+                                    the feature's model fails: right away on a
+                                    404 (e.g. "No endpoints found", as the free
+                                    nemotron-3-super endpoint started doing) or
+                                    other non-retryable answer, else once its
+                                    retries are used up. Empty = no fallback.
+  OPENROUTER_TOTAL_TIMEOUT_SECONDS  cap on one chat() including retries and
+                                    fallbacks (default 150)
+Bad credentials (401/403) fail at once: another model won't help.
 """
 
 import asyncio
 import json
+import logging
 import os
+import random
+import time
 import urllib.error
 import urllib.request
+
+log = logging.getLogger("openrouter")
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 # The free endpoint of nemotron-3-super started returning 404 in Oct 2026. This
 # one is free and reliable but slow (~30s a call); for ~3s set the feature's
 # model to nvidia/nemotron-3-super-120b-a12b (paid).
 DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
-TIMEOUT_SECONDS = 180  # a long report on a slow free model can take minutes
+DEFAULT_TIMEOUT_SECONDS = 60
+DEFAULT_RETRIES = 2
+DEFAULT_TOTAL_TIMEOUT_SECONDS = 150
+BACKOFF_BASE_SECONDS = 1.0
+BACKOFF_MAX_SECONDS = 10.0
+# Statuses worth trying again on the same model.
+RETRYABLE_STATUSES = {408, 425, 429, 500, 502, 503, 504}
+# Statuses no other model can fix.
+FATAL_STATUSES = {401, 403}
+
+# Backward-compatible name for the per-call timeout's default.
+TIMEOUT_SECONDS = DEFAULT_TIMEOUT_SECONDS
 
 
 class LLMError(RuntimeError):
-    pass
+    """An OpenRouter call failed. `status` is the HTTP status when there was
+    one; `retryable` says whether trying the same model again may help."""
+
+    def __init__(self, message, status=None, retryable=False, retry_after=None):
+        super().__init__(message)
+        self.status = status
+        self.retryable = retryable
+        self.retry_after = retry_after
 
 
 def is_configured(env=os.environ):
@@ -44,7 +82,49 @@ def agent_model(env=os.environ):
     return env.get("OPENROUTER_AGENT_MODEL") or env.get("OPENROUTER_COPILOT_MODEL") or DEFAULT_MODEL
 
 
-def _post(messages, model, max_tokens, temperature, env):
+def _number(env, name, default, minimum):
+    try:
+        value = float(env.get(name) or default)
+    except ValueError:
+        return default
+    return max(minimum, value)
+
+
+def timeout_seconds(env=os.environ):
+    return _number(env, "OPENROUTER_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS, 1)
+
+
+def retries(env=os.environ):
+    return int(_number(env, "OPENROUTER_RETRIES", DEFAULT_RETRIES, 0))
+
+
+def total_timeout_seconds(env=os.environ):
+    return _number(env, "OPENROUTER_TOTAL_TIMEOUT_SECONDS", DEFAULT_TOTAL_TIMEOUT_SECONDS, 1)
+
+
+def fallback_models(env=os.environ):
+    return [m.strip() for m in (env.get("OPENROUTER_FALLBACK_MODELS") or "").split(",") if m.strip()]
+
+
+def models_to_try(model, env=os.environ):
+    """The feature's model, then the fallbacks, without repeats."""
+    seen, out = set(), []
+    for m in [model, *fallback_models(env)]:
+        if m and m not in seen:
+            seen.add(m)
+            out.append(m)
+    return out
+
+
+def _retry_after(e):
+    try:
+        value = float(e.headers.get("Retry-After"))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return max(0.0, value)
+
+
+def _post(messages, model, max_tokens, temperature, env, timeout=None):
     body = json.dumps({
         "model": model,
         "messages": messages,
@@ -62,16 +142,21 @@ def _post(messages, model, max_tokens, temperature, env):
         "X-Title": "STAAD Therapy",
     })
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as res:
+        with urllib.request.urlopen(req, timeout=timeout or timeout_seconds(env)) as res:
             data = json.loads(res.read())
     except urllib.error.HTTPError as e:
-        raise LLMError(f"OpenRouter returned {e.code} for model {model}: {_error_message(e)}") from e
-    except (urllib.error.URLError, TimeoutError, ValueError) as e:
-        raise LLMError(f"OpenRouter request failed: {type(e).__name__}") from e
+        raise LLMError(f"OpenRouter returned {e.code} for model {model}: {_error_message(e)}",
+                       status=e.code, retryable=e.code in RETRYABLE_STATUSES or e.code >= 500,
+                       retry_after=_retry_after(e)) from e
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise LLMError(f"OpenRouter request failed: {type(e).__name__}", retryable=True) from e
+    except ValueError as e:  # not JSON: usually a proxy error page
+        raise LLMError(f"OpenRouter request failed: {type(e).__name__}", retryable=True) from e
     try:
         return data["choices"][0]["message"]["content"] or ""
     except (KeyError, IndexError, TypeError) as e:
-        raise LLMError("OpenRouter reply had no message") from e
+        # A 200 carrying an upstream provider error instead of choices: transient.
+        raise LLMError("OpenRouter reply had no message", retryable=True) from e
 
 
 def _error_message(e):
@@ -84,9 +169,47 @@ def _error_message(e):
         return "no details"
 
 
-async def chat(messages, model, max_tokens=1500, temperature=0.2, env=os.environ):
-    """Returns the model's reply text. Runs the blocking HTTP call off the event loop."""
-    return await asyncio.to_thread(_post, messages, model, max_tokens, temperature, env)
+def _backoff(attempt, retry_after=None):
+    if retry_after is not None:
+        return min(retry_after, BACKOFF_MAX_SECONDS)
+    delay = min(BACKOFF_BASE_SECONDS * (2 ** attempt), BACKOFF_MAX_SECONDS)
+    return delay * (0.5 + random.random() / 2)  # jitter, so parallel callers spread out
+
+
+async def chat(messages, model, max_tokens=1500, temperature=0.2, env=os.environ, post=None):
+    """Returns the model's reply text, trying `model` and then
+    OPENROUTER_FALLBACK_MODELS as described at the top of this file. Runs the
+    blocking HTTP calls off the event loop. Raises the last LLMError when
+    every model failed. Logs model names and statuses only, never content."""
+    post = post or _post
+    deadline = time.monotonic() + total_timeout_seconds(env)
+    per_call = timeout_seconds(env)
+    tries_per_model = retries(env) + 1
+    last = None
+    candidates = models_to_try(model, env)
+    for index, current in enumerate(candidates):
+        for attempt in range(tries_per_model):
+            remaining = deadline - time.monotonic()
+            if remaining <= 1:
+                raise last or LLMError("OpenRouter request failed: overall time limit reached", retryable=True)
+            try:
+                return await asyncio.to_thread(post, messages, current, max_tokens, temperature, env,
+                                               min(per_call, remaining))
+            except LLMError as e:
+                last = e
+                if e.status in FATAL_STATUSES:
+                    raise
+                if not e.retryable or attempt == tries_per_model - 1:
+                    break  # on to the next model
+                delay = _backoff(attempt, e.retry_after)
+                log.warning("[openrouter] %s failed (%s); retrying in %.1fs", current, e.status or "network", delay)
+                if deadline - time.monotonic() <= delay + 1:
+                    break
+                await asyncio.sleep(delay)
+        if index + 1 < len(candidates):
+            log.warning("[openrouter] %s failed (%s); falling back to %s", current,
+                        getattr(last, "status", None) or "network", candidates[index + 1])
+    raise last or LLMError("OpenRouter request failed")
 
 
 def extract_json(raw):

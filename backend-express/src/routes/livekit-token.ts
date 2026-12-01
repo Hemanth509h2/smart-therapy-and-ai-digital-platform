@@ -44,10 +44,18 @@ router.get('/livekit-token', handle(async (req, res) => {
   // guest the therapist admitted from the waiting room, and is 'client'.
   // Everyone else gets no token at all.
   const [session, therapistId] = await Promise.all([
-    prisma.session.findUnique({ where: { id: roomName }, select: { therapistId: true } }),
+    prisma.session.findUnique({ where: { id: roomName }, select: { therapistId: true, status: true } }),
     therapistIdForUser(auth.uid),
   ])
   if (!session) return res.status(404).json({ error: 'This session no longer exists. It may have been deleted.' })
+  // A finished session's room is closed for everyone, the therapist included:
+  // no new call tokens once it is COMPLETED or CANCELLED.
+  if (session.status === 'COMPLETED' || session.status === 'CANCELLED') {
+    return res.status(410).json({
+      error: session.status === 'CANCELLED' ? 'This session was cancelled.' : 'This session has ended.',
+      ended: true,
+    })
+  }
 
   let claimedRole: 'therapist' | 'client'
   if (session.therapistId === therapistId) {

@@ -227,8 +227,6 @@ export default function GlassModulePanel({
   onLockToggle,
   onClose,
 }: GlassModulePanelProps) {
-  const isActive = activeModule !== null
-  const meta = activeModule ? MODULE_METADATA[activeModule] : null
   const availableIds = getAvailableModuleIds()
 
   const role = isTherapist ? 'therapist' : 'client'

@@ -29,8 +29,14 @@ interface Replies {
 }
 
 const TOKEN_TTL_MS = 5 * 60_000
-// The default free model takes ~30s a call, and a full report several of those.
-const TIMEOUT_MS = 200_000
+// The default for calls a request waits on (the copilot's insight). It must stay
+// below the platform's request limit (Vercel maxDuration is 60s in
+// vercel.json), or the function is killed before the caller gets an answer.
+export const SYNC_TIMEOUT_MS = 50_000
+// Background work that no request waits on (the session report) may take
+// longer, but only on a long-running server. On Vercel the function is still
+// bounded by maxDuration, so it gets the synchronous limit there.
+export const BACKGROUND_TIMEOUT_MS = process.env.VERCEL ? SYNC_TIMEOUT_MS : 200_000
 
 function serviceUrl(sessionId: string): string {
   const base = process.env.STT_RELAY_URL || process.env.NEXT_PUBLIC_STT_RELAY_URL || 'http://localhost:4100'
@@ -47,8 +53,10 @@ const unavailable = () => new PublicError("The AI service can't be reached right
 export function callAIService<K extends keyof Replies>(
   type: K,
   sessionId: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  opts: { timeoutMs?: number } = {}
 ): Promise<Replies[K]> {
+  const timeoutMs = opts.timeoutMs ?? SYNC_TIMEOUT_MS
   return new Promise((resolve, reject) => {
     let settled = false
     const ws = new WebSocket(serviceUrl(sessionId))
@@ -60,7 +68,7 @@ export function callAIService<K extends keyof Replies>(
       if (result instanceof Error) reject(result)
       else resolve(result)
     }
-    const timer = setTimeout(() => finish(new PublicError('The AI took too long to answer. Please try again.', 504)), TIMEOUT_MS)
+    const timer = setTimeout(() => finish(new PublicError('The AI took too long to answer. Please try again.', 504)), timeoutMs)
 
     ws.onopen = () => ws.send(JSON.stringify({ ...payload, type }))
     ws.onmessage = (event) => {

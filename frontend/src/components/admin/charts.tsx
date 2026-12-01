@@ -5,23 +5,17 @@
 // --viz-series / --viz-grid tokens (validated for both themes) and are re-read
 // when the theme changes. Every chart has a "Table" toggle with the same data.
 
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  BarElement,
-  CategoryScale,
-  Chart as ChartJS,
-  Filler,
-  LinearScale,
-  LineElement,
-  PointElement,
-  Tooltip,
-  type ChartOptions,
-} from 'chart.js';
-import { Bar, Line } from 'react-chartjs-2';
+import { useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
+import type { ChartOptions } from 'chart.js';
 import { useTheme } from '@/components/ThemeProvider';
 import { CARD, cx } from '@/components/admin/kit';
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Filler, Tooltip);
+// chart.js is loaded on demand (the card's frame and table render at once).
+const ChartCanvas = dynamic(() => import('@/components/admin/ChartCanvas'), {
+  ssr: false,
+  loading: () => <div className="h-full w-full animate-pulse rounded-lg" style={{ background: 'var(--glass-border)' }} />,
+});
 
 export interface Point {
   label: string;
@@ -159,7 +153,7 @@ export function ChartCard({
         </div>
       ) : (
         <div style={{ height }} role="img" aria-label={`${title}: ${data.map((d) => `${d.label} ${format(d.value)}`).join(', ')}`}>
-          {kind === 'line' ? <Line data={chartData as any} options={options as any} /> : <Bar data={chartData as any} options={options as any} />}
+          <ChartCanvas kind={kind} data={chartData} options={options} />
         </div>
       )}
     </div>

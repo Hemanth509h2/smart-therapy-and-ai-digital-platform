@@ -16,7 +16,6 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useSessionRoom } from '@/components/StaadVideo'
-import { RC } from '@/components/session/roomTheme'
 import { languageLabel } from '@/lib/translationLanguages'
 import { shouldShowCaption } from '@/lib/stt/sarvam'
 import { saveCaption } from '@/lib/captionLog'

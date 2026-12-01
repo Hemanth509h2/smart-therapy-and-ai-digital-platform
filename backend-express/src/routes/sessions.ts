@@ -5,7 +5,8 @@ import { requireActivePlan } from '@/lib/billing/subscriptions';
 import { requireAuth } from '@/lib/http/apiAuth';
 import { errorResponse, logError, notYourProfile } from '@/lib/http/apiError';
 import { clientOfTherapist, sessionRoleFor } from '@/lib/core/ownership';
-import { isIsoDate } from '@/lib/http/validate';
+import { isIsoDate, optStr, reqStr } from '@/lib/http/validate';
+import { adminOverride } from '@/lib/http/adminAccess';
 import { provisionSessionDocs, markSessionEnded, revokeSessionUid } from '@/lib/sessions/session-provisioning';
 import { getOrCreateGuestInvite } from '@/lib/sessions/guest-invite';
 import { checkAIConsent } from '@/lib/sessions/transcript-store';
@@ -67,19 +68,13 @@ export const router = Router();
 
 // ---- /api/sessions -------------------------------------------------------------
 
-// The caller must own the referenced therapist/client profile or be an ADMIN.
-async function mayAccess(uid: string, ref: { therapistId?: string | null; clientId?: string | null }) {
-  const [therapist, client, user] = await Promise.all([
-    ref.therapistId
-      ? appDb.profileTherapist.findUnique({ where: { id: ref.therapistId }, select: { userId: true } })
-      : null,
-    ref.clientId
-      ? prisma.profileClient.findUnique({ where: { id: ref.clientId }, select: { userId: true } })
-      : null,
-    prisma.user.findUnique({ where: { id: uid }, select: { role: true } }),
-  ]);
-  if (user?.role === 'ADMIN') return true;
-  return ref.therapistId ? therapist?.userId === uid : client?.userId === uid;
+// Creating a session: the caller must own the therapist profile. Otherwise
+// only an admin with people.write may create one on the professional's
+// behalf, and that is recorded in the admin audit log.
+async function mayCreateFor(req: Request, auth: { uid: string; email: string | null }, therapistId: string) {
+  const therapist = await appDb.profileTherapist.findUnique({ where: { id: therapistId }, select: { userId: true } });
+  if (therapist?.userId === auth.uid) return true;
+  return adminOverride(req, auth, 'people.write', 'session.create_for_therapist', { type: 'ProfileTherapist', id: therapistId });
 }
 
 
@@ -141,8 +136,13 @@ router.post('/sessions', handle(async (req, res) => {
     const auth = await requireAuth(req);
     if (!auth.ok) return send(res, auth.response);
 
-    const { therapistId, clientId, scheduledAt, booking } = req.body;
-    if (!therapistId || !(await mayAccess(auth.uid, { therapistId }))) {
+    const { clientId, scheduledAt, booking } = req.body;
+    const therapistId = reqStr(req.body.therapistId, 'The therapist profile', 100);
+    optStr(clientId, 'The client', 128);
+    if (booking !== undefined && booking !== null && typeof booking !== 'boolean') {
+      return res.status(400).json({ error: 'booking must be true or false.' });
+    }
+    if (!(await mayCreateFor(req, auth, therapistId))) {
       return send(res, notYourProfile('this therapist profile'));
     }
     if (!isIsoDate(scheduledAt)) {
@@ -252,8 +252,11 @@ router.patch('/sessions/:sessionId', handle(async (req, res) => {
     const queryScheduledAt = queryParams(req).get('scheduledAt') ?? undefined;
     const finalAction = action ?? queryAction;
     const finalScheduledAt = scheduledAt ?? queryScheduledAt;
-    if (!finalAction) {
+    if (typeof finalAction !== 'string' || !['start', 'end', 'cancel', 'reschedule'].includes(finalAction)) {
       return res.status(400).json({ error: "We couldn't tell what to do with this session. Refresh the page and try again." });
+    }
+    if (finalScheduledAt !== undefined && finalScheduledAt !== null && !isIsoDate(finalScheduledAt)) {
+      return res.status(400).json({ error: 'Choose a valid new date and time for the session.' });
     }
 
     const existing = await prisma.session.findUnique({
@@ -592,7 +595,7 @@ router.patch('/sessions/:sessionId/lobby', handle(async (req, res) => {
     if (!owner.ok) return send(res, owner.response);
 
     const { uid, action } = req.body;
-    if (typeof uid !== 'string' || !['admit', 'deny', 'remove'].includes(action)) {
+    if (typeof uid !== 'string' || !uid || uid.length > 200 || !['admit', 'deny', 'remove'].includes(action)) {
       return res.status(400).json({ error: "We couldn't tell what to do with this person. Refresh the page and try again." });
     }
     const entry = await getLobbyEntry(req.params.sessionId, uid);

@@ -9,6 +9,7 @@ any failure all mean "no study material", and the analysis goes on without it.
 import asyncio
 import logging
 import os
+import threading
 
 import rag
 
@@ -25,16 +26,63 @@ _SEARCH = """
     LIMIT %(k)s"""
 
 
+# One long-lived connection to the HIPAA database, shared by every insight in
+# this process, instead of two new connections (TLS + auth to Neon) per
+# insight. psycopg_pool isn't installed, so this is a pool of one: a lock
+# serialises its use (the two queries take milliseconds) and a connection the
+# server closed (Neon drops idle ones) is replaced once, transparently.
+# Autocommit, so the read-only queries never leave a transaction open.
+_conn = None
+_conn_url = None
+_conn_lock = threading.Lock()
+
+
+def _connection(env):
+    global _conn, _conn_url
+    url = env.get(rag.HIPAA_DB)
+    if _conn is not None and (_conn.closed or _conn.broken or _conn_url != url):
+        _close()
+    if _conn is None:
+        conn = rag.connect(rag.HIPAA_DB, env)
+        conn.autocommit = True
+        _conn, _conn_url = conn, url
+    return _conn
+
+
+def _close():
+    global _conn, _conn_url
+    conn, _conn, _conn_url = _conn, None, None
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _run(sql, params, env):
+    """Runs one read query on the shared connection; returns all rows. Retries
+    once on a fresh connection when the old one turns out to be dead."""
+    import psycopg
+
+    with _conn_lock:
+        for attempt in (1, 2):
+            conn = _connection(env)
+            try:
+                return conn.execute(sql, params).fetchall()
+            except psycopg.OperationalError:
+                _close()
+                if attempt == 2:
+                    raise
+
+
 def _has_material(therapist_uid, env):
-    with rag.connect(rag.HIPAA_DB, env) as conn:
-        return conn.execute("SELECT EXISTS (SELECT 1 FROM document_chunks WHERE therapist_id = %s)",
-                            (therapist_uid,)).fetchone()[0]
+    return _run("SELECT EXISTS (SELECT 1 FROM document_chunks WHERE therapist_id = %s)",
+                (therapist_uid,), env)[0][0]
 
 
 def _query(embedding, therapist_uid, env):
-    with rag.connect(rag.HIPAA_DB, env) as conn:
-        return conn.execute(_SEARCH, {"v": rag.vector_literal(embedding), "tid": therapist_uid,
-                                      "min": MIN_SIMILARITY, "k": TOP_K}).fetchall()
+    return _run(_SEARCH, {"v": rag.vector_literal(embedding), "tid": therapist_uid,
+                          "min": MIN_SIMILARITY, "k": TOP_K}, env)
 
 
 async def search(therapist_uid, query_text, env=os.environ):

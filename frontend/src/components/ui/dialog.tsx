@@ -7,13 +7,18 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
 
-// Default to non-modal. In Base UI's *modal* mode everything outside the dialog
-// (including a Select/dropdown popup, which portals to <body>) is made inert, so
-// the Select's anchor positioner never runs and its popup collapses to 0×0 —
-// options render but have no clickable area. Non-modal keeps click-outside-to-
-// close and avoids trapping the portaled dropdowns. Override with modal if a
-// given dialog has no nested popups and needs scroll-lock/focus-trap.
-function Dialog({ modal = false, ...props }: DialogPrimitive.Root.Props) {
+// Modal by default: focus is trapped inside the dialog, the page behind is
+// hidden from assistive tech and scroll is locked.
+//
+// It used to default to non-modal because a Base UI <Select> popup (portaled to
+// <body>) inside a modal dialog was made inert and collapsed to 0x0. No dialog
+// renders a Base UI Select/Menu/Popover any more (pickers inside dialogs are
+// native <select>s or render inside the popup), and toasts stay announced
+// because Base UI leaves aria-live regions (Sileo's toaster) un-hidden.
+// If a portaled popup is ever placed inside a dialog again, either render it
+// inside the dialog's popup (portal container) or pass modal="trap-focus" on
+// that one dialog — it keeps the focus trap but leaves outside clicks alone.
+function Dialog({ modal = true, ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" modal={modal} {...props} />
 }
 

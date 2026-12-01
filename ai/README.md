@@ -13,7 +13,7 @@ and all app data; it sends this service only what each AI task needs.
   popup (WebSocket `/call-plan`). The therapist uploads or pastes the client's
   previous notes; the agent reads them, searches the STAAD module reports
   (`module_report_chunks` in the backend's Postgres, filled by
-  `backend-express/scripts/maintenance/ingest-module-reports.ts`), and returns
+  `scripts/ingest_module_reports.py`), and returns
   recommended modules and a task list for the call. Later in the call it marks
   tasks covered from the live transcript. The token comes from the backend's
   `/api/call-plan-token`, which checks session ownership, plan and AI consent.
@@ -88,6 +88,14 @@ and `NVIDIA_API_KEY` set (plus any `OPENROUTER_*_MODEL`). The backend needs
 plain `websockets` server, not WSGI, so `worker.py` provides a gunicorn worker
 that serves it. Set `WEB_CONCURRENCY` for more worker processes (default 1).
 To run it the same way locally: `gunicorn` from this folder.
+
+With Docker Compose (repository root) this service is `ai`, published on
+`${BIND_ADDRESS:-0.0.0.0}:4100`; compose sets `NODE_ENV=production` and
+`ALLOWED_ORIGINS` from `WEBSITE_URL`, and the backend reaches it at
+`http://ai:4100`. The image (Python 3.12) runs as a non-root user and has a
+`/health` health check. On a public server, browsers must reach it through an
+HTTPS reverse proxy (`wss://`), see `DOCKER_REPORT.md`. CI runs the test suite
+on every change under `ai/` (`.github/workflows/ai-ci.yml`).
 
 Every request gets one access-log line, in the same format as gunicorn's own
 lines: client IP (first `X-Forwarded-For` entry when behind a proxy), method,

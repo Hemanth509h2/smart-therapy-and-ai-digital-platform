@@ -9,9 +9,11 @@ import { checkAIConsent } from '@/lib/sessions/transcript-store';
 import { deliver, notify } from '@/lib/email/notify';
 import { reportReadyEmail } from '@/lib/email/templates';
 import { emailForUser } from '@/lib/email/recipients';
-import { generateSessionReport } from '@/lib/reports/generate';
+import { generateSessionReport, type ReportClient } from '@/lib/reports/generate';
 import { getReportStats } from '@/lib/reports/session-data';
-import { errorResponse } from '@/lib/http/apiError';
+import { claimReportJob, finishReportJob, getReportJob, runInBackground } from '@/lib/reports/job';
+import { BACKGROUND_TIMEOUT_MS } from '@/lib/ai-service';
+import { PublicError, errorResponse, logError } from '@/lib/http/apiError';
 import { handle, queryParams, send } from '@/lib/http/reply';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
 
@@ -58,16 +60,24 @@ router.get('/session-report', handle(async (req, res) => {
     }
 
     const report = await prisma.sessionReport.findFirst({ where })
-    // Stats live on the Firestore session doc, saved when the report was generated.
+    // Stats live in Firestore, saved when the report was generated.
     const stats = report ? await getReportStats(sessionId) : null
-    return res.json({ report, stats })
+    // The generation job's state (see POST), for the therapist's browser to poll.
+    const job = user.role === 'THERAPIST' ? await getReportJob(sessionId).catch(() => null) : null
+    return res.json({ report, stats, job })
   } catch (e: any) {
     return send(res, errorResponse(e, 'session-report get'))
   }
 }));
 
-// Generate (or regenerate) the report for a session, then persist it.
-// Only the therapist who owns the session may do this.
+// Start generating (or regenerating) the report for a session. Only the
+// therapist who owns the session may do this.
+//
+// Answers 202 { job } at once and generates in the background: a report can
+// take longer than a request may stay open (Vercel maxDuration 60s). The
+// browser polls GET /api/session-report until `job.status` is 'done' (the
+// report is then in `report`) or 'failed' (`job.error` says why). A second
+// POST while a job is running joins that job instead of starting another.
 router.post('/session-report', handle(async (req, res) => {
   try {
     const auth = await requireTherapist(req)
@@ -77,7 +87,7 @@ router.post('/session-report', handle(async (req, res) => {
       'You have generated many reports in the last hour. Wait a little and try again.')) return
 
     const { sessionId } = req.body
-    if (!sessionId) {
+    if (!sessionId || typeof sessionId !== 'string') {
       return res.status(400).json({ error: "We couldn't tell which session this is for. Refresh the page and try again." })
     }
 
@@ -113,20 +123,51 @@ router.post('/session-report', handle(async (req, res) => {
       },
     })
 
-    const { content, model, stats } = await generateSessionReport(sessionId, {
-      // First name only: the model doesn't need the client's full name.
-      name: session.client.firstName.trim(),
-      age: ageFrom(session.client.dateOfBirth),
-      conditions: session.client.diagnosis,
-      sessionNumber: priorCount,
-    })
+    const { job, started } = await claimReportJob(sessionId)
+    if (!started) return res.status(202).json({ job })
 
-    const report = await prisma.sessionReport.upsert({
-      where: { sessionId },
+    runInBackground(runReportJob({
+      sessionId,
+      therapistId: session.therapistId,
+      clientId: session.clientId,
+      // First name only: the model doesn't need the client's full name.
+      client: {
+        name: session.client.firstName.trim(),
+        age: ageFrom(session.client.dateOfBirth),
+        conditions: session.client.diagnosis,
+        sessionNumber: priorCount,
+      },
+      therapistUid: auth.uid,
+      therapistFirstName: auth.therapist.firstName,
+      sessionDate: session.startedAt ?? session.scheduledAt,
+    }))
+
+    return res.status(202).json({ job })
+  } catch (e: any) {
+    return send(res, errorResponse(e, 'session-report generate', "We couldn't generate the report. Please try again."))
+  }
+}));
+
+// The background half of POST: generate, save, e-mail, and record the outcome
+// on the job. Never throws.
+async function runReportJob(p: {
+  sessionId: string
+  therapistId: string
+  clientId: string
+  client: ReportClient
+  therapistUid: string
+  therapistFirstName: string | null
+  sessionDate: Date
+}): Promise<void> {
+  try {
+    const { content, model } = await generateSessionReport(p.sessionId, p.client, { timeoutMs: BACKGROUND_TIMEOUT_MS })
+
+    await prisma.sessionReport.upsert({
+      where: { sessionId: p.sessionId },
       create: {
-        sessionId,
-        therapistId: session.therapistId,
-        clientId: session.clientId,
+        sessionId: p.sessionId,
+        therapistId: p.therapistId,
+        clientId: p.clientId,
         content,
         model,
       },
@@ -139,19 +180,20 @@ router.post('/session-report', handle(async (req, res) => {
         generatedAt: new Date(),
       },
     })
+    await finishReportJob(p.sessionId, {})
 
-    // Usually requested as the call ends (keepalive), so the therapist may
-    // have left the page: tell them the draft is waiting.
-    await deliver(notify('sessions', await emailForUser(auth.uid), reportReadyEmail({
-      firstName: auth.therapist.firstName,
-      sessionDate: session.startedAt ?? session.scheduledAt,
+    // Usually requested as the call ends, so the therapist may have left the
+    // page: tell them the draft is waiting.
+    await deliver(notify('sessions', await emailForUser(p.therapistUid), reportReadyEmail({
+      firstName: p.therapistFirstName,
+      sessionDate: p.sessionDate,
     })))
-
-    return res.json({ report, stats })
-  } catch (e: any) {
-    return send(res, errorResponse(e, 'session-report generate', "We couldn't generate the report. Please try again."))
+  } catch (e) {
+    logError('session-report job', e)
+    const error = e instanceof PublicError ? e.message : "We couldn't generate the report. Please try again."
+    await finishReportJob(p.sessionId, { error }).catch((err) => logError('session-report job state', err))
   }
-}));
+}
 
 // Save the therapist's edits to the report body. Only the therapist who owns
 // the session may do this.

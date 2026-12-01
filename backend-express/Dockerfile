@@ -29,7 +29,8 @@
 # -----------------------------------------------------------------------------
 # Stage 1: build the app
 # -----------------------------------------------------------------------------
-FROM node:24.21.0-bookworm-slim AS build
+# Node 22: "engines" in package.json, /.nvmrc and CI use the same major.
+FROM node:22-bookworm-slim AS build
 
 # Prisma's database engine needs OpenSSL, and CA certificates for TLS.
 RUN apt-get update \
@@ -56,7 +57,7 @@ RUN npm prune --omit=dev
 # -----------------------------------------------------------------------------
 # Stage 2: the image that actually runs
 # -----------------------------------------------------------------------------
-FROM node:24.21.0-bookworm-slim
+FROM node:22-bookworm-slim
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssl ca-certificates \

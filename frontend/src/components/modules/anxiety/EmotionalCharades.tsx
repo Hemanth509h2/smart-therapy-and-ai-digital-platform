@@ -216,7 +216,6 @@ export default function EmotionalCharades({ sessionId, role, isLocked }: Emotion
   const [showCheckIn, setShowCheckIn] = useState(false)
   const [checkIns, setCheckIns] = useState<CheckInRecord[]>([])
   const [cardFlip, setCardFlip] = useState(false)
-  const [animKey, setAnimKey] = useState(0)
   const [elapsed, setElapsed] = useState(0)
 
   const feedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)

@@ -20,7 +20,8 @@ export interface GeneratedReport {
 
 export async function generateSessionReport(
   sessionId: string,
-  client: ReportClient
+  client: ReportClient,
+  opts: { timeoutMs?: number } = {}
 ): Promise<GeneratedReport> {
   const inputs = await getReportInputs(sessionId)
 
@@ -38,6 +39,6 @@ export async function generateSessionReport(
       therapistNotes: inputs.therapistNotes.map(({ content }) => ({ content })),
       callPlan: inputs.callPlan ?? null,
     },
-  })
+  }, opts)
   return { content, model, stats }
 }

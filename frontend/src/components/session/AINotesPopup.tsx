@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { doc, onSnapshot, updateDoc, arrayUnion, serverTimestamp } from 'firebase/firestore'
+import { doc, onSnapshot } from 'firebase/firestore'
 import { db } from '@/lib/firestore'
+import { clinicalDoc, saveTherapistNote } from '@/lib/sessionClinical'
 import {
   CheckCircle2, Bookmark, Star, Flag, MoreHorizontal,
   Bold, Italic, Underline, List, ListOrdered, Link2, Undo2, Redo2,
@@ -159,10 +160,21 @@ export default function AINotesPopup({
       const d = snap.data()
       if (Array.isArray(d.transcript)) setTranscript(d.transcript as TranscriptEntry[])
       if (Array.isArray(d.moduleEvents)) setModuleEvents(d.moduleEvents as ModuleEventEntry[])
-      if (Array.isArray(d.therapistNotes)) setSavedNotes(d.therapistNotes as SavedNote[])
-      setCallPlan(d.callPlan && Array.isArray(d.callPlan.tasks) ? (d.callPlan as CallPlan) : null)
     })
-    return () => unsub()
+    // Notes and the call plan are professional-only (lib/sessionClinical.ts).
+    const unsubClinical = onSnapshot(
+      clinicalDoc(sessionId),
+      (snap) => {
+        const d = snap.data() ?? {}
+        setSavedNotes(Array.isArray(d.therapistNotes) ? (d.therapistNotes as SavedNote[]) : [])
+        setCallPlan(d.callPlan && Array.isArray(d.callPlan.tasks) ? (d.callPlan as CallPlan) : null)
+      },
+      (e) => console.warn('[AI Notes] Could not load notes:', e.code)
+    )
+    return () => {
+      unsub()
+      unsubClinical()
+    }
   }, [sessionId])
 
   const timeline = useMemo<TimelineEntry[]>(() => {
@@ -197,10 +209,7 @@ export default function AINotesPopup({
     if (!text.trim() || saving) return
     setSaving(true)
     try {
-      await updateDoc(doc(db, 'sessions', sessionId), {
-        therapistNotes: arrayUnion({ content: text.trim(), timestamp: new Date().toISOString() }),
-        therapistNotesLastUpdated: serverTimestamp(),
-      })
+      await saveTherapistNote(sessionId, text.trim())
       setSavedAt(Date.now())
       setText('')
       toast('Note saved', 'success')

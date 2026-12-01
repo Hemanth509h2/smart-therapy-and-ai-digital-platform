@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2, Star } from 'lucide-react';
 import { DsDialog, Field, toast } from './ui';
 import { apiFetch } from '@/lib/api';

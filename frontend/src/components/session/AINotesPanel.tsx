@@ -1,7 +1,8 @@
 'use client'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { doc, onSnapshot, updateDoc, arrayUnion, serverTimestamp } from 'firebase/firestore'
+import { doc, onSnapshot } from 'firebase/firestore'
 import { db } from '@/lib/firestore'
+import { clinicalDoc, saveTherapistNote } from '@/lib/sessionClinical'
 import {
   CheckCircle2, Bookmark, Star, Flag, MoreHorizontal,
   Bold, Italic, Underline, List, ListOrdered, Link2, Undo2, Redo2,
@@ -57,12 +58,11 @@ const fmtOffset = (ms: number) => {
 
 // AI Notes sidebar panel: session timeline + note editor + AI suggestions.
 //
-// All data comes from the `sessions/{sessionId}` doc that already backs the
-// session room — `transcript` (Deepgram chunks written by the RAG pipeline),
-// `moduleEvents` (module activity log) and `therapistNotes` (the existing
-// in-call notes array the end-of-session report reads). Saving appends to
-// `therapistNotes` exactly as the previous NotesPanel did — same field, same
-// shape, so the report generator is unaffected.
+// The timeline comes from the `sessions/{sessionId}` doc that backs the
+// session room — `transcript` (speech-to-text lines) and `moduleEvents`
+// (module activity log). The in-call notes the end-of-session report reads are
+// in the professional-only `sessions/{sessionId}/private/clinical` doc
+// (`therapistNotes`, see lib/sessionClinical.ts); saving appends there.
 export default function AINotesPanel({
   sessionId,
   sessionStartedAt,
@@ -91,9 +91,20 @@ export default function AINotesPanel({
       const d = snap.data()
       if (Array.isArray(d.transcript)) setTranscript(d.transcript as TranscriptEntry[])
       if (Array.isArray(d.moduleEvents)) setModuleEvents(d.moduleEvents as ModuleEventEntry[])
-      if (Array.isArray(d.therapistNotes)) setSavedNotes(d.therapistNotes as SavedNote[])
     })
-    return () => unsub()
+    // Notes are professional-only (lib/sessionClinical.ts).
+    const unsubClinical = onSnapshot(
+      clinicalDoc(sessionId),
+      (snap) => {
+        const d = snap.data() ?? {}
+        setSavedNotes(Array.isArray(d.therapistNotes) ? (d.therapistNotes as SavedNote[]) : [])
+      },
+      (e) => console.warn('[AI Notes] Could not load notes:', e.code)
+    )
+    return () => {
+      unsub()
+      unsubClinical()
+    }
   }, [sessionId])
 
   // Key moments, not a flat transcript: longer client utterances read as the
@@ -131,10 +142,7 @@ export default function AINotesPanel({
     if (!text.trim() || saving) return
     setSaving(true)
     try {
-      await updateDoc(doc(db, 'sessions', sessionId), {
-        therapistNotes: arrayUnion({ content: text.trim(), timestamp: new Date().toISOString() }),
-        therapistNotesLastUpdated: serverTimestamp(),
-      })
+      await saveTherapistNote(sessionId, text.trim())
       setSavedAt(Date.now())
       setText('')
       toast('Note saved', 'success')

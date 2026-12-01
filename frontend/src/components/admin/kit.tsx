@@ -51,7 +51,7 @@ export function AdminPage({
   back?: { href: string; label: string };
   children: React.ReactNode;
 }) {
-  const { uid, role, profile, can } = useAdmin();
+  const { uid, role, can } = useAdmin();
   const router = useRouter();
   const { refresh, refreshing } = usePageRefresh();
 

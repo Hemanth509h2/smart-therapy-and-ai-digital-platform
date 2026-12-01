@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useNow, usePracticeData, useTherapistGuard } from '@/hooks/usePracticeData';
 import { StaadShell } from '@/components/staad/Shell';

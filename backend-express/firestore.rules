@@ -67,6 +67,17 @@ service cloud.firestore {
       return hasRole('THERAPIST') || hasRole('ADMIN');
     }
 
+    // The session's OWN therapist (or the owner of a private preview room).
+    // `liveSessions/{id}.therapistUid` is written by the server only, like
+    // allowedUids. Rooms provisioned before that field existed fall back to
+    // the role claim of a member until they are re-provisioned or backfilled
+    // (scripts/maintenance/move-clinical-fields.mjs).
+    function isSessionTherapist(sid) {
+      return isSessionMember(sid)
+        && isProfessional()
+        && liveSessionData(sid).get('therapistUid', request.auth.uid) == request.auth.uid;
+    }
+
     // Top-level fields this write changes.
     function changedKeys() {
       return request.resource.data.diff(resource.data).affectedKeys();
@@ -79,6 +90,55 @@ service cloud.firestore {
       return !(field in changedKeys())
         || (request.resource.data.get(field, []) is list
             && request.resource.data.get(field, []).hasAll(resource.data.get(field, [])));
+    }
+
+    // A list field grows by exactly ONE entry appended at the end, with every
+    // earlier entry unchanged (what arrayUnion of a single new value does).
+    // Pairs with a shape check on that last entry, so nothing unvalidated can
+    // slip in at another position.
+    function appendsOne(field) {
+      return request.resource.data.get(field, null) is list
+        && request.resource.data.get(field, []).size() == resource.data.get(field, []).size() + 1
+        // (A zero-length range is an evaluation error, hence the size check.)
+        && (resource.data.get(field, []).size() == 0
+            || request.resource.data.get(field, [])[0:resource.data.get(field, []).size()]
+                 == resource.data.get(field, []));
+    }
+    function lastEntry(field) {
+      return request.resource.data.get(field, [])[resource.data.get(field, []).size()];
+    }
+
+    // transcript[]: { text, speaker, timestamp, sessionMinute }, written only by
+    // the session's therapist's browser (useSessionTranscription), which runs
+    // one speech-to-text pipe per LiveKit track and labels each line by whose
+    // track it came from: its own mic 'therapist', the remote mic 'client'.
+    function validTranscriptEntry(e) {
+      return e is map
+        && e.keys().hasOnly(['text', 'speaker', 'timestamp', 'sessionMinute'])
+        && e.keys().hasAll(['text', 'speaker', 'timestamp'])
+        && e.text is string && e.text.size() > 0 && e.text.size() <= 5000
+        && e.speaker in ['therapist', 'client']
+        && e.timestamp is number
+        && e.get('sessionMinute', 0) is number;
+    }
+    // captions[]: { id, speaker, text, original, at } from CaptionOverlay /
+    // lib/captionLog.ts, stored by the therapist's browser only.
+    function validCaptionEntry(e) {
+      return e is map
+        && e.keys().hasOnly(['id', 'speaker', 'text', 'original', 'at'])
+        && e.keys().hasAll(['id', 'speaker', 'text', 'at'])
+        && e.id is string && e.id.size() <= 200
+        && e.speaker is string && e.speaker.size() <= 120
+        && e.text is string && e.text.size() > 0 && e.text.size() <= 5000
+        && e.get('original', '') is string && e.get('original', '').size() <= 5000
+        && e.at is number;
+    }
+    function validLogAppend(field) {
+      return !(field in changedKeys())
+        || (appendsOne(field)
+            && (field == 'transcript'
+                  ? validTranscriptEntry(lastEntry(field))
+                  : validCaptionEntry(lastEntry(field))));
     }
 
     // aiConsent: each side may set only its OWN flag, to a boolean. The server
@@ -148,7 +208,9 @@ service cloud.firestore {
     //               their own participants entry (session page), timestamps
     //   therapist   activeModuleId, whiteboard, therapistControl, status:'ended'
     //               (session page; all gated on isTherapist there)
-    // allowedUids and everything else are server-only (session-provisioning.ts).
+    // allowedUids, therapistUid and everything else are server-only
+    // (session-provisioning.ts). When the session ends the server cuts
+    // allowedUids down to the therapist, ending the client's and guests' access.
     //
     // Provisioned server-side. A client that could create this document could
     // mint its own `allowedUids` and thereby grant itself access to any
@@ -172,8 +234,11 @@ service cloud.firestore {
     }
 
     // ── sessions/{sessionId} ────────────────────────────────────────────────
-    // The durable session record: aiConsent, transcript[], aiInsight,
-    // moduleEvents[], therapistNotes[].
+    // The durable session record: aiConsent, transcript[], captions[],
+    // moduleEvents[], whiteboard state. Readable by every member, the client
+    // and admitted guests included, so it must hold nothing professional-only:
+    // the therapist's notes, call plan, the copilot's insight and risk events
+    // live in the `private/clinical` subdocument below.
     //
     // Authorised off the SAME allowedUids as the live room, so the two can
     // never disagree. Also provisioned server-side; the client only updates.
@@ -184,28 +249,50 @@ service cloud.firestore {
       allow delete: if false;
 
       // Field-level limits. Written from the browser (see frontend/src):
-      //   both sides  captions, transcript (useSessionTranscription, CaptionOverlay),
-      //               moduleEvents (lib/sessionEvents), whiteboard* (StaadWhiteboard),
+      //   both sides  moduleEvents (lib/sessionEvents), whiteboard* (StaadWhiteboard),
       //               their own aiConsent flag (session page)
-      //   therapist   therapistNotes (NotesPanel, AINotesPanel/Popup), callPlan
-      //               (CallPlanTab)
-      // aiInsight, reportStats, sessionId, preview and the rest are written by the
-      // server only (Admin SDK). Logs only grow from the browser.
+      //   therapist   transcript (useSessionTranscription), captions (CaptionOverlay),
+      //               transcriptLastUpdated
+      // reportStats, sessionId, preview and the rest are written by the server
+      // only (Admin SDK). Logs only grow from the browser, one checked entry at
+      // a time for the transcript and captions (they are fed to the AI).
       allow update: if isSessionMember(sessionId)
         && changedKeys().hasOnly(
-             isProfessional()
+             isSessionTherapist(sessionId)
                ? ['aiConsent', 'captions', 'transcript', 'transcriptLastUpdated',
                   'moduleEvents', 'moduleEventsLastUpdated',
-                  'whiteboardElements', 'whiteboardUpdatedBy', 'whiteboardUpdatedAt',
-                  'therapistNotes', 'therapistNotesLastUpdated', 'callPlan']
-               : ['aiConsent', 'captions', 'transcript', 'transcriptLastUpdated',
+                  'whiteboardElements', 'whiteboardUpdatedBy', 'whiteboardUpdatedAt']
+               : ['aiConsent',
                   'moduleEvents', 'moduleEventsLastUpdated',
                   'whiteboardElements', 'whiteboardUpdatedBy', 'whiteboardUpdatedAt'])
         && ownConsentOnly()
-        && appendOnly('captions')
-        && appendOnly('transcript')
-        && appendOnly('moduleEvents')
-        && appendOnly('therapistNotes');
+        && validLogAppend('transcript')
+        && validLogAppend('captions')
+        // The retention job finds stale transcripts by this; only the server's clock may set it.
+        && (!('transcriptLastUpdated' in changedKeys())
+            || request.resource.data.transcriptLastUpdated == request.time)
+        && appendOnly('moduleEvents');
+
+      // ── private/clinical: professional-only session data ─────────────────
+      // therapistNotes[] (AINotesPanel/Popup), callPlan (CallPlanTab), written
+      // by the session's therapist; aiInsight, copilotEvents[] (risk levels and
+      // details), reportStats and reportJob written by the server only. Only
+      // the session's own therapist may read it: never the client or a guest.
+      match /private/{docId} {
+        allow get: if docId == 'clinical' && isSessionTherapist(sessionId);
+        allow list: if false;
+        // setDoc(..., { merge: true }) creates it on the first note or plan.
+        allow create: if docId == 'clinical' && isSessionTherapist(sessionId)
+          && request.resource.data.keys().hasOnly(
+               ['therapistNotes', 'therapistNotesLastUpdated', 'callPlan'])
+          && request.resource.data.get('therapistNotes', []) is list
+          && request.resource.data.get('callPlan', {}) is map;
+        allow update: if docId == 'clinical' && isSessionTherapist(sessionId)
+          && changedKeys().hasOnly(['therapistNotes', 'therapistNotesLastUpdated', 'callPlan'])
+          && appendOnly('therapistNotes')
+          && (!('callPlan' in changedKeys()) || request.resource.data.callPlan is map);
+        allow delete: if false;
+      }
 
       // ── rawSessionLog: the session diary ─────────────────────────────────
       // Append-only time series of attention scores (and, once the deferred
@@ -226,6 +313,7 @@ service cloud.firestore {
                  && request.resource.data.value <= 100)
                ||
                (request.resource.data.type == 'transcript'
+                 && isSessionTherapist(sessionId)
                  && request.resource.data.value is string
                  && request.resource.data.value.size() <= 10000)
              );

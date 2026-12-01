@@ -7,7 +7,7 @@ import { errorResponse } from '@/lib/http/apiError';
 import { audit } from '@/lib/admin/audit';
 import { mailConfigured, sendMail } from '@/lib/core/mail';
 import { getSetting } from '@/lib/core/settings';
-import { handle, reply, send } from '@/lib/http/reply';
+import { handle, send } from '@/lib/http/reply';
 
 export const router = Router();
 

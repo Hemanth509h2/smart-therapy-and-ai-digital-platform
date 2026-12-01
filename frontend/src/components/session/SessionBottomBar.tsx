@@ -1,5 +1,4 @@
 'use client'
-import { useLocalParticipant } from '@livekit/components-react'
 import {
   Mic, MicOff, Camera, CameraOff, PhoneOff, ChevronUp,
   MonitorUp, NotebookPen, PenTool, Blocks, Settings,
@@ -7,13 +6,14 @@ import {
 } from 'lucide-react'
 import { RC } from './roomTheme'
 import type { SidebarPanel } from './sessionPanels'
+import { DeviceWarnBadge, deviceIssueShort, useDeviceToggles } from './mediaDevices'
 
 // Therapist bottom bar.
 //   [End Call] [Mic ▾] [Camera ▾]   ···   [Screen Share] [AI Assistant] [AI Notes]
 //   [Whiteboard] [Therapy Modules] [Reactions] [Control] [Settings]
 //
-// Mic/camera use the same LiveKit toggles as before; the dropdown chevrons are
-// visual affordances only (device switching is not wired up). Screen share is a
+// Mic/camera use the shared LiveKit toggles (failures show a warning badge and
+// the device notice); device switching lives behind Settings. Screen share is a
 // UI toggle placeholder — no screen-share implementation exists in the codebase
 // to reuse. Reactions and Control (therapist lock) are carried over from the
 // previous toolbar so no existing feature is lost.
@@ -33,6 +33,7 @@ export default function SessionBottomBar({
   onBackToVideo,
   captionsOpen = false,
   onToggleCaptions,
+  onOpenSettings,
 }: {
   activePanel: SidebarPanel
   onSelectPanel: (panel: Exclude<SidebarPanel, null>) => void
@@ -49,8 +50,10 @@ export default function SessionBottomBar({
   onBackToVideo?: () => void
   captionsOpen?: boolean
   onToggleCaptions?: () => void
+  /** Opens the microphone / camera / speaker picker. */
+  onOpenSettings?: () => void
 }) {
-  const { localParticipant, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant()
+  const { isMicrophoneEnabled, isCameraEnabled, toggleMic, toggleCamera, micIssue, cameraIssue } = useDeviceToggles()
 
   const circle = (opts?: { danger?: boolean; off?: boolean }): React.CSSProperties => ({
     width: 44,
@@ -132,23 +135,29 @@ export default function SessionBottomBar({
 
       <div style={{ position: 'relative', flexShrink: 0 }}>
         <button
-          title={isMicrophoneEnabled ? 'Mute' : 'Unmute'}
-          onClick={() => localParticipant?.setMicrophoneEnabled(!isMicrophoneEnabled)}
+          title={micIssue ? deviceIssueShort('mic', micIssue) : isMicrophoneEnabled ? 'Mute' : 'Unmute'}
+          aria-label={`${isMicrophoneEnabled ? 'Mute' : 'Unmute'}${micIssue ? ` (${deviceIssueShort('mic', micIssue)})` : ''}`}
+          aria-pressed={!isMicrophoneEnabled}
+          onClick={toggleMic}
           style={circle({ off: !isMicrophoneEnabled })}
         >
           {isMicrophoneEnabled ? <Mic size={18} /> : <MicOff size={18} />}
         </button>
+        {micIssue && <DeviceWarnBadge />}
         {chevron}
       </div>
 
       <div style={{ position: 'relative', flexShrink: 0 }}>
         <button
-          title={isCameraEnabled ? 'Stop camera' : 'Start camera'}
-          onClick={() => localParticipant?.setCameraEnabled(!isCameraEnabled)}
+          title={cameraIssue ? deviceIssueShort('camera', cameraIssue) : isCameraEnabled ? 'Stop camera' : 'Start camera'}
+          aria-label={`${isCameraEnabled ? 'Stop camera' : 'Start camera'}${cameraIssue ? ` (${deviceIssueShort('camera', cameraIssue)})` : ''}`}
+          aria-pressed={!isCameraEnabled}
+          onClick={toggleCamera}
           style={circle({ off: !isCameraEnabled })}
         >
           {isCameraEnabled ? <Camera size={18} /> : <CameraOff size={18} />}
         </button>
+        {cameraIssue && <DeviceWarnBadge />}
         {chevron}
       </div>
 
@@ -200,7 +209,7 @@ export default function SessionBottomBar({
           {isLocked ? <Lock size={17} /> : <LockOpen size={17} />} Control
         </button>
 
-        <button title="Settings" style={item(false)}>
+        <button title="Audio & video settings" aria-haspopup="dialog" onClick={onOpenSettings} style={item(false)}>
           <Settings size={17} /> Settings
         </button>
       </div>

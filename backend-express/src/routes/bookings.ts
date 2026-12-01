@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { prisma, appDb } from '@/lib/core/db';
 import { withTherapists } from '@/lib/core/links';
 import { requireActivePlan } from '@/lib/billing/subscriptions';
@@ -6,25 +6,38 @@ import { requireAuth } from '@/lib/http/apiAuth';
 import { errorResponse, notYourProfile } from '@/lib/http/apiError';
 import { handle, queryParams, send } from '@/lib/http/reply';
 import { clientOfTherapist } from '@/lib/core/ownership';
-import { optNumber, reqDate } from '@/lib/http/validate';
+import { optNumber, optStr, reqDate, reqStr } from '@/lib/http/validate';
+import { adminOverride } from '@/lib/http/adminAccess';
 
 export const router = Router();
 
 // ---- /api/bookings -------------------------------------------------------------
 
-// The caller must own the referenced therapist/client profile or be an ADMIN.
-async function mayAccess(uid: string, ref: { therapistId?: string | null; clientId?: string | null }) {
-  const [therapist, client, user] = await Promise.all([
+// The caller must own the referenced therapist/client profile. Otherwise an
+// admin may read them with phi.read (bookings carry client records; audited as
+// phi.reveal) or book on a professional's behalf with people.write (audited).
+async function mayAccess(
+  req: Request,
+  auth: { uid: string; email: string | null },
+  ref: { therapistId?: string | null; clientId?: string | null },
+  mode: 'read' | 'write'
+) {
+  const [therapist, client] = await Promise.all([
     ref.therapistId
       ? appDb.profileTherapist.findUnique({ where: { id: ref.therapistId }, select: { userId: true } })
       : null,
     ref.clientId
       ? prisma.profileClient.findUnique({ where: { id: ref.clientId }, select: { userId: true } })
       : null,
-    prisma.user.findUnique({ where: { id: uid }, select: { role: true } }),
   ]);
-  if (user?.role === 'ADMIN') return true;
-  return ref.therapistId ? therapist?.userId === uid : client?.userId === uid;
+  const owns = ref.therapistId ? therapist?.userId === auth.uid : client?.userId === auth.uid;
+  if (owns) return true;
+  const target = ref.therapistId
+    ? { type: 'ProfileTherapist', id: ref.therapistId }
+    : { type: 'ProfileClient', id: ref.clientId ?? null };
+  return mode === 'read'
+    ? adminOverride(req, auth, 'phi.read', 'phi.reveal', target, { scope: 'bookings' })
+    : adminOverride(req, auth, 'people.write', 'booking.create_for_therapist', target);
 }
 
 
@@ -34,9 +47,9 @@ router.get('/bookings', handle(async (req, res) => {
     if (!auth.ok) return send(res, auth.response);
 
     const searchParams = queryParams(req);
-    const therapistId = searchParams.get('therapistId');
-    const clientId = searchParams.get('clientId');
-    if ((therapistId || clientId) && !(await mayAccess(auth.uid, { therapistId, clientId }))) {
+    const therapistId = optStr(searchParams.get('therapistId'), 'The therapist profile', 100);
+    const clientId = optStr(searchParams.get('clientId'), 'The client', 100);
+    if ((therapistId || clientId) && !(await mayAccess(req, auth, { therapistId, clientId }, 'read'))) {
       return send(res, notYourProfile('these bookings'));
     }
 
@@ -70,8 +83,10 @@ router.post('/bookings', handle(async (req, res) => {
     const auth = await requireAuth(req);
     if (!auth.ok) return send(res, auth.response);
 
-    const { therapistId, clientId, dateTime, duration } = req.body;
-    if (!therapistId || !(await mayAccess(auth.uid, { therapistId }))) {
+    const { dateTime, duration } = req.body;
+    const therapistId = reqStr(req.body.therapistId, 'The therapist profile', 100);
+    const clientId = reqStr(req.body.clientId, 'The client', 100);
+    if (!(await mayAccess(req, auth, { therapistId }, 'write'))) {
       return send(res, notYourProfile('this therapist profile'));
     }
     const when = reqDate(dateTime, 'The booking date');

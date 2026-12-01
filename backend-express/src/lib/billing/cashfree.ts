@@ -33,9 +33,16 @@ export function cashfreeConfigured() {
   return Boolean(process.env.CASHFREE_APP_ID && process.env.CASHFREE_SECRET_KEY);
 }
 
+// Per-request limit for Cashfree API calls. server.ts's undici timeouts don't
+// apply on Vercel (api/index.js loads the app without server.ts), so every
+// call carries its own; a hung call would otherwise hold the function until
+// its maxDuration. Override with CASHFREE_TIMEOUT_MS.
+const CASHFREE_TIMEOUT_MS = Number(process.env.CASHFREE_TIMEOUT_MS) || 15_000;
+
 export async function cashfreeRequest<T = any>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${baseUrl()}${path}`, {
     ...init,
+    signal: init?.signal ?? AbortSignal.timeout(CASHFREE_TIMEOUT_MS),
     headers: {
       'Content-Type': 'application/json',
       'x-api-version': API_VERSION,

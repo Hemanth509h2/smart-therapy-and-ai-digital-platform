@@ -5,10 +5,18 @@ on:
     branches: [main, master]
     paths:
       - 'frontend/**'
+      - '.github/workflows/docker-frontend.yml'
+      - '.github/scripts/write-frontend-env.sh'
   pull_request:
     branches: [main, master]
     paths:
       - 'frontend/**'
+      - '.github/workflows/docker-frontend.yml'
+      - '.github/scripts/write-frontend-env.sh'
+
+permissions:
+  contents: read
+  packages: write   # push to ghcr.io
 
 jobs:
   build:
@@ -21,10 +29,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # frontend/Dockerfile builds from frontend/.env, which is not in git.
+      # Create it from the repository variables (public NEXT_PUBLIC_* values).
+      - name: Write frontend/.env from repository variables
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+        run: ../.github/scripts/write-frontend-env.sh .env
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -41,11 +57,13 @@ jobs:
             type=ref,event=branch
             type=ref,event=pr
 
+      # The build context is the folder on disk (not the git checkout the
+      # action would fetch by default), so the generated .env is included.
       - name: Build frontend image
         uses: docker/build-push-action@v6
         with:
           context: ./frontend
-          dockerfile: ./frontend/Dockerfile
+          file: ./frontend/Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

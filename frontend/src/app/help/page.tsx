@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '@/store/useAuthStore';
 import { usePracticeData } from '@/hooks/usePracticeData';
@@ -21,6 +21,7 @@ import { BUSINESS } from '@/content/business';
 import { fullName } from '@/lib/practice';
 import { apiFetch } from '@/lib/api';
 import { caughtErrorMessage, toastApiError } from '@/lib/apiError';
+import CrisisHelpline from '@/components/CrisisHelpline';
 
 type Filter = 'All' | HelpCategory;
 const FILTERS: Filter[] = ['All', 'Sessions', 'Clients', 'Billing', 'Privacy'];
@@ -268,6 +269,9 @@ export default function HelpPage() {
               </span>
             </Link>
           </div>
+
+          {/* Crisis helplines, for you or to share with a client. */}
+          <CrisisHelpline style={{ color: '#fff' }} />
         </aside>
       </div>
 
