@@ -8,7 +8,7 @@ import { escapeHtml, safeHref } from '@/lib/http/html';
  * http(s). No images, tracking pixels or marketing.
  */
 
-export type EmailAudience = 'account' | 'session' | 'admin';
+export type EmailAudience = 'account' | 'session' | 'admin' | 'service';
 
 export interface EmailContent {
   /** Short label for logs, e.g. 'billing.receipt'. Never contains personal data. */
@@ -38,6 +38,7 @@ const C = { accent: '#8B6340', ink: '#2C1F0E', bg: '#f6f0e3', muted: '#5b4632', 
 
 function footerLine(audience: EmailAudience, supportEmail: string): string {
   if (audience === 'admin') return 'This is an automated alert for STAAD administrators.';
+  if (audience === 'service') return `STAAD · ${supportEmail} · This is a service notice about STAAD. It isn't marketing, so it goes to every account it affects.`;
   return `STAAD · ${supportEmail} · This is a service email about your ${audience === 'session' ? 'session' : 'account'}.`;
 }
 
@@ -66,7 +67,8 @@ export function renderEmail(content: EmailContent, supportEmail: string): Render
   ].join('\n');
 
   // ── HTML ────────────────────────────────────────────────────────────────────
-  const p = (s: string) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:${C.ink}">${escapeHtml(s)}</p>`;
+  // pre-line keeps single line breaks inside a paragraph (admin-written notices).
+  const p = (s: string) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:${C.ink};white-space:pre-line">${escapeHtml(s)}</p>`;
   const detailsHtml = content.details?.length
     ? `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:4px 0 18px;font-size:14px">${content.details
         .map(
