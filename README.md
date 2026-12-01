@@ -84,17 +84,13 @@ proxy. Browsers block the camera and microphone on plain HTTP, and Firebase
 sign-in and Cashfree need real domains. The full setup and the production
 requirements are in `DOCKER_REPORT.md`.
 
-## Tests and CI
+## Tests
 
-| Part | Run locally | CI workflow |
-|---|---|---|
-| backend | `npm run typecheck`, `npm test` (build + email template checks), `npm run test:rules` (Firestore rules, needs Java for the emulator) | `backend-ci.yml` |
-| frontend | `npm run build`, `npx tsc --noEmit` | `frontend-ci.yml` |
-| ai | `pip install -r requirements-dev.txt`, `python -m pytest` | `ai-ci.yml` |
-| images | `docker build` in each folder | `docker-backend.yml`, `docker-frontend.yml` |
+| Part | Run locally |
+|---|---|
+| backend | `npm run typecheck`, `npm test` (build + email template checks), `npm run test:rules` (Firestore rules, needs Java for the emulator) |
+| frontend | `npm run build`, `npx tsc --noEmit` |
+| ai | `pip install -r requirements-dev.txt`, `python -m pytest` |
+| images | `docker build` in each folder |
 
-Node 22 everywhere (`.nvmrc`, Dockerfiles, CI); Python 3.12. The frontend
-workflows build with the public `NEXT_PUBLIC_*` settings taken from the
-repository's Actions **variables** (at least `NEXT_PUBLIC_FIREBASE_API_KEY`,
-`NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`,
-`NEXT_PUBLIC_FIREBASE_APP_ID`; see `frontend/.env.example` for the rest).
+Node 22 everywhere (`.nvmrc`, Dockerfiles); Python 3.12.

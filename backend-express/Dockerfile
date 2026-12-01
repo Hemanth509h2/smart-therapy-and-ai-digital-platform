@@ -29,7 +29,7 @@
 # -----------------------------------------------------------------------------
 # Stage 1: build the app
 # -----------------------------------------------------------------------------
-# Node 22: "engines" in package.json, /.nvmrc and CI use the same major.
+# Node 22: "engines" in package.json and /.nvmrc use the same major.
 FROM node:22-bookworm-slim AS build
 
 # Prisma's database engine needs OpenSSL, and CA certificates for TLS.

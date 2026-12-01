@@ -308,31 +308,10 @@ No Docker volumes are used: nothing inside the containers needs a backup.
 | `n8n/Dockerfile` | n8n plus the STAAD workflows; **not** used by `docker-compose.yml` |
 
 Every Dockerfile explains its steps in comments. Versions: Node 22 (as
-`engines` in `backend-express/package.json`, `/.nvmrc` and CI), Python 3.12,
+`engines` in `backend-express/package.json` and `/.nvmrc`), Python 3.12,
 Alpine 3.22. The Node and Python images follow the latest patch release of
 those versions (`node:22-bookworm-slim`, `python:3.12-slim`), so a rebuild
 picks up security fixes.
-
-### CI (GitHub Actions)
-
-| Workflow | What it checks |
-|---|---|
-| `docker-backend.yml` | builds the backend image; pushes it to ghcr.io on `main`/`master` |
-| `docker-frontend.yml` | writes `frontend/.env` from the repository's Actions **variables**, builds the website image, pushes on `main`/`master` |
-| `frontend-ci.yml` | website build and type check (same variables) |
-| `backend-ci.yml` | type check, build, email template checks, Firestore rules against the emulator |
-| `ai-ci.yml` | the ai pytest suite |
-
-The frontend workflows need these repository **variables** (Settings →
-Secrets and variables → Actions → Variables; all public values):
-`NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`,
-`NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID` (required),
-and optionally the other `NEXT_PUBLIC_*` names in `frontend/.env.example`
-(`NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_STT_RELAY_URL`, `NEXT_PUBLIC_LIVEKIT_URL`,
-`NEXT_PUBLIC_FIREBASE_DATABASE_URL`, `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`,
-`NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`, `NEXT_PUBLIC_SITE_URL`,
-`NEXT_PUBLIC_STT_TEST_MODE`) and `BACKEND_URL`. The pushed image contains
-these values, so set them to the production ones.
 
 ---
 

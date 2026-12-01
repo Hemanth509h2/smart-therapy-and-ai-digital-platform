@@ -30,7 +30,7 @@
 # Stage 1: build the site
 # -----------------------------------------------------------------------------
 
-# Start from the official Node.js image: Node 22, as in /.nvmrc and CI.
+# Start from the official Node.js image: Node 22, as in /.nvmrc.
 FROM node:22-bookworm-slim AS build
 
 # All following commands run inside /app.

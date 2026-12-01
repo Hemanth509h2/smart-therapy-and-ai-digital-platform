@@ -94,8 +94,8 @@ With Docker Compose (repository root) this service is `ai`, published on
 `ALLOWED_ORIGINS` from `WEBSITE_URL`, and the backend reaches it at
 `http://ai:4100`. The image (Python 3.12) runs as a non-root user and has a
 `/health` health check. On a public server, browsers must reach it through an
-HTTPS reverse proxy (`wss://`), see `DOCKER_REPORT.md`. CI runs the test suite
-on every change under `ai/` (`.github/workflows/ai-ci.yml`).
+HTTPS reverse proxy (`wss://`), see `DOCKER_REPORT.md`. Run the tests with
+`python -m pytest`.
 
 Every request gets one access-log line, in the same format as gunicorn's own
 lines: client IP (first `X-Forwarded-For` entry when behind a proxy), method,

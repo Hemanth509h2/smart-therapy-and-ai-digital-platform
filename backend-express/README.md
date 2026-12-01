@@ -16,7 +16,7 @@ npm test                 # build, then the offline checks (scripts/checks/email-
 npm run test:rules       # Firestore rules against the emulator (needs Java 21)
 ```
 
-Node 22 (`engines`, `/.nvmrc`). CI: `.github/workflows/backend-ci.yml`.
+Node 22 (`engines`, `/.nvmrc`).
 For Docker, see `Dockerfile` and `../DOCKER_REPORT.md`.
 
 ## Deploy to Vercel
