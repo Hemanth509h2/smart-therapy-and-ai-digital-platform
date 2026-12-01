@@ -15,6 +15,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter }
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Heart, Sparkles, Video, ShieldCheck } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
@@ -22,6 +23,9 @@ function AuthForm() {
   const [isLogin, setIsLogin] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
+  const [legalDoc, setLegalDoc] = useState<'privacy' | 'terms' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
@@ -85,6 +89,10 @@ function AuthForm() {
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!isLogin && !termsAccepted) {
+      setError('Please confirm you are 18 or older and agree to the Privacy Policy and Terms & Conditions.');
+      return;
+    }
     setLoading(true);
 
     // Redirect happens in the uid effect above once Firebase reports the user.
@@ -92,6 +100,9 @@ function AuthForm() {
       if (isLogin) {
         await signInWithEmailAndPassword(auth, email, password);
       } else {
+        try {
+          localStorage.setItem('staad-marketing-opt-in', String(marketingOptIn));
+        } catch {}
         await createUserWithEmailAndPassword(auth, email, password);
       }
     } catch (err: any) {
@@ -103,9 +114,18 @@ function AuthForm() {
 
   const handleGoogleAuth = async () => {
     setError(null);
+    if (!isLogin && !termsAccepted) {
+      setError('Please confirm you are 18 or older and agree to the Privacy Policy and Terms & Conditions.');
+      return;
+    }
     setLoading(true);
     const provider = new GoogleAuthProvider();
     try {
+      if (!isLogin) {
+        try {
+          localStorage.setItem('staad-marketing-opt-in', String(marketingOptIn));
+        } catch {}
+      }
       // Redirect (by role, or to onboarding) happens in the uid effect above.
       await signInWithPopup(auth, provider);
     } catch (err: any) {
@@ -228,6 +248,67 @@ function AuthForm() {
               />
             </div>
             
+            {!isLogin && (
+              <div
+                className="rounded-xl border p-3.5 space-y-3 text-xs leading-relaxed"
+                style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
+              >
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={termsAccepted}
+                    onChange={(e) => {
+                      setTermsAccepted(e.target.checked);
+                      if (error) setError(null);
+                    }}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded-[3px] border border-white/40 bg-white accent-[var(--sage)] cursor-pointer"
+                  />
+                  <span>
+                    I am 18 or older, and I have read and agree to the{' '}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setLegalDoc('privacy');
+                      }}
+                      className="underline underline-offset-2 font-medium hover:opacity-80"
+                      style={{ color: 'var(--sage-mid)' }}
+                    >
+                      Privacy Policy
+                    </button>{' '}
+                    and{' '}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setLegalDoc('terms');
+                      }}
+                      className="underline underline-offset-2 font-medium hover:opacity-80"
+                      style={{ color: 'var(--sage-mid)' }}
+                    >
+                      Terms &amp; Conditions
+                    </button>
+                    . <span style={{ color: 'var(--ink-muted)' }}>(Required)</span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={marketingOptIn}
+                    onChange={(e) => setMarketingOptIn(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded-[3px] border border-white/40 bg-white accent-[var(--sage)] cursor-pointer"
+                  />
+                  <span>
+                    Email me product updates and news from STAAD.{' '}
+                    <span style={{ color: 'var(--ink-muted)' }}>(Optional — you can unsubscribe any time.)</span>
+                  </span>
+                </label>
+              </div>
+            )}
+
             {error && (
               <p className="text-sm text-red-600 font-medium text-center">{error}</p>
             )}
@@ -278,7 +359,10 @@ function AuthForm() {
         </CardContent>
         <CardFooter className="justify-center pt-2 pb-6">
           <button 
-            onClick={() => setIsLogin(!isLogin)} 
+            onClick={() => {
+              setIsLogin(!isLogin);
+              setError(null);
+            }} 
             className="text-sm font-semibold transition-all rounded-lg px-3 py-1.5"
             style={{ color: 'var(--sage)' }}
           >
@@ -288,6 +372,45 @@ function AuthForm() {
       </Card>
         </div>
       </div>
+
+      <Dialog open={legalDoc !== null} onOpenChange={(open) => !open && setLegalDoc(null)}>
+        <DialogContent className="max-w-lg rounded-2xl">
+          <DialogHeader>
+            <DialogTitle>
+              {legalDoc === 'privacy' ? 'Privacy Policy' : 'Terms & Conditions'}
+            </DialogTitle>
+            <DialogDescription>
+              {legalDoc === 'privacy'
+                ? 'How STAAD handles account, session, and consent data.'
+                : 'Terms governing your use of the STAAD therapy platform.'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-sm leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
+            {legalDoc === 'privacy' ? (
+              <>
+                <p>
+                  STAAD collects only the information needed to operate your therapist account and live therapy sessions.
+                </p>
+                <p>
+                  Optional AI session insights are only enabled when both therapist and client provide explicit consent inside a session.
+                </p>
+                <p>
+                  If you opt in to product updates, you can unsubscribe at any time.
+                </p>
+              </>
+            ) : (
+              <>
+                <p>
+                  By creating an account, you confirm that you are 18 years of age or older and authorized to provide therapy services on STAAD.
+                </p>
+                <p>
+                  You are responsible for maintaining the confidentiality of your account credentials and for ensuring appropriate client/guardian consent before conducting sessions.
+                </p>
+              </>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
