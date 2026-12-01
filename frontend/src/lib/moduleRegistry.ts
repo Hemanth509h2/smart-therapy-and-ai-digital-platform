@@ -21,7 +21,7 @@ type ModuleLoader = () => Promise<{ default: ComponentType<ModuleComponentProps>
 // All modules use default export
 const moduleLoaders: Record<string, ModuleLoader> = {
   // Core modules
-  'maze': () => import('@/components/modules/MazeModule').then(m => ({ default: m.default })),
+  'maze': () => import('@/components/modules/adhd/VirtualMaze').then(m => ({ default: m.default })),
   'talking_calculator': () => import('@/components/modules/TalkingCalculatorModule').then(m => ({ default: m.default })),
   'memory_match': () => import('@/components/modules/MemoryMatchModule').then(m => ({ default: m.default })),
   'word-building': () => import('@/components/modules/sld/WordBuilding').then(m => ({ default: m.default })),

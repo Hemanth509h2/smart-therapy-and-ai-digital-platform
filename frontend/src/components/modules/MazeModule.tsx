@@ -91,7 +91,7 @@ interface MazeModuleProps {
 export default function MazeModule({ sessionId, role, isLocked }: MazeModuleProps) {
   const { uid } = useAuthStore();
   const isTherapist = role === 'therapist';
-  const isInteractive = !isLocked;
+  const isInteractive = isTherapist || !isLocked;
 
   const [difficulty, setDifficulty] = useState<Difficulty>('easy');
   const [state, setState] = useState<MazeState>({

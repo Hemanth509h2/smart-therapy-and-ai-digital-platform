@@ -15,6 +15,7 @@ import BoxPopping from '@/components/modules/anxiety/BoxPopping'
 import NBackChallenge from '@/components/modules/adhd/NBackChallenge'
 import BubbleSplash from '@/components/modules/sld/BubbleSplash'
 import EmotionalCharades from '@/components/modules/anxiety/EmotionalCharades'
+import VirtualMaze from '@/components/modules/adhd/VirtualMaze'
 
 const MODULES = [
   { id: 'wam', name: 'Whack-a-Mole Math', Comp: WhackAMoleMath },
@@ -24,6 +25,7 @@ const MODULES = [
   { id: 'nback', name: 'N-Back Challenge', Comp: NBackChallenge },
   { id: 'bsplash', name: 'Bubble Splash (SLD)', Comp: BubbleSplash },
   { id: 'charades', name: 'Emotional Charades', Comp: EmotionalCharades },
+  { id: 'maze', name: 'Virtual Maze', Comp: VirtualMaze },
 ] as const
 
 export default function ModuleBench() {
