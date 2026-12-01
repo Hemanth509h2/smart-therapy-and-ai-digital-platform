@@ -27,6 +27,11 @@ function AuthForm() {
   const [isLogin, setIsLogin] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  // Sign-up only. Required: 18+ and the Privacy Policy + Terms. Optional:
+  // marketing emails. Carried to onboarding (rememberSignupConsent), which
+  // records them on the server with the account.
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -117,8 +122,22 @@ function AuthForm() {
   // the password policy set in the Firebase console (Authentication > Settings).
   const MIN_PASSWORD = 8;
 
+  const TERMS_REQUIRED = 'Please confirm you are 18 or older and agree to the Privacy Policy and Terms & Conditions.';
+
+  // Onboarding pre-ticks its consent boxes from this; the server records
+  // consent only when the profile is created there.
+  const rememberSignupConsent = () => {
+    try {
+      sessionStorage.setItem('staad-signup-consent', JSON.stringify({ terms: termsAccepted, marketing: marketingOptIn }));
+    } catch {}
+  };
+
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isLogin && !termsAccepted) {
+      toast(TERMS_REQUIRED, 'warning');
+      return;
+    }
     if (!isLogin && password.length < MIN_PASSWORD) {
       toast(`Choose a password with at least ${MIN_PASSWORD} characters.`, 'error');
       return;
@@ -131,6 +150,7 @@ function AuthForm() {
         freshSignIn.current = true;
         await signInWithEmailAndPassword(auth, email, password);
       } else {
+        rememberSignupConsent();
         await createUserWithEmailAndPassword(auth, email, password);
       }
     } catch (err) {
@@ -172,6 +192,11 @@ function AuthForm() {
   };
 
   const handleGoogleAuth = async () => {
+    if (!isLogin && !termsAccepted) {
+      toast(TERMS_REQUIRED, 'warning');
+      return;
+    }
+    if (!isLogin) rememberSignupConsent();
     setLoading(true);
     const provider = new GoogleAuthProvider();
     googleSignIn.current = true;
@@ -330,6 +355,46 @@ function AuthForm() {
                 </p>
               )}
             </div>
+
+            {!isLogin && (
+              <div
+                className="rounded-xl border p-3.5 space-y-3 text-xs leading-relaxed"
+                style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
+              >
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={termsAccepted}
+                    onChange={(e) => setTermsAccepted(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded-[3px] border border-white/40 bg-white accent-[var(--sage)] cursor-pointer"
+                  />
+                  <span>
+                    I am 18 or older, and I have read and agree to the{' '}
+                    <a href="/privacy" target="_blank" rel="noopener" className="underline underline-offset-2 font-medium hover:opacity-80" style={{ color: 'var(--sage-mid)' }}>
+                      Privacy Policy
+                    </a>{' '}
+                    and{' '}
+                    <a href="/terms" target="_blank" rel="noopener" className="underline underline-offset-2 font-medium hover:opacity-80" style={{ color: 'var(--sage-mid)' }}>
+                      Terms &amp; Conditions
+                    </a>
+                    . <span style={{ color: 'var(--ink-muted)' }}>(Required)</span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={marketingOptIn}
+                    onChange={(e) => setMarketingOptIn(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded-[3px] border border-white/40 bg-white accent-[var(--sage)] cursor-pointer"
+                  />
+                  <span>
+                    Email me product updates and news from STAAD.{' '}
+                    <span style={{ color: 'var(--ink-muted)' }}>(Optional — you can unsubscribe any time.)</span>
+                  </span>
+                </label>
+              </div>
+            )}
 
             <Button 
               type="submit" 
