@@ -106,57 +106,48 @@ router.post('/admin/messages/broadcast', handle(async (req, res) => {
 // ---- /api/admin/messages/system-alert ------------------------------------------
 
 // A service notice (outage, maintenance, security or policy change). Unlike the
-// announcement it isn't marketing, so it goes to every active account in the
-// chosen audience whether or not they opted in to product updates, and has no
-// unsubscribe link. Admin accounts and guest / placeholder (*.local) addresses
-// are skipped. audience "selected" sends only to the accounts the admin picked
-// (userIds), with the same rules.
-const ALERT_AUDIENCES = {
-  professionals: ['THERAPIST'],
-  clients: ['CLIENT'],
-  everyone: ['THERAPIST', 'CLIENT'],
-  selected: ['THERAPIST', 'CLIENT'],
-} as const satisfies Record<string, Role[]>;
-type AlertAudience = keyof typeof ALERT_AUDIENCES;
+// announcement it isn't marketing, so it goes to users whether or not they
+// opted in to product updates, and has no unsubscribe link. audience
+// "everyone" is every active user; "selected" only the users the admin picked
+// (userIds). Admin accounts and guest / placeholder (*.local) addresses are
+// always skipped.
+type AlertAudience = 'everyone' | 'selected';
+const ALERT_AUDIENCES: AlertAudience[] = ['everyone', 'selected'];
 const MAX_SELECTED = 500;
 
-const activeAccounts = (roles: readonly Role[]) => ({
-  role: { in: [...roles] },
+const activeUsers = {
+  role: { in: ['THERAPIST', 'CLIENT'] as Role[] },
   status: 'ACTIVE' as const,
   NOT: { email: { endsWith: '.local' } },
-});
+};
 
-// GET /api/admin/messages/recipients?q= — up to 10 accounts whose email
-// contains q, for picking people for a system alert. Professionals come with
-// their name; clients only with their email (their names are PHI).
+// GET /api/admin/messages/recipients?q= — the users a system alert can go to,
+// for the "Specific users" list (optionally filtered by name or email). Client
+// accounts come back with their email only (their names are PHI).
 router.get('/admin/messages/recipients', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'support');
     if (!auth.ok) return send(res, auth.response);
 
-    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 254) : '';
-    if (q.length < 2) return res.json({ people: [] });
-    const users = await prisma.user.findMany({
-      where: { ...activeAccounts(ALERT_AUDIENCES.everyone), email: { contains: q, mode: 'insensitive' } },
-      select: { id: true, email: true, role: true },
-      orderBy: { email: 'asc' },
-      take: 10,
-    });
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase().slice(0, 254) : '';
+    const users = await prisma.user.findMany({ where: activeUsers, select: { id: true, email: true, role: true }, take: 2000 });
     const therapistIds = users.filter((u) => u.role === 'THERAPIST').map((u) => u.id);
     const names = therapistIds.length
       ? await appDb.profileTherapist.findMany({ where: { userId: { in: therapistIds } }, select: { userId: true, firstName: true, lastName: true } })
       : [];
     const nameOf = new Map(names.map((n) => [n.userId, `${n.firstName ?? ''} ${n.lastName ?? ''}`.trim()]));
-    return res.json({
-      people: users.map((u) => ({ id: u.id, email: u.email, role: u.role, name: nameOf.get(u.id) || null })),
-    });
+    const people = users
+      .map((u) => ({ id: u.id, email: u.email, name: nameOf.get(u.id) || null }))
+      .filter((p) => !q || p.email.toLowerCase().includes(q) || (p.name ?? '').toLowerCase().includes(q))
+      .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email));
+    return res.json({ people });
   } catch (e: any) {
-    return send(res, errorResponse(e, 'GET /api/admin/messages/recipients failed', "We couldn't search for people. Please try again."));
+    return send(res, errorResponse(e, 'GET /api/admin/messages/recipients failed', "We couldn't load the user list. Please try again."));
   }
 }));
 
 // POST /api/admin/messages/system-alert { audience, userIds?, subject, body, dryRun? }
-// dryRun returns the recipient count for every audience without sending.
+// dryRun returns how many users 'everyone' would reach, without sending.
 router.post('/admin/messages/system-alert', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'support');
@@ -164,18 +155,14 @@ router.post('/admin/messages/system-alert', handle(async (req, res) => {
 
     const body = req.body;
     if (body.dryRun === true) {
-      const [professionals, clients] = await Promise.all([
-        prisma.user.count({ where: activeAccounts(ALERT_AUDIENCES.professionals) }),
-        prisma.user.count({ where: activeAccounts(ALERT_AUDIENCES.clients) }),
-      ]);
-      return res.json({ dryRun: true, counts: { professionals, clients, everyone: professionals + clients } });
+      return res.json({ dryRun: true, counts: { everyone: await prisma.user.count({ where: activeUsers }) } });
     }
 
     const audience = body.audience as AlertAudience;
-    if (!Object.hasOwn(ALERT_AUDIENCES, audience)) return res.status(400).json({ error: 'Choose who should get the alert.' });
+    if (!ALERT_AUDIENCES.includes(audience)) return res.status(400).json({ error: 'Choose who should get the alert.' });
     const userIds: string[] = Array.isArray(body.userIds) ? [...new Set<string>(body.userIds.filter((id: unknown) => typeof id === 'string'))] : [];
-    if (audience === 'selected' && !userIds.length) return res.status(400).json({ error: 'Pick at least one person to send the alert to.' });
-    if (userIds.length > MAX_SELECTED) return res.status(400).json({ error: `Pick at most ${MAX_SELECTED} people, or send to a whole group instead.` });
+    if (audience === 'selected' && !userIds.length) return res.status(400).json({ error: 'Pick at least one user to send the alert to.' });
+    if (userIds.length > MAX_SELECTED) return res.status(400).json({ error: `Pick at most ${MAX_SELECTED} users, or send to all users instead.` });
     const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 200) : '';
     const text = typeof body.body === 'string' ? body.body.trim().slice(0, 20_000) : '';
     if (!subject || !text) return res.status(400).json({ error: 'Enter a subject and a message.' });
@@ -194,10 +181,10 @@ router.post('/admin/messages/system-alert', handle(async (req, res) => {
     }, supportEmail);
 
     const recipients = await prisma.user.findMany({
-      where: { ...activeAccounts(ALERT_AUDIENCES[audience]), ...(audience === 'selected' ? { id: { in: userIds } } : {}) },
+      where: { ...activeUsers, ...(audience === 'selected' ? { id: { in: userIds } } : {}) },
       select: { id: true, email: true },
     });
-    if (!recipients.length) return res.status(400).json({ error: 'None of the chosen people can receive email (inactive or removed accounts), so nothing was sent.' });
+    if (!recipients.length) return res.status(400).json({ error: 'None of the chosen users can receive email (inactive or removed accounts), so nothing was sent.' });
     const transporter = pooledMailTransport();
     const { sent, failures } = await sendEach(recipients, 'System alert', (r) =>
       sendMail('system', { to: r.email, subject: message.subject, html: message.html, text: message.text }, transporter).then(() => {}),

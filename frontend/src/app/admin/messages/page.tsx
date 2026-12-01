@@ -1,16 +1,15 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Megaphone, Search, Send, Stethoscope, TriangleAlert, UserRound, UserRoundCheck, UsersRound, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, ChevronDown, Megaphone, Search, Send, Stethoscope, TriangleAlert, UserRoundCheck, UsersRound, X } from 'lucide-react';
 import { AdminPage, Badge, Btn, CARD, cx, Field, Input, Modal, Textarea } from '@/components/admin/kit';
 import { adminFetch, num } from '@/lib/adminApi';
 import { caughtErrorMessage } from '@/lib/apiError';
 import { toast } from '@/components/practice/ui';
 
 type Kind = 'announcement' | 'alert';
-type Group = 'professionals' | 'clients' | 'everyone';
-type Audience = Group | 'selected';
-type Person = { id: string; email: string; role: 'THERAPIST' | 'CLIENT'; name: string | null };
+type Audience = 'everyone' | 'selected';
+type User = { id: string; email: string; name: string | null };
 const MAX_SELECTED = 500;
 
 export default function AdminMessagesPage() {
@@ -22,7 +21,7 @@ export default function AdminMessagesPage() {
         <KindCard
           icon={<Megaphone className="h-5 w-5" />}
           title="Email announcement"
-          body="Product news and updates. Goes only to professionals who opted in to product updates, with an unsubscribe link. Clients never get these."
+          body="Product news and updates. Goes only to users who opted in to product updates, with an unsubscribe link."
           action="Write announcement"
           onClick={() => setOpen('announcement')}
         />
@@ -30,7 +29,7 @@ export default function AdminMessagesPage() {
           tone="warn"
           icon={<TriangleAlert className="h-5 w-5" />}
           title="System alert"
-          body="Outages, maintenance, security or policy changes. Goes to every active account you choose, whether or not they opted in, so use it only for service notices."
+          body="Outages, maintenance, security or policy changes. Goes to all users, or only the users you pick, whether or not they opted in, so use it only for service notices."
           action="Write system alert"
           onClick={() => setOpen('alert')}
         />
@@ -59,17 +58,15 @@ function KindCard({ icon, title, body, action, onClick, tone }: { icon: React.Re
 
 // ─── Compose dialog (announcement and system alert) ──────────────────────────
 
-const AUDIENCES: { value: Audience; label: string; hint: string; icon: React.ReactNode }[] = [
-  { value: 'professionals', label: 'Professionals', hint: 'Every active therapist account', icon: <Stethoscope className="h-4 w-4" /> },
-  { value: 'clients', label: 'Clients', hint: 'Every active client account', icon: <UserRound className="h-4 w-4" /> },
-  { value: 'everyone', label: 'Everyone', hint: 'Professionals and clients', icon: <UsersRound className="h-4 w-4" /> },
-  { value: 'selected', label: 'Specific people', hint: 'Only the accounts you pick', icon: <UserRoundCheck className="h-4 w-4" /> },
+const AUDIENCES: { value: Audience; label: string; icon: React.ReactNode }[] = [
+  { value: 'everyone', label: 'All users', icon: <UsersRound className="h-4 w-4" /> },
+  { value: 'selected', label: 'Specific users', icon: <UserRoundCheck className="h-4 w-4" /> },
 ];
 
 const COPY = {
   announcement: {
     title: 'Email announcement',
-    description: 'Product news for professionals who opted in to updates.',
+    description: 'Product news for users who opted in to updates.',
     endpoint: '/api/admin/messages/broadcast',
     footer: 'You are receiving this because you opted in to STAAD product updates. Unsubscribe or turn off Marketing emails in Profile.',
     subjectPlaceholder: 'e.g. New: session summaries in your dashboard',
@@ -78,7 +75,7 @@ const COPY = {
   },
   alert: {
     title: 'System alert',
-    description: 'A service notice sent to every active account in the audience you choose.',
+    description: 'A service notice for all users, or only the users you choose.',
     endpoint: '/api/admin/messages/system-alert',
     footer: "This is a service notice about STAAD. It isn't marketing, so it goes to every account it affects.",
     subjectPlaceholder: 'e.g. Scheduled maintenance on Sunday, 2–3 AM IST',
@@ -87,37 +84,88 @@ const COPY = {
   },
 } as const;
 
-type Counts = Record<Group, number> | { announcement: number };
+// Starting points for common alerts; [brackets] mark what to fill in.
+const ALERT_TEMPLATES: { label: string; subject: string; body: string }[] = [
+  {
+    label: 'Maintenance',
+    subject: 'Scheduled maintenance on [day, date], [start]–[end] IST',
+    body:
+      "We're upgrading STAAD on [day, date], from [start] to [end] IST.\n\n" +
+      "During this time you won't be able to sign in, join sessions or open your dashboard. Please move any sessions booked in that window.\n\n" +
+      'Your data, notes and bookings are not affected, and everything will work normally afterwards.\n\n' +
+      'Questions? Reply to this email or write to support@staad.in.',
+  },
+  {
+    label: 'Service problem',
+    subject: "We're fixing a problem with [feature]",
+    body:
+      'Since [time] IST, [feature] has not been working for some people. Our team is working on a fix.\n\n' +
+      'In the meantime, [what people can do instead].\n\n' +
+      "We'll email you again as soon as it's resolved. Sorry for the trouble.",
+  },
+  {
+    label: 'Resolved',
+    subject: 'Resolved: [feature] is working again',
+    body:
+      'The problem with [feature] that started at [time] IST is fixed, and everything is working normally again.\n\n' +
+      'If you still see a problem, sign out and back in, or write to support@staad.in.',
+  },
+];
+
+// Placeholders the templates use; sending is blocked until they are replaced.
+const TEMPLATE_GAPS = [...new Set(ALERT_TEMPLATES.flatMap((t) => (t.subject + t.body).match(/\[[^\]]+\]/g) ?? []))];
+
+const users = (n: number) => `${num(n)} ${n === 1 ? 'user' : 'users'}`;
 
 function ComposeModal({ kind, open, onClose }: { kind: Kind; open: boolean; onClose: () => void }) {
   const copy = COPY[kind];
   const [audience, setAudience] = useState<Audience | null>(null);
-  const [picked, setPicked] = useState<Person[]>([]);
+  const [picked, setPicked] = useState<User[]>([]);
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
-  const [counts, setCounts] = useState<Counts | null>(null);
+  // Announcement: opted-in users. Alert: all users. null while counting.
+  const [total, setTotal] = useState<number | null>(null);
+  const [countFailed, setCountFailed] = useState(false);
+  const [countRun, setCountRun] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
 
-  // Count the recipients each time the dialog opens, so the numbers are current.
+  // Count the recipients each time the dialog opens (and on Retry), so the numbers are current.
   useEffect(() => {
     if (!open) return;
     setConfirming(false);
-    setCounts(null);
+    setTotal(null);
+    setCountFailed(false);
     let live = true;
-    adminFetch<{ recipients?: number; counts?: Record<Group, number> }>(copy.endpoint, { method: 'POST', json: { dryRun: true }, action: 'count the recipients' })
-      .then((res) => live && setCounts(kind === 'alert' ? res.counts! : { announcement: res.recipients ?? 0 }))
-      .catch((e) => live && toast(caughtErrorMessage(e, 'count the recipients'), 'error'));
+    adminFetch<{ recipients?: number; counts?: { everyone?: number } }>(copy.endpoint, { method: 'POST', json: { dryRun: true }, action: 'count the recipients' })
+      .then((res) => {
+        if (!live) return;
+        const n = kind === 'alert' ? res.counts?.everyone : res.recipients;
+        if (typeof n !== 'number') throw new Error('The server is missing the latest update. Deploy the latest backend and try again.');
+        setTotal(n);
+      })
+      .catch((e) => {
+        if (!live) return;
+        setCountFailed(true);
+        toast(caughtErrorMessage(e, 'count the recipients'), 'error');
+      });
     return () => {
       live = false;
     };
-  }, [open, kind, copy.endpoint]);
+  }, [open, kind, copy.endpoint, countRun]);
 
-  const countFor = (a: Audience): number | null =>
-    a === 'selected' ? picked.length : counts == null ? null : (counts as Record<Group, number>)[a];
-  const recipients =
-    kind === 'announcement' ? (counts == null ? null : (counts as { announcement: number }).announcement) : audience ? countFor(audience) : null;
-  const ready = !!subject.trim() && !!body.trim() && (kind === 'announcement' || !!audience) && recipients != null && recipients > 0;
+  const recipients = kind === 'alert' && audience === 'selected' ? picked.length : kind === 'alert' && !audience ? null : total;
+
+  // What still stops sending, shown next to the button.
+  const missing =
+    kind === 'alert' && !audience ? 'Choose who gets it'
+    : audience === 'selected' && !picked.length ? 'Pick at least one user'
+    : recipients == null ? (countFailed ? "Recipients couldn't be counted" : 'Counting recipients…')
+    : recipients === 0 ? 'No one to send to'
+    : !subject.trim() ? 'Add a subject'
+    : !body.trim() ? 'Write a message'
+    : TEMPLATE_GAPS.some((g) => (subject + body).includes(g)) ? 'Replace the parts in [brackets] first'
+    : null;
 
   const close = () => {
     if (!sending) onClose();
@@ -132,7 +180,7 @@ function ComposeModal({ kind, open, onClose }: { kind: Kind; open: boolean; onCl
         action: `send the ${copy.noun}`,
       });
       if (res.ok) {
-        toast(`${kind === 'alert' ? 'System alert' : 'Announcement'} emailed to ${num(res.sent)} ${res.sent === 1 ? 'person' : 'people'}.`);
+        toast(`${kind === 'alert' ? 'System alert' : 'Announcement'} emailed to ${users(res.sent)}.`);
         setSubject('');
         setBody('');
         setAudience(null);
@@ -151,7 +199,24 @@ function ComposeModal({ kind, open, onClose }: { kind: Kind; open: boolean; onCl
   };
 
   const audienceLabel =
-    kind === 'announcement' ? 'opted-in professionals' : audience === 'selected' ? (picked.length === 1 ? 'person you picked' : 'people you picked') : AUDIENCES.find((a) => a.value === audience)?.label.toLowerCase();
+    kind === 'announcement' ? 'opted-in users' : audience === 'selected' ? (picked.length === 1 ? 'user you picked' : 'users you picked') : 'users';
+  const toLine =
+    kind === 'announcement'
+      ? `Users who opted in${total != null ? ` (${num(total)})` : ''}`
+      : audience == null
+        ? 'Choose who gets it'
+        : audience === 'selected'
+          ? picked.length === 1
+            ? picked[0].name || picked[0].email
+            : `${users(picked.length)} you picked`
+          : `All users${total != null ? ` (${num(total)})` : ''}`;
+
+  const totalText = total != null ? users(total) : countFailed ? "Couldn't count" : 'Counting…';
+  const retry = countFailed && (
+    <button type="button" onClick={() => setCountRun((n) => n + 1)} className="text-xs font-semibold underline" style={{ color: 'var(--sage)' }}>
+      Retry
+    </button>
+  );
 
   return (
     <Modal
@@ -170,29 +235,45 @@ function ComposeModal({ kind, open, onClose }: { kind: Kind; open: boolean; onCl
           <>
             <Btn variant="ghost" icon={<ArrowLeft className="h-4 w-4" />} onClick={() => setConfirming(false)} disabled={sending}>Back to editing</Btn>
             <Btn variant={kind === 'alert' ? 'danger' : 'primary'} icon={<Send className="h-4 w-4" />} onClick={send} loading={sending}>
-              Send now to {num(recipients)}
+              Send now to {users(recipients ?? 0)}
             </Btn>
           </>
         ) : (
-          <>
+          <div className="flex w-full flex-wrap items-center justify-end gap-2">
+            {missing && <span className="mr-auto text-xs" style={{ color: 'var(--ink-muted)' }}>{missing}</span>}
             <Btn variant="ghost" onClick={close}>Cancel</Btn>
-            <Btn icon={<Send className="h-4 w-4" />} onClick={() => setConfirming(true)} disabled={!ready}>
+            <Btn icon={<Send className="h-4 w-4" />} onClick={() => setConfirming(true)} disabled={!!missing}>
               Review and send
             </Btn>
-          </>
+          </div>
         )
       }
     >
-      <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)]">
+      {confirming && (
+        <div
+          role="alert"
+          className="mb-4 flex items-start gap-3 rounded-xl px-4 py-3 text-sm"
+          style={kind === 'alert' ? { background: 'rgba(217,119,6,0.12)', border: '1px solid rgba(217,119,6,0.3)', color: 'var(--ink)' } : { background: 'var(--sage-light)', border: '1px solid var(--glass-border)', color: 'var(--ink)' }}
+        >
+          <Send className="mt-0.5 h-4 w-4 shrink-0" style={{ color: kind === 'alert' ? '#b45309' : 'var(--sage)' }} />
+          <span>
+            This emails <strong>{num(recipients)}</strong> {audienceLabel} right away, one email each. Sent emails can't be recalled, so check the preview once more.
+          </span>
+        </div>
+      )}
+
+      <div className="grid gap-5 pt-1 md:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
         {/* ── Compose ── */}
         <div className="space-y-4">
           {kind === 'alert' ? (
-            <div className="space-y-1.5">
-              <p className="text-sm font-semibold" style={{ color: 'var(--ink-muted)' }}>Who gets it</p>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-semibold" style={{ color: 'var(--ink-muted)' }}>Who gets it</p>
+                {retry}
+              </div>
               <div role="radiogroup" aria-label="Who gets it" className="grid grid-cols-2 gap-2">
                 {AUDIENCES.map((a) => {
                   const selected = audience === a.value;
-                  const count = countFor(a.value);
                   return (
                     <button
                       key={a.value}
@@ -201,91 +282,109 @@ function ComposeModal({ kind, open, onClose }: { kind: Kind; open: boolean; onCl
                       aria-checked={selected}
                       disabled={confirming}
                       onClick={() => setAudience(a.value)}
-                      className="flex flex-col items-start gap-1 rounded-xl px-3 py-2.5 text-left transition-colors disabled:opacity-60"
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors disabled:opacity-60"
                       style={{
                         background: selected ? 'var(--sage-light)' : 'var(--glass-bg)',
                         border: `1.5px solid ${selected ? 'var(--sage)' : 'var(--glass-border)'}`,
                         color: 'var(--ink)',
                       }}
                     >
-                      <span className="flex items-center gap-1.5 text-sm font-semibold" style={{ color: selected ? 'var(--sage)' : 'var(--ink)' }}>
+                      <span
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+                        style={{ background: selected ? 'var(--sage)' : 'var(--glass-bg)', color: selected ? 'var(--on-sage, #fff)' : 'var(--ink-muted)', border: selected ? undefined : '1px solid var(--glass-border)' }}
+                      >
                         {a.icon}
-                        {a.label}
                       </span>
-                      <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>{a.hint}</span>
-                      <span className="text-xs font-semibold" style={{ color: 'var(--ink)' }}>
-                        {a.value === 'selected' && !count ? 'Search and pick' : count == null ? 'Counting…' : `${num(count)} ${count === 1 ? 'person' : 'people'}`}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold">{a.label}</span>
+                        <span className="block truncate text-xs" style={{ color: 'var(--ink-muted)' }}>
+                          {a.value === 'everyone' ? totalText : picked.length ? `${users(picked.length)} picked` : 'Pick from the list'}
+                        </span>
                       </span>
                     </button>
                   );
                 })}
               </div>
-              {audience === 'selected' && <PeoplePicker picked={picked} onChange={setPicked} disabled={confirming} />}
+              {audience === 'selected' && <UserPicker picked={picked} onChange={setPicked} disabled={confirming} />}
             </div>
           ) : (
             <div className="flex items-center justify-between gap-3 rounded-xl px-3 py-2.5" style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)' }}>
               <span className="flex items-center gap-2 text-sm" style={{ color: 'var(--ink)' }}>
                 <Stethoscope className="h-4 w-4" style={{ color: 'var(--sage)' }} />
-                Professionals who opted in
+                Users who opted in
               </span>
-              <span className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>
-                {recipients == null ? 'Counting…' : `${num(recipients)} ${recipients === 1 ? 'person' : 'people'}`}
+              <span className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+                {totalText}
+                {retry}
               </span>
             </div>
           )}
 
-          <Field label="Subject">
-            <Input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200} placeholder={copy.subjectPlaceholder} disabled={confirming} />
-            <p className="text-right text-xs" style={{ color: 'var(--ink-muted)' }}>{subject.length}/200</p>
-          </Field>
-          <Field label="Message" hint="Plain text. Leave a blank line between paragraphs.">
-            <Textarea rows={9} value={body} onChange={(e) => setBody(e.target.value)} maxLength={20000} placeholder={copy.bodyPlaceholder} disabled={confirming} />
+          {kind === 'alert' && !subject && !body && !confirming && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold" style={{ color: 'var(--ink-muted)' }}>Start from:</span>
+              {ALERT_TEMPLATES.map((t) => (
+                <button
+                  key={t.label}
+                  type="button"
+                  onClick={() => {
+                    setSubject(t.subject);
+                    setBody(t.body);
+                  }}
+                  className="rounded-full px-2.5 py-1 text-xs font-semibold transition-colors hover:bg-[var(--sage-light)]"
+                  style={{ border: '1px solid var(--glass-border)', color: 'var(--ink)' }}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="space-y-1">
+            <div className="flex items-baseline justify-between">
+              <label htmlFor={`${kind}-subject`} className="text-sm font-semibold" style={{ color: 'var(--ink-muted)' }}>Subject</label>
+              <span className="text-xs tabular-nums" style={{ color: subject.length > 180 ? '#b45309' : 'var(--ink-muted)' }}>{subject.length}/200</span>
+            </div>
+            {/* autoFocus: the dialog opens with the cursor here, not on an audience card (which then looked selected). */}
+            <Input id={`${kind}-subject`} autoFocus value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200} placeholder={copy.subjectPlaceholder} disabled={confirming} />
+          </div>
+          <Field label="Message" hint={TEMPLATE_GAPS.some((g) => (subject + body).includes(g)) ? 'Replace the parts in [brackets] before sending.' : 'Plain text. Leave a blank line between paragraphs.'}>
+            <Textarea rows={7} className="resize-y" value={body} onChange={(e) => setBody(e.target.value)} maxLength={20000} placeholder={copy.bodyPlaceholder} disabled={confirming} />
           </Field>
 
-          {counts != null && recipients === 0 && audience !== 'selected' && (
+          {total === 0 && audience !== 'selected' && (
             <p className="text-sm" style={{ color: '#b45309' }}>
-              {kind === 'announcement' ? 'No professional has opted in to product updates yet, so there is no one to send to.' : 'There are no active accounts in this audience.'}
+              {kind === 'announcement' ? 'No one has opted in to product updates yet, so there is no one to send to.' : 'There are no active users to send to.'}
             </p>
           )}
         </div>
 
-        {/* ── Preview ── */}
-        <div className="space-y-1.5">
+        {/* ── Preview: stays in view while the form scrolls ── */}
+        <div className="space-y-1.5 self-start md:sticky md:top-0">
           <p className="text-sm font-semibold" style={{ color: 'var(--ink-muted)' }}>Preview</p>
-          <EmailPreview subject={subject} body={body} footer={copy.footer} branded={kind === 'alert'} />
+          <EmailPreview subject={subject} body={body} footer={copy.footer} branded={kind === 'alert'} to={toLine} />
+          <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>Each user gets their own copy; no one sees the other recipients.</p>
         </div>
       </div>
-
-      {confirming && (
-        <div
-          role="alert"
-          className="mt-4 flex items-start gap-3 rounded-xl px-4 py-3 text-sm"
-          style={kind === 'alert' ? { background: 'rgba(217,119,6,0.12)', border: '1px solid rgba(217,119,6,0.3)', color: 'var(--ink)' } : { background: 'var(--sage-light)', border: '1px solid var(--glass-border)', color: 'var(--ink)' }}
-        >
-          <Send className="mt-0.5 h-4 w-4 shrink-0" style={{ color: kind === 'alert' ? '#b45309' : 'var(--sage)' }} />
-          <span>
-            This emails <strong>{num(recipients)}</strong> {audienceLabel} right away, one email each. Sent emails can't be recalled, so check the subject and message once more.
-          </span>
-        </div>
-      )}
     </Modal>
   );
 }
 
 /** Roughly how the email looks in an inbox (the server renders the real one). */
-function EmailPreview({ subject, body, footer, branded }: { subject: string; body: string; footer: string; branded: boolean }) {
+function EmailPreview({ subject, body, footer, branded, to }: { subject: string; body: string; footer: string; branded: boolean; to: string }) {
   const paragraphs = body.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   const muted = '#5b4632';
   return (
     <div className="overflow-hidden rounded-xl" style={{ background: '#f6f0e3', border: '1px solid var(--glass-border)' }}>
-      <div className="px-4 py-2.5 text-xs" style={{ background: '#ffffff', borderBottom: '1px solid #e4d9c4', color: muted }}>
+      <div className="space-y-0.5 px-4 py-2.5 text-xs" style={{ background: '#ffffff', borderBottom: '1px solid #e4d9c4', color: muted }}>
         <div className="truncate"><span className="font-semibold">From:</span> STAAD</div>
-        <div className="truncate"><span className="font-semibold">Subject:</span> <span style={{ color: '#2C1F0E' }}>{subject.trim() || 'Your subject'}</span></div>
+        <div className="truncate"><span className="font-semibold">To:</span> {to}</div>
+        <div className="truncate"><span className="font-semibold">Subject:</span> <span style={{ color: subject.trim() ? '#2C1F0E' : muted, fontStyle: subject.trim() ? undefined : 'italic' }}>{subject.trim() || 'Your subject'}</span></div>
       </div>
       <div className="p-3">
         <div className="rounded-lg" style={{ background: '#ffffff', border: '1px solid #e4d9c4' }}>
           {branded && <div className="px-4 pt-3 text-[11px] font-bold tracking-[3px]" style={{ color: '#8B6340' }}>STAAD</div>}
-          <div className="max-h-64 overflow-y-auto px-4 py-2 text-[13px] leading-relaxed" style={{ color: '#2C1F0E' }}>
+          <div className="max-h-[38vh] overflow-y-auto px-4 py-2 text-[13px] leading-relaxed" style={{ color: '#2C1F0E' }}>
             {paragraphs.length ? (
               paragraphs.map((p, i) => <p key={i} className="mb-2.5 whitespace-pre-line break-words">{p}</p>)
             ) : (
@@ -300,104 +399,148 @@ function EmailPreview({ subject, body, footer, branded }: { subject: string; bod
   );
 }
 
-// ─── People picker (system alert → Specific people) ──────────────────────────
+// ─── User picker (system alert → Specific users) ─────────────────────────────
 
-/** Search accounts by email and collect them as removable chips. */
-function PeoplePicker({ picked, onChange, disabled }: { picked: Person[]; onChange: (p: Person[]) => void; disabled: boolean }) {
-  const [q, setQ] = useState('');
-  const [results, setResults] = useState<Person[]>([]);
-  const [searching, setSearching] = useState(false);
+/** A dropdown listing every user with a checkbox, a filter box and select all / clear. */
+function UserPicker({ picked, onChange, disabled }: { picked: User[]; onChange: (p: User[]) => void; disabled: boolean }) {
+  const [open, setOpen] = useState(true);
+  const [all, setAll] = useState<User[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [run, setRun] = useState(0);
+  const [filter, setFilter] = useState('');
 
-  // Search 300 ms after typing stops; ignore answers to an older query.
+  // Load the whole list once (the filter runs in the browser).
   useEffect(() => {
-    const term = q.trim();
-    if (term.length < 2) {
-      setResults([]);
-      setSearching(false);
-      return;
-    }
     let live = true;
-    setSearching(true);
-    const t = setTimeout(() => {
-      adminFetch<{ people: Person[] }>(`/api/admin/messages/recipients?q=${encodeURIComponent(term)}`, { action: 'search for people' })
-        .then((res) => live && setResults(res.people))
-        .catch((e) => live && toast(caughtErrorMessage(e, 'search for people'), 'error'))
-        .finally(() => live && setSearching(false));
-    }, 300);
+    setFailed(false);
+    adminFetch<{ people: User[] }>('/api/admin/messages/recipients', { action: 'load the user list' })
+      .then((res) => live && setAll(res.people))
+      .catch((e) => {
+        if (!live) return;
+        setFailed(true);
+        toast(caughtErrorMessage(e, 'load the user list'), 'error');
+      });
     return () => {
       live = false;
-      clearTimeout(t);
     };
-  }, [q]);
+  }, [run]);
 
-  const pickedIds = new Set(picked.map((p) => p.id));
-  const full = picked.length >= MAX_SELECTED;
-  const add = (person: Person) => {
-    if (pickedIds.has(person.id) || full) return;
-    onChange([...picked, person]);
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
+
+  const pickedIds = useMemo(() => new Set(picked.map((p) => p.id)), [picked]);
+  const shown = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return (all ?? []).filter((u) => !q || u.email.toLowerCase().includes(q) || (u.name ?? '').toLowerCase().includes(q));
+  }, [all, filter]);
+  const allShownPicked = shown.length > 0 && shown.every((u) => pickedIds.has(u.id));
+
+  const toggle = (u: User) => {
+    if (pickedIds.has(u.id)) onChange(picked.filter((p) => p.id !== u.id));
+    else if (picked.length < MAX_SELECTED) onChange([...picked, u]);
   };
-  const remove = (id: string) => onChange(picked.filter((p) => p.id !== id));
+  const toggleShown = () => {
+    if (allShownPicked) {
+      const hide = new Set(shown.map((u) => u.id));
+      onChange(picked.filter((p) => !hide.has(p.id)));
+    } else {
+      const add = shown.filter((u) => !pickedIds.has(u.id));
+      onChange([...picked, ...add].slice(0, MAX_SELECTED));
+    }
+  };
 
   return (
-    <div className="space-y-2 pt-1">
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" style={{ color: 'var(--ink-muted)' }} />
-        <Input
-          aria-label="Search people by email"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Search by email…"
-          disabled={disabled || full}
-          style={{ paddingLeft: 34 }}
-        />
-      </div>
+    <div className="space-y-2">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        disabled={disabled}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm disabled:opacity-60"
+        style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', color: 'var(--ink)' }}
+      >
+        <span className={picked.length ? 'font-semibold' : ''} style={picked.length ? undefined : { color: 'var(--ink-muted)' }}>
+          {picked.length ? `${users(picked.length)} selected` : 'Select users'}
+        </span>
+        <ChevronDown className={cx('h-4 w-4 transition-transform', open && 'rotate-180')} style={{ color: 'var(--ink-muted)' }} />
+      </button>
 
-      {q.trim().length >= 2 && (
-        <div className="max-h-48 overflow-y-auto rounded-xl" style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)' }}>
-          {searching && !results.length ? (
-            <p className="px-3 py-2.5 text-sm" style={{ color: 'var(--ink-muted)' }}>Searching…</p>
-          ) : !results.length ? (
-            <p className="px-3 py-2.5 text-sm" style={{ color: 'var(--ink-muted)' }}>No active account matches “{q.trim()}”.</p>
+      {open && (
+        <div className="overflow-hidden rounded-xl" style={{ background: 'var(--glass-strong, var(--glass-bg))', border: '1px solid var(--glass-border)' }}>
+          <div className="relative p-2" style={{ borderBottom: '1px solid var(--glass-border)' }}>
+            <Search className="pointer-events-none absolute left-5 top-1/2 h-4 w-4 -translate-y-1/2" style={{ color: 'var(--ink-muted)' }} />
+            <Input aria-label="Filter users" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by name or email" style={{ paddingLeft: 34 }} />
+          </div>
+
+          {all == null ? (
+            <p className="flex items-center gap-2 px-3 py-3 text-sm" style={{ color: 'var(--ink-muted)' }}>
+              {failed ? (
+                <>
+                  Couldn't load the users.
+                  <button type="button" onClick={() => setRun((n) => n + 1)} className="font-semibold underline" style={{ color: 'var(--sage)' }}>Retry</button>
+                </>
+              ) : (
+                'Loading users…'
+              )}
+            </p>
           ) : (
-            results.map((person) => {
-              const already = pickedIds.has(person.id);
-              return (
-                <button
-                  key={person.id}
-                  type="button"
-                  onClick={() => add(person)}
-                  disabled={already || disabled}
-                  className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm transition-colors hover:bg-[var(--sage-light)] disabled:cursor-default disabled:hover:bg-transparent"
-                  style={{ color: 'var(--ink)', borderBottom: '1px solid var(--glass-border)' }}
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate font-semibold">{person.name || person.email}</span>
-                    {person.name && <span className="block truncate text-xs" style={{ color: 'var(--ink-muted)' }}>{person.email}</span>}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    <Badge tone={person.role === 'THERAPIST' ? 'info' : 'neutral'}>{person.role === 'THERAPIST' ? 'Professional' : 'Client'}</Badge>
-                    <span className="text-xs font-semibold" style={{ color: already ? 'var(--ink-muted)' : 'var(--sage)' }}>{already ? 'Added' : 'Add'}</span>
-                  </span>
-                </button>
-              );
-            })
+            <>
+              <div className="flex items-center justify-between px-3 py-2 text-xs" style={{ borderBottom: '1px solid var(--glass-border)', color: 'var(--ink-muted)' }}>
+                <label className="flex cursor-pointer items-center gap-2 font-semibold" style={{ color: 'var(--ink)' }}>
+                  <input type="checkbox" checked={allShownPicked} onChange={toggleShown} disabled={!shown.length} style={{ accentColor: 'var(--sage)', width: 15, height: 15 }} />
+                  {filter.trim() ? `Select all ${num(shown.length)} matching` : `Select all ${num(shown.length)}`}
+                </label>
+                {picked.length > 0 && (
+                  <button type="button" onClick={() => onChange([])} className="font-semibold underline">Clear</button>
+                )}
+              </div>
+              <ul className="max-h-56 overflow-y-auto" aria-label="Users">
+                {shown.length ? (
+                  shown.map((u) => {
+                    const checked = pickedIds.has(u.id);
+                    return (
+                      <li key={u.id}>
+                        <label
+                          className="flex cursor-pointer items-center gap-3 px-3 py-2 text-sm transition-colors hover:bg-[var(--sage-light)]"
+                          style={{ color: 'var(--ink)', background: checked ? 'var(--sage-light)' : undefined }}
+                        >
+                          <input type="checkbox" checked={checked} onChange={() => toggle(u)} style={{ accentColor: 'var(--sage)', width: 15, height: 15 }} />
+                          <span className="min-w-0">
+                            <span className="block truncate font-semibold">{u.name || u.email}</span>
+                            {u.name && <span className="block truncate text-xs" style={{ color: 'var(--ink-muted)' }}>{u.email}</span>}
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })
+                ) : (
+                  <li className="px-3 py-3 text-sm" style={{ color: 'var(--ink-muted)' }}>
+                    {all.length ? `No user matches “${filter.trim()}”.` : 'There are no active users yet.'}
+                  </li>
+                )}
+              </ul>
+              <div className="flex justify-end p-2" style={{ borderTop: '1px solid var(--glass-border)' }}>
+                <Btn size="sm" onClick={() => setOpen(false)}>Done</Btn>
+              </div>
+            </>
           )}
         </div>
       )}
 
-      {picked.length > 0 ? (
+      {!open && picked.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
-          {picked.map((person) => (
+          {picked.slice(0, 12).map((u) => (
             <span
-              key={person.id}
+              key={u.id}
               className="inline-flex max-w-full items-center gap-1 rounded-full py-1 pl-3 pr-1.5 text-xs font-semibold"
               style={{ background: 'var(--sage-light)', color: 'var(--ink)', border: '1px solid var(--glass-border)' }}
             >
-              <span className="truncate">{person.name || person.email}</span>
+              <span className="truncate">{u.name || u.email}</span>
               <button
                 type="button"
-                aria-label={`Remove ${person.name || person.email}`}
-                onClick={() => remove(person.id)}
+                aria-label={`Remove ${u.name || u.email}`}
+                onClick={() => onChange(picked.filter((p) => p.id !== u.id))}
                 disabled={disabled}
                 className="rounded-full p-0.5 disabled:opacity-50"
                 style={{ color: 'var(--ink-muted)' }}
@@ -406,16 +549,14 @@ function PeoplePicker({ picked, onChange, disabled }: { picked: Person[]; onChan
               </button>
             </span>
           ))}
-          {picked.length > 1 && !disabled && (
-            <button type="button" onClick={() => onChange([])} className="px-1.5 text-xs font-semibold underline" style={{ color: 'var(--ink-muted)' }}>
-              Clear all
+          {picked.length > 12 && (
+            <button type="button" onClick={() => setOpen(true)} disabled={disabled} className="px-1.5 text-xs font-semibold underline" style={{ color: 'var(--ink-muted)' }}>
+              +{num(picked.length - 12)} more
             </button>
           )}
         </div>
-      ) : (
-        <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>Type at least 2 letters of an email address, then pick people from the list.</p>
       )}
-      {full && <p className="text-xs" style={{ color: '#b45309' }}>You can pick up to {MAX_SELECTED} people. For more, send to a whole group.</p>}
+      {picked.length >= MAX_SELECTED && <p className="text-xs" style={{ color: '#b45309' }}>You can pick up to {MAX_SELECTED} users. For more, send to all users.</p>}
     </div>
   );
 }
