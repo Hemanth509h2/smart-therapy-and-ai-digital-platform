@@ -29,7 +29,9 @@
 import { initializeApp, cert } from 'firebase-admin/app'
 import { getFirestore, FieldValue } from 'firebase-admin/firestore'
 import { PrismaClient } from '@prisma/client'
-import { PrismaClient as AppPrismaClient } from '.prisma/app-client'
+import { createRequire } from 'node:module'
+// ES modules can't import '.prisma/app-client' by name; require() can.
+const { PrismaClient: AppPrismaClient } = createRequire(import.meta.url)('.prisma/app-client')
 
 const dryRun = process.argv.includes('--dry-run')
 
@@ -44,11 +46,30 @@ const VALUE_FIELDS = [
 ]
 const FIELDS = [...ARRAY_FIELDS, ...VALUE_FIELDS]
 
+// Same rules as src/lib/core/firebaseKey.ts: the key may be whole in
+// FIREBASE_PRIVATE_KEY or split across FIREBASE_PRIVATE_KEY_1, _2, ...
+function firebasePrivateKey() {
+  const unquote = (v) => v.trim().replace(/^["']|["']$/g, '')
+  let raw = process.env.FIREBASE_PRIVATE_KEY ? unquote(process.env.FIREBASE_PRIVATE_KEY) : ''
+  if (!raw) {
+    for (let i = 1; process.env[`FIREBASE_PRIVATE_KEY_${i}`]; i++) {
+      raw += unquote(process.env[`FIREBASE_PRIVATE_KEY_${i}`])
+    }
+  }
+  if (!raw) return undefined
+  const body = raw
+    .replace(/\\r|\\n/g, '')
+    .replace(/-----(BEGIN|END) PRIVATE KEY-----/g, '')
+    .replace(/[^A-Za-z0-9+/=]/g, '')
+  const lines = body.match(/.{1,64}/g) ?? []
+  return `-----BEGIN PRIVATE KEY-----\n${lines.join('\n')}\n-----END PRIVATE KEY-----\n`
+}
+
 const app = initializeApp({
   credential: cert({
     projectId: process.env.FIREBASE_PROJECT_ID,
     clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-    privateKey: process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n'),
+    privateKey: firebasePrivateKey(),
   }),
 })
 const db = getFirestore(app)
