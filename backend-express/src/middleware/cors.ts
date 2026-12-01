@@ -33,9 +33,11 @@ function corsHeaders(req: Request): Record<string, string> {
     ...(isAllowedOrigin(origin) ? { 'Access-Control-Allow-Origin': origin } : {}),
     Vary: 'Origin',
     'Access-Control-Allow-Methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS',
-    // The dev identity headers are only accepted while the local
+    // The dev frontend (next dev) always sends the dev identity headers, so
+    // allow them outside production even when the bypass is off, or the
+    // browser's preflight fails. They are only acted on while the
     // AUTH_DISABLED bypass is active (never in production).
-    'Access-Control-Allow-Headers': authBypassActive()
+    'Access-Control-Allow-Headers': authBypassActive() || process.env.NODE_ENV !== 'production'
       ? 'Content-Type,Authorization,X-Cron-Secret,x-dev-uid,x-dev-email'
       : 'Content-Type,Authorization,X-Cron-Secret',
     'Access-Control-Max-Age': '86400',
