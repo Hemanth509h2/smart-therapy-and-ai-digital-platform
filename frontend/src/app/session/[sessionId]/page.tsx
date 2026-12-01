@@ -117,8 +117,7 @@ export default function SessionRoomPage() {
   const uid = useAuthStore((s) => s.uid);
   // Invite-link guests wait in the waiting room until the therapist admits
   // them; the room (and its Firestore/LiveKit access) only mounts after that.
-  // Camera and microphone stay untouched until the participant chooses on the
-  // "Before you join" step (DeviceConsent.tsx), shown by the gate or the call.
+  // Everyone joins with camera and microphone on (DeviceConsent.tsx).
   if (uid?.startsWith('guest:')) {
     const name = (typeof window !== 'undefined' && sessionStorage.getItem('guestName')) || 'Guest';
     return (

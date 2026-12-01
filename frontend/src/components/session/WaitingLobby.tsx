@@ -6,10 +6,9 @@
 // (.staad-ui tokens), so it follows the site's light/dark theme.
 //
 // The camera preview lets the client check how they look before the call. It
-// starts only if they chose to join with their camera on the "Before you join"
-// step, or when they press the camera button here themselves; it is off
-// otherwise. Its stream is stopped on unmount so LiveKit can take the camera
-// when they join.
+// starts on its own (everyone joins with the camera on) and can be turned off
+// with the camera button. Its stream is stopped on unmount so LiveKit can take
+// the camera when they join.
 
 import { useEffect, useRef, useState } from 'react'
 import { Camera, CameraOff } from 'lucide-react'

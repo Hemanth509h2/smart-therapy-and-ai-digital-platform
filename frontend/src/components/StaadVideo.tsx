@@ -9,7 +9,7 @@ import { apiErrorMessage, networkErrorMessage } from '@/lib/apiError';
 // The server refused the video token (the message says why).
 class TokenError extends Error {}
 import { toast } from '@/components/practice/ui';
-import { DeviceConsentScreen, useDeviceChoice } from '@/components/session/DeviceConsent';
+import { useDeviceChoice } from '@/components/session/DeviceConsent';
 import '@livekit/components-styles'
 import { Room, RoomEvent, Track, VideoPresets, type LocalTrackPublication, type RoomOptions } from 'livekit-client'
 import { useEffect, useRef, useState, useMemo, useCallback, createContext, useContext } from 'react'
@@ -73,7 +73,7 @@ interface StaadVideoProps {
   targetLang?: string
   /** Shown to a client while the therapist hasn't joined yet. */
   waitingScreen?: React.ReactNode
-  /** The other participant's name, for the "Before you join" device step. */
+  /** The other participant's name. No longer shown (the "Before you join" step was removed). */
   peerName?: string
   children: React.ReactNode
 }
@@ -94,12 +94,9 @@ export default function StaadVideo({
   sourceLang,
   targetLang,
   waitingScreen,
-  peerName,
   children,
 }: StaadVideoProps) {
-  // Camera and microphone are only used once the participant has chosen on the
-  // "Before you join" step (see DeviceConsent.tsx). Until then the room is not
-  // connected and no device is touched.
+  // Everyone joins with camera and microphone on (DeviceConsent.tsx).
   const { choice: devices } = useDeviceChoice()
   const [token, setToken] = useState<string>('')
   const [error, setError] = useState('')
@@ -218,8 +215,6 @@ export default function StaadVideo({
     </div>
   )
 
-  if (!devices) return <DeviceConsentScreen peerName={peerName} />
-
   if (!token && waiting && waitingScreen) return <>{waitingScreen}</>
 
   if (!token && waiting) return (
@@ -243,9 +238,8 @@ export default function StaadVideo({
         serverUrl={process.env.NEXT_PUBLIC_LIVEKIT_URL}
         token={token}
         connect={true}
-        // Exactly what the participant chose on the "Before you join" step.
-        // LiveKit applies these once, when the room connects; after that the
-        // call controls turn devices on and off.
+        // Join with camera and microphone on. LiveKit applies these once, when
+        // the room connects; after that the call controls turn devices on and off.
         video={devices.camera}
         audio={devices.mic}
         onMediaDeviceFailure={handleMediaDeviceFailure}
