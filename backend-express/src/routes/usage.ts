@@ -5,6 +5,7 @@ import { errorResponse, notYourProfile } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
 import { optNumber, optStr } from '@/lib/http/validate';
 import { adminOverride } from '@/lib/http/adminAccess';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
 
@@ -26,6 +27,7 @@ router.post('/usage', handle(async (req, res) => {
   try {
     const auth = await requireAuth(req);
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'usage-log', limit: 600, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
 
     const { therapistId, type, label, sessionId, count } = req.body;
 

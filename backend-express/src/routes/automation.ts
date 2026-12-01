@@ -11,8 +11,13 @@ import { therapistsById } from '@/lib/core/links';
 import { appUrl } from '@/lib/core/app-url';
 import { getOrCreateGuestInvite } from '@/lib/sessions/guest-invite';
 import { handle, queryParams, send } from '@/lib/http/reply';
+import { limitByIp } from '@/lib/http/rateLimit';
 
 export const router = Router();
+
+// n8n is the only caller. The cap stops anyone guessing the API key or, with
+// it, looking up doctors by phone number in bulk.
+router.use('/automation', limitByIp({ name: 'automation', limit: 300, windowMs: 10 * 60 * 1000 }));
 
 // ---- /api/automation/doctor/client ---------------------------------------------
 

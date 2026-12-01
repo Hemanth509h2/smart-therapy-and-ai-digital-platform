@@ -7,6 +7,7 @@ import { ALL_MODULE_IDS, MODULE_CATEGORIES } from '@/lib/modules/modules';
 import { errorResponse } from '@/lib/http/apiError';
 import { provisionPreviewRoom } from '@/lib/sessions/session-provisioning';
 import { handle, send } from '@/lib/http/reply';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
 
@@ -109,6 +110,7 @@ router.post('/admin/modules/preview', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'content');
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'admin-module-preview', limit: 30, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
 
     const sessionId = await provisionPreviewRoom(auth.uid);
     return res.json({ sessionId });

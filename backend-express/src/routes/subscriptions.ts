@@ -13,6 +13,7 @@ import { verifiedEmailOf } from '@/lib/billing/coupons';
 import { alertAdmins, deliver, notify } from '@/lib/email/notify';
 import { planCancelledEmail, planRequestReceivedEmail } from '@/lib/email/templates';
 import { planCancelledAlert, planRequestAlert } from '@/lib/email/alerts';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
 
@@ -108,6 +109,7 @@ router.post('/subscriptions/cancel', handle(async (req, res) => {
   try {
     const auth = await requireAuth(req);
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'subscription-cancel', limit: 10, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
 
     const { undo } = req.body;
     if (undo !== undefined && undo !== null && typeof undo !== 'boolean') {
@@ -163,6 +165,7 @@ router.post('/subscriptions/request', handle(async (req, res) => {
   try {
     const auth = await requireAuth(req);
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'subscription-request', limit: 10, windowMs: 60 * 60 * 1000 }, auth.uid, 'Too many plan requests. Wait a while and try again, or contact support.')) return;
 
     const { therapistId, planId, months, modules, note, couponCode } = req.body;
     optStr(note, 'The note', 1_000);

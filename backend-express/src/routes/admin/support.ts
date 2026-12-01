@@ -8,6 +8,7 @@ import { audit } from '@/lib/admin/audit';
 import { mailConfigured, sendMail } from '@/lib/core/mail';
 import { getSetting } from '@/lib/core/settings';
 import { handle, send } from '@/lib/http/reply';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
 
@@ -157,6 +158,7 @@ router.post('/admin/support/:id/replies', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'support');
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'admin-support-reply', limit: 120, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
 
     const payload = req.body;
     const body = typeof payload.body === 'string' ? payload.body.trim().slice(0, 20_000) : '';

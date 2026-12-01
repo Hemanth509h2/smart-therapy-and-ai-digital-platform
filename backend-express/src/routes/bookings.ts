@@ -8,6 +8,7 @@ import { handle, queryParams, send } from '@/lib/http/reply';
 import { clientOfTherapist } from '@/lib/core/ownership';
 import { optNumber, optStr, reqDate, reqStr } from '@/lib/http/validate';
 import { adminOverride } from '@/lib/http/adminAccess';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
 
@@ -82,6 +83,7 @@ router.post('/bookings', handle(async (req, res) => {
   try {
     const auth = await requireAuth(req);
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'booking-create', limit: 60, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
 
     const { dateTime, duration } = req.body;
     const therapistId = reqStr(req.body.therapistId, 'The therapist profile', 100);

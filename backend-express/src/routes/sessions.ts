@@ -18,7 +18,7 @@ import { handle, queryParams, send } from '@/lib/http/reply';
 import { deliver, notify, sendServiceEmail } from '@/lib/email/notify';
 import { clientSessionEmail, sessionLinkEmail, therapistSessionEmail, type SessionChange } from '@/lib/email/templates';
 import { mailConfigured } from '@/lib/core/mail';
-import { hit } from '@/lib/http/rateLimit';
+import { hitShared, rejectIfLimited } from '@/lib/http/rateLimit';
 import { clientEmails, therapistContact } from '@/lib/email/recipients';
 import type { ProfileClient, Session } from '@prisma/client';
 import { emailLink } from '@/lib/email/format';
@@ -135,6 +135,7 @@ router.post('/sessions', handle(async (req, res) => {
   try {
     const auth = await requireAuth(req);
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'session-create', limit: 60, windowMs: 60 * 60 * 1000 }, auth.uid, "You've created a lot of sessions in the last hour. Wait a while and try again.")) return;
 
     const { clientId, scheduledAt, booking } = req.body;
     const therapistId = reqStr(req.body.therapistId, 'The therapist profile', 100);
@@ -440,6 +441,7 @@ router.post('/sessions/:sessionId/guest-link', handle(async (req, res) => {
 // The server builds the link and picks the recipients, so this can only ever
 // send this session's link to this client.
 const EMAIL_LINK_LIMIT = { name: 'session-email-link', limit: 5, windowMs: 10 * 60 * 1000 };
+const EMAIL_LINK_DAILY = { name: 'session-email-link-user', limit: 100, windowMs: 24 * 60 * 60 * 1000 };
 
 router.post('/sessions/:sessionId/email-link', handle(async (req, res) => {
   try {
@@ -469,9 +471,11 @@ router.post('/sessions/:sessionId/email-link', handle(async (req, res) => {
     if (!recipients.length) {
       return res.status(400).json({ error: "This client has no email address. Add one with Edit on the client's page, or send the link on WhatsApp." });
     }
-    if (hit(EMAIL_LINK_LIMIT, session.id).limited) {
-      return res.status(429).json({ error: 'The link was emailed several times just now. Wait a few minutes before sending it again.' });
+    if ((await hitShared(EMAIL_LINK_LIMIT, session.id)).limited) {
+      return res.status(429).json({ error: 'The link was emailed several times just now. Wait a few minutes before sending it again.', code: 'RATE_LIMITED' });
     }
+    // Across all of a therapist's sessions, so new sessions can't be used to send more.
+    if (await rejectIfLimited(res, EMAIL_LINK_DAILY, auth.uid, "You've emailed a lot of session links today. Copy the link or send it on WhatsApp instead.")) return;
 
     const invite = await getOrCreateGuestInvite(session);
     const joinUrl = emailLink(`/join/${invite.token}`);
@@ -655,6 +659,7 @@ router.post('/sessions/:sessionId/translation', handle(async (req, res) => {
   try {
     const auth = await requireAuth(req);
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'session-translation', limit: 60, windowMs: 10 * 60 * 1000 }, auth.uid)) return;
 
     const [session, therapistId] = await Promise.all([
       prisma.session.findUnique({ where: { id: req.params.sessionId } }),

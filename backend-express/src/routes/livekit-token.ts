@@ -7,6 +7,7 @@ import { getLobbyEntry } from '@/lib/sessions/lobby';
 import { checkAIConsent } from '@/lib/sessions/transcript-store';
 import { isTranslationLanguage } from '@/lib/sessions/translationLanguages';
 import { handle, queryParams, send } from '@/lib/http/reply';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
 
@@ -15,6 +16,7 @@ export const router = Router();
 router.get('/livekit-token', handle(async (req, res) => {
   const auth = await requireAuth(req)
   if (!auth.ok) return send(res, auth.response)
+  if (await rejectIfLimited(res, { name: 'livekit-token', limit: 60, windowMs: 10 * 60 * 1000 }, auth.uid, 'Too many attempts to join a call. Wait a minute and try again.')) return
 
   const searchParams = queryParams(req)
   const roomName = searchParams.get('room')

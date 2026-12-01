@@ -8,7 +8,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { EmailAuthProvider, GoogleAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup } from 'firebase/auth';
+import { GoogleAuthProvider, reauthenticateWithPopup } from 'firebase/auth';
+import { reauthenticateWithPassword } from '@/lib/loginOtp';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Loader2, Lock, RefreshCw, Search, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { StaadShell } from '@/components/staad/Shell';
@@ -133,8 +134,8 @@ function ReauthPrompt() {
     if (!user?.email) return;
     setBusy(true);
     try {
-      await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
-      await user.getIdToken(true);
+      // Also carries this session's sign-in code confirmation over (lib/loginOtp.ts).
+      await reauthenticateWithPassword(user, password);
       finish(true);
     } catch {
       toast('That password is not correct.', 'error');

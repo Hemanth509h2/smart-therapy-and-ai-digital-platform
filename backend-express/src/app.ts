@@ -5,6 +5,7 @@ import { errorResponse } from '@/lib/http/apiError';
 import { logPath, send } from '@/lib/http/reply';
 import { accessLog } from '@/lib/http/accessLog';
 import { assignRequestId, requestContext, requestIdOf } from '@/lib/http/requestId';
+import { ipBaseline } from '@/lib/http/rateLimit';
 
 /**
  * Which proxies to believe for X-Forwarded-For / -Proto (req.ip, req.protocol),
@@ -67,6 +68,8 @@ export function createApp() {
   });
 
   app.use('/api', cors);
+  // Per-IP request cap for the whole API, before any body is read (see ipBaseline).
+  app.use('/api', ipBaseline);
 
   // The Cashfree webhook verifies its signature over the exact raw body, so it
   // gets the body as text. body-parser skips a body that was already read, so

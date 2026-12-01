@@ -11,6 +11,7 @@ import { escapeHtml } from '@/lib/http/html';
 import { getSetting, SETTING_DEFAULTS } from '@/lib/core/settings';
 import { renderEmail } from '@/lib/email/layout';
 import type { Role } from '@prisma/client';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
 
@@ -43,6 +44,7 @@ router.post('/admin/messages/broadcast', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'support');
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'admin-broadcast', limit: 5, windowMs: 60 * 60 * 1000 }, auth.uid, 'Several broadcasts were sent in the last hour. Wait before sending another.')) return;
 
     const body = req.body;
     const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 200) : '';
@@ -152,6 +154,7 @@ router.post('/admin/messages/system-alert', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'support');
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'admin-system-alert', limit: 10, windowMs: 60 * 60 * 1000 }, auth.uid, 'Several alerts were sent in the last hour. Wait before sending another.')) return;
 
     const body = req.body;
     if (body.dryRun === true) {

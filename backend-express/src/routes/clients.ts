@@ -10,6 +10,7 @@ import { handle, queryParams, reply, send } from '@/lib/http/reply';
 import { adminDb } from '@/lib/core/firebaseAdmin';
 import { audit } from '@/lib/admin/audit';
 import type { Prisma } from '@prisma/client';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
 
@@ -34,6 +35,7 @@ router.post('/clients', handle(async (req, res) => {
   try {
     const auth = await requireAuth(req);
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'client-create', limit: 100, windowMs: 60 * 60 * 1000 }, auth.uid, "You've added a lot of clients in the last hour. Wait a while and try again.")) return;
 
     const { therapistId, firstName, lastName, diagnosis, phoneNumber, dateOfBirth, email, gender, consentConfirmed, guardianName } = req.body;
     if (!therapistId || !firstName) {

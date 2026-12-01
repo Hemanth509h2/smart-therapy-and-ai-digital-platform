@@ -7,6 +7,7 @@ import { errorResponse } from '@/lib/http/apiError';
 import { provisionPreviewRoom } from '@/lib/sessions/session-provisioning';
 import { requireActivePlan } from '@/lib/billing/subscriptions';
 import { handle, send } from '@/lib/http/reply';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
 
@@ -46,6 +47,7 @@ router.post('/modules/preview', handle(async (req, res) => {
   try {
     const auth = await requireTherapist(req);
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'module-preview', limit: 30, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
     const noPlan = await requireActivePlan({ therapistId: auth.therapist.id }, 'open modules');
     if (noPlan) return send(res, noPlan);
 
