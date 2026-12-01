@@ -6,6 +6,7 @@ import { AdminPage, Badge, Btn, CARD, cx, Field, Input, Modal, Textarea } from '
 import { adminFetch, num } from '@/lib/adminApi';
 import { caughtErrorMessage } from '@/lib/apiError';
 import { toast } from '@/components/practice/ui';
+import { BannerCard } from '@/components/admin/BannerEditor';
 
 type Kind = 'announcement' | 'alert';
 type Audience = 'everyone' | 'selected';
@@ -16,8 +17,8 @@ export default function AdminMessagesPage() {
   const [open, setOpen] = useState<Kind | null>(null);
 
   return (
-    <AdminPage title="Messages" description="Email the people who use STAAD." permission="support">
-      <div className="grid gap-4 md:grid-cols-2">
+    <AdminPage title="Messages" description="Email the people who use STAAD, or show a banner on the website." permission="support">
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <KindCard
           icon={<Megaphone className="h-5 w-5" />}
           title="Email announcement"
@@ -33,6 +34,7 @@ export default function AdminMessagesPage() {
           action="Write system alert"
           onClick={() => setOpen('alert')}
         />
+        <BannerCard />
       </div>
       <ComposeModal kind="announcement" open={open === 'announcement'} onClose={() => setOpen(null)} />
       <ComposeModal kind="alert" open={open === 'alert'} onClose={() => setOpen(null)} />

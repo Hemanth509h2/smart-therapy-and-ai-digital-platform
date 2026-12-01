@@ -8,6 +8,7 @@ import Sidebar from './Sidebar';
 import { cx } from '@/components/practice/ui';
 import { apiFetch, PLAN_REQUIRED_EVENT } from '@/lib/api';
 import { usePageRefresh } from '@/lib/pageRefresh';
+import { SiteBanner } from '@/components/SiteBanner';
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -131,6 +132,7 @@ export default function DashboardLayout({ children, role, profile }: DashboardLa
         </header>
 
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-9 lg:py-8">
+          <SiteBanner className="mb-5" />
           {noPlan && <NoPlanBanner />}
           {children}
         </main>

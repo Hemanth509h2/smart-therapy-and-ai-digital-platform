@@ -21,6 +21,7 @@ import { apiFetch } from '@/lib/api';
 import { SUPPORT_EMAIL, SUPPORT_HOURS } from '@/content/help';
 import { toast } from '@/components/practice/ui';
 import SetPasswordDialog from '@/components/auth/SetPasswordDialog';
+import { SiteBanner } from '@/components/SiteBanner';
 
 function AuthForm() {
   const [isLogin, setIsLogin] = useState(true);
@@ -223,6 +224,7 @@ function AuthForm() {
         {/* Brand hero */}
         <div className="relative flex flex-1 flex-col justify-center px-8 py-12 lg:px-16 xl:px-24">
           <div className="mx-auto w-full max-w-lg animate-fade-up">
+            <SiteBanner className="mb-6" />
             <div
               className="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wider"
               style={{ background: 'var(--sage-light)', color: 'var(--sage)', border: '1px solid var(--glass-border)' }}
