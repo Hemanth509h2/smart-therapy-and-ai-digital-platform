@@ -23,6 +23,8 @@ import { toast } from '@/components/practice/ui';
 import SetPasswordDialog from '@/components/auth/SetPasswordDialog';
 import { sendLoginCode, verifyLoginCode, type LoginCodeError } from '@/lib/loginOtp';
 import { SiteBanner } from '@/components/SiteBanner';
+import { PasswordChecklist } from '@/components/auth/NewPasswordFields';
+import { MAX_PASSWORD, passwordPolicyError } from '@/lib/passwordPolicy';
 
 function AuthForm() {
   const [isLogin, setIsLogin] = useState(true);
@@ -229,7 +231,10 @@ function AuthForm() {
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     const pre: FieldErrors = {};
-    if (!isLogin && password.length < MIN_PASSWORD) pre.password = `Choose a password with at least ${MIN_PASSWORD} characters.`;
+    if (!isLogin) {
+      const weak = passwordPolicyError(password, { email });
+      if (weak) pre.password = weak;
+    }
     if (!isLogin && !termsAccepted) pre.terms = TERMS_REQUIRED;
     setFieldError(pre);
     if (pre.password || pre.terms) {
@@ -553,7 +558,7 @@ function AuthForm() {
                     clearError('password');
                   }}
                   required 
-                  minLength={isLogin ? undefined : MIN_PASSWORD}
+                  maxLength={isLogin ? undefined : MAX_PASSWORD}
                   autoComplete={isLogin ? 'current-password' : 'new-password'}
                   aria-invalid={errors.password ? true : undefined}
                   aria-describedby={[errors.password ? 'password-error' : '', isLogin ? '' : 'password-hint'].filter(Boolean).join(' ') || undefined}
@@ -590,9 +595,9 @@ function AuthForm() {
                   </button>
                 </div>
               ) : (
-                <p id="password-hint" className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-                  At least {MIN_PASSWORD} characters.
-                </p>
+                <div className="pt-1">
+                  <PasswordChecklist id="password-hint" password={password} context={{ email }} />
+                </div>
               )}
             </div>
 
@@ -757,9 +762,9 @@ export default function AuthPage() {
   );
 }
 
-// Firebase's own default minimum is 6; ask for 8 here. The real policy is
-// the password policy set in the Firebase console (Authentication > Settings).
-const MIN_PASSWORD = 8;
+// Sign-up passwords follow lib/passwordPolicy.ts. Firebase itself only
+// enforces the password policy set in the Firebase console
+// (Authentication > Settings > Password policy).
 
 type FieldErrors = { email?: string; password?: string; terms?: string; form?: string };
 
@@ -772,6 +777,7 @@ function authErrorFields(err: unknown, action: string): FieldErrors {
     case 'auth/email-already-in-use':
       return { email: message };
     case 'auth/weak-password':
+    case 'auth/password-does-not-meet-requirements':
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
@@ -796,7 +802,8 @@ function authErrorMessage(err: unknown, action: string) {
     case 'auth/email-already-in-use':
       return 'An account with this email already exists. Sign in instead.';
     case 'auth/weak-password':
-      return `Choose a stronger password (at least ${MIN_PASSWORD} characters).`;
+    case 'auth/password-does-not-meet-requirements':
+      return 'That password is too weak. Make it longer and mix uppercase and lowercase letters, numbers and symbols.';
     case 'auth/too-many-requests':
       return 'Too many sign-in attempts. Wait a few minutes and try again.';
     case 'auth/user-disabled':

@@ -71,7 +71,7 @@ export default function ResetPasswordPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const invalid = passwordProblem(password, confirm);
+    const invalid = passwordProblem(password, confirm, { email });
     if (invalid) return setError(invalid);
     setError('');
     setSaving(true);
@@ -81,7 +81,7 @@ export default function ResetPasswordPage() {
     } catch (err) {
       const code = (err as { code?: string })?.code;
       if (code === 'auth/weak-password' || code === 'auth/password-does-not-meet-requirements') {
-        setError('Choose a stronger password: longer, and not easy to guess.');
+        setError('That password is too weak. Make it longer and mix uppercase and lowercase letters, numbers and symbols.');
       } else if (code === 'auth/expired-action-code' || code === 'auth/invalid-action-code') {
         setProblem(codeMessage(code));
         setState('invalid');
@@ -149,6 +149,7 @@ export default function ResetPasswordPage() {
                   confirm={confirm}
                   onPassword={setPassword}
                   onConfirm={setConfirm}
+                  context={{ email }}
                   autoFocus
                 />
                 {error && <FormError>{error}</FormError>}

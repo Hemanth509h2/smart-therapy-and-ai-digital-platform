@@ -32,7 +32,7 @@ export default function SetPasswordDialog({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user?.email) return onDone();
-    const invalid = passwordProblem(password, confirm);
+    const invalid = passwordProblem(password, confirm, { email: user.email, names: [user.displayName] });
     if (invalid) return setError(invalid);
     setError(null);
     setSaving(true);
@@ -90,6 +90,7 @@ export default function SetPasswordDialog({
             confirm={confirm}
             onPassword={setPassword}
             onConfirm={setConfirm}
+            context={{ email: user?.email, names: [user?.displayName] }}
             autoFocus
           />
           {error && <FormError>{error}</FormError>}
@@ -122,7 +123,7 @@ function linkErrorMessage(code: string): string {
   switch (code) {
     case 'auth/weak-password':
     case 'auth/password-does-not-meet-requirements':
-      return 'That password is too weak. Try a longer one with a mix of letters, numbers and symbols.';
+      return 'That password is too weak. Make it longer and mix uppercase and lowercase letters, numbers and symbols.';
     case 'auth/requires-recent-login':
       return 'For your security, sign in with Google again, then set your password.';
     case 'auth/credential-already-in-use':

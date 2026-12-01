@@ -7,6 +7,8 @@ import { adminFetch } from '@/lib/adminApi';
 import { whatsappLink } from '@/lib/whatsapp';
 import { caughtErrorMessage } from '@/lib/apiError';
 import { toast } from '@/components/practice/ui';
+import { PasswordChecklist } from '@/components/auth/NewPasswordFields';
+import { MAX_PASSWORD, passwordPolicyError } from '@/lib/passwordPolicy';
 
 interface Created {
   professional: { id: string; userId: string; name: string; email: string };
@@ -51,7 +53,10 @@ export function AddProfessionalDialog({
     if (!form.firstName.trim()) return void toast("Enter the professional's first name.", 'warning');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return void toast('Enter a valid email address.', 'warning');
     if (form.phoneNumber.replace(/\D/g, '').length < 10) return void toast('Enter a phone number with at least 10 digits.', 'warning');
-    if (form.setPassword && form.password.length < 8) return void toast('The password must be at least 8 characters.', 'warning');
+    if (form.setPassword) {
+      const weak = passwordPolicyError(form.password, { email, names: [form.firstName, form.lastName] });
+      if (weak) return void toast(weak, 'warning');
+    }
 
     setBusy(true);
     try {
@@ -186,8 +191,15 @@ export function AddProfessionalDialog({
       </Field>
       <Checkbox checked={form.setPassword} onChange={(v) => set('setPassword', v)} label="Set a password now instead of emailing a link" />
       {form.setPassword && (
-        <Field label="Password" hint="At least 8 characters. Share it with them securely.">
-          <Input type="password" value={form.password} onChange={(e) => set('password', e.target.value)} autoComplete="new-password" />
+        <Field label="Password" hint="Share it with them securely.">
+          <Input type="password" value={form.password} onChange={(e) => set('password', e.target.value)} autoComplete="new-password" maxLength={MAX_PASSWORD} aria-describedby="add-pro-password-rules" />
+          <div className="pt-2">
+            <PasswordChecklist
+              id="add-pro-password-rules"
+              password={form.password}
+              context={{ email: form.email.trim(), names: [form.firstName, form.lastName] }}
+            />
+          </div>
         </Field>
       )}
     </Modal>

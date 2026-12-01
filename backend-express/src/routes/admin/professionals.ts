@@ -14,6 +14,7 @@ import { ALL_MODULE_IDS } from '@/lib/modules/modules';
 import { errorResponse, logError } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { passwordPolicyError } from '@/lib/auth/passwordPolicy';
 
 export const router = Router();
 
@@ -229,8 +230,9 @@ router.post('/admin/professionals', handle(async (req, res) => {
       return res.status(400).json({ error: "Enter the professional's email address." });
     }
     if (!firstName) return res.status(400).json({ error: "Enter the professional's first name." });
-    if (password && password.length < 8) {
-      return res.status(400).json({ error: 'The password must be at least 8 characters.' });
+    if (password) {
+      const weak = passwordPolicyError(password, { email, names: [firstName, lastName] });
+      if (weak) return res.status(400).json({ error: weak });
     }
     // Same rule as onboarding: digits with country code, default 91.
     const digits = String(body.phoneNumber ?? '').replace(/\D/g, '');
@@ -338,7 +340,7 @@ router.post('/admin/professionals', handle(async (req, res) => {
       return res.status(409).json({ error: 'An account with that email already exists.' });
     }
     if (error?.code === 'auth/invalid-password') {
-      return res.status(400).json({ error: 'That password is too weak. Use at least 8 characters.' });
+      return res.status(400).json({ error: 'That password is too weak. Use at least 8 characters with uppercase and lowercase letters, a number and a special character.' });
     }
     return send(res, errorResponse(error, 'Admin professionals POST error', "We couldn't create the professional's account. Please try again."));
   }

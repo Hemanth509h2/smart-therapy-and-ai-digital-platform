@@ -7,6 +7,7 @@ import { adminAuth } from '@/lib/core/firebaseAdmin';
 import { errorResponse } from '@/lib/http/apiError';
 import type { Role } from '@prisma/client';
 import { handle, send } from '@/lib/http/reply';
+import { passwordPolicyError } from '@/lib/auth/passwordPolicy';
 
 export const router = Router();
 
@@ -89,6 +90,11 @@ router.post('/admin/admins', handle(async (req, res) => {
     if (adminRole !== undefined && !ADMIN_ROLES.includes(adminRole)) {
       return res.status(400).json({ error: 'Choose a valid admin role.' });
     }
+    if (password !== undefined && password !== null && password !== '') {
+      if (typeof password !== 'string') return res.status(400).json({ error: 'Enter a valid password.' });
+      const weak = passwordPolicyError(password, { email, names: [firstName, lastName] });
+      if (weak) return res.status(400).json({ error: weak });
+    }
 
     const firebaseAdminAuth = adminAuth();
 
@@ -101,8 +107,8 @@ router.post('/admin/admins', handle(async (req, res) => {
         await firebaseAdminAuth.updateUser(uid, { password });
       }
     } catch {
-      if (!password || String(password).length < 6) {
-        return res.status(400).json({ error: 'Enter a password of at least 6 characters for the new admin.' });
+      if (!password) {
+        return res.status(400).json({ error: 'Enter a password for the new admin.' });
       }
       const created = await firebaseAdminAuth.createUser({ email, password });
       uid = created.uid;
