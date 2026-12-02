@@ -41,6 +41,12 @@ import { useEffect, useRef, useState, useMemo, useCallback, createContext, useCo
 //    and upload bandwidth on the patient's device.
 // These are written out explicitly so a livekit-client upgrade can't silently
 // change them.
+// The LiveKit server address, baked in at build time. Strip surrounding
+// quotes and spaces: a build variable entered as "wss://..." in a hosting
+// dashboard (Cloudflare keeps the quotes, a .env file drops them) otherwise
+// makes the room fail with "Failed to construct 'URL': Invalid URL".
+const LIVEKIT_URL = (process.env.NEXT_PUBLIC_LIVEKIT_URL ?? '').trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+
 const ROOM_OPTIONS: RoomOptions = {
   adaptiveStream: true,
   dynacast: true,
@@ -354,7 +360,7 @@ export default function StaadVideo({
         <LiveKitRoom
           key={roomKey}
           room={room}
-          serverUrl={process.env.NEXT_PUBLIC_LIVEKIT_URL}
+          serverUrl={LIVEKIT_URL}
           token={token}
           connect={true}
           // Join with camera and microphone on. LiveKit applies these once, when
