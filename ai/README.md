@@ -9,6 +9,17 @@ and all app data; it sends this service only what each AI task needs.
   and sends transcripts back (WebSocket `/sarvam-stream`, also `/api/sarvam-stream`).
   Sarvam needs its API key in a WebSocket *header*, which browsers can't set, so
   the browser connects here and this service adds the key.
+  `stt/denoise.py` runs RNNoise on the audio before Sarvam hears it, to cut
+  background noise (fans, traffic, keyboard). It only changes what Sarvam
+  hears; people on the call hear the original audio. RNNoise costs about 15% of
+  one CPU core per person while they talk (almost nothing in silence), so it
+  runs in worker processes (`STT_DENOISE_WORKERS`, ~32 MB each; default: the
+  container's CPUs up to 8, fewer if its memory limit is small)
+  at lower priority than the server. A stream that falls more than
+  `STT_DENOISE_MAX_DELAY_MS` (default 1000) behind real time, or whose worker
+  fails, switches to the original audio rather than slowing transcription.
+  Turn it off with `STT_NOISE_SUPPRESSION=false`; `/health` reports
+  `noiseSuppression`.
 - `call_plan/`: the call-plan AI agent behind the "Call Plan" tab of the AI Notes
   popup (WebSocket `/call-plan`). The therapist uploads or pastes the client's
   previous notes; the agent reads them, searches the STAAD module reports
@@ -50,6 +61,7 @@ cd ai
 python -m venv .venv
 .venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
 pip install -r requirements-dev.txt
+pip install --no-deps -r requirements-rnnoise.txt   # RNNoise (see stt/ below)
 cp .env.example .env              # SARVAM_API_KEY + same STT_TOKEN_SECRET as backend-express/.env
                                   # AI: OPENROUTER_API_KEY, DATABASE_URL, NVIDIA_API_KEY
 python server.py

@@ -127,6 +127,10 @@ services:
       # Only the website may open speech-to-text connections.
       ALLOWED_ORIGINS: ${WEBSITE_URL:-http://localhost:3000}
       WEB_CONCURRENCY: "1"
+      # RNNoise noise suppression worker processes (~32 MB each). 2 keep up
+      # with about a dozen people talking at once and fit in mem_limit below.
+      # Unset, the count follows the container's CPUs and memory limit.
+      STT_DENOISE_WORKERS: "2"
     mem_limit: 384m
     restart: unless-stopped
     logging: *logging

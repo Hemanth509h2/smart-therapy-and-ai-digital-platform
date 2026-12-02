@@ -224,6 +224,7 @@ def health_body(env=os.environ):
         "ok": auth and "unreachable" not in databases.values(),
         "authConfigured": bool(env.get("STT_TOKEN_SECRET")),
         "sarvamConfigured": bool(env.get("SARVAM_API_KEY")),
+        "noiseSuppression": stt.denoise.is_active(env),
         "assistantConfigured": openrouter.is_configured(env),
         "callPlanConfigured": call_plan.is_configured(env),
         "studyMaterialSearch": rag.is_configured(rag.HIPAA_DB, env) and rag.can_embed(env),
@@ -389,6 +390,8 @@ def warn_if_misconfigured():
         log.warning("[ai] STT_TOKEN_SECRET is not set - every STT, call-plan and internal connection will be refused.")
     if not os.environ.get("ALLOWED_ORIGINS"):
         log.warning("[ai] ALLOWED_ORIGINS is not set - browsers may connect only from %s.", ", ".join(LOCAL_ORIGINS))
+    if stt.denoise.is_enabled() and not stt.denoise.is_active():
+        log.warning("[ai] RNNoise could not be loaded - STT audio is sent to Sarvam without noise suppression.")
     if not call_plan.is_configured():
         log.warning("[ai] OPENROUTER_API_KEY is not set - the call-plan agent, AI insights and reports are off.")
 
@@ -396,6 +399,7 @@ def warn_if_misconfigured():
 async def main():
     port = int(os.environ.get("PORT") or "4100")
     warn_if_misconfigured()
+    stt.denoise.warm_up()  # start the RNNoise worker processes now, not on the first call
     async with make_server(port) as server:
         print(f"> AI service ready on http://localhost:{port} (STT WebSocket at /sarvam-stream, "
               f"call-plan agent at /call-plan)", flush=True)
