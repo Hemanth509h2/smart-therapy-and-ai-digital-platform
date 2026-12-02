@@ -97,6 +97,11 @@ services:
         NEXT_PUBLIC_STT_RELAY_URL: ${AI_URL:-http://localhost:4100}
     ports:
       - "${BIND_ADDRESS:-0.0.0.0}:3000:3000"
+    environment:
+      # Server-only secret for /server-stats (Admin > Usage host stats), the
+      # same value as SERVER_STATS_SECRET in backend-express/.env. Given to the
+      # running container, never built into the image.
+      SERVER_STATS_SECRET: ${SERVER_STATS_SECRET:-}
     depends_on:
       - backend
       - ai

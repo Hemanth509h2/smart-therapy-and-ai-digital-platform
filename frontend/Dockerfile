@@ -71,6 +71,23 @@ RUN if [ ! -f .env ]; then \
       exit 1; \
     fi
 
+# Refuse server-side secrets in the env files. Next.js copies .env and
+# .env.production into the standalone output, so anything in them ends up in
+# the final image. Only public NEXT_PUBLIC_* values (and BACKEND_URL, the
+# build-time /api proxy target) may be here; give secrets such as
+# SERVER_STATS_SECRET to the running container instead (docker-compose.yml).
+RUN for f in .env .env.production; do \
+      [ -f "$f" ] || continue; \
+      bad=$(grep -E '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=' "$f" \
+        | sed -E 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*).*/\2/' \
+        | grep -Ev '^(NEXT_PUBLIC_[A-Za-z0-9_]*|BACKEND_URL)$' || true); \
+      if [ -n "$bad" ]; then \
+        echo "frontend/$f holds server-only settings that would be copied into the image: $(echo $bad)." >&2; \
+        echo "Move them to frontend/.env.local (local development) and the container environment." >&2; \
+        exit 1; \
+      fi; \
+    done
+
 # Compile the site. This also downloads the MediaPipe face model into
 # public/mediapipe, so the build needs internet access.
 # Next.js keeps its compile cache in a build cache (not in the image), so the
