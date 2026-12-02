@@ -23,6 +23,8 @@ the same STT_TOKEN_SECRET. This service needs no Firebase access; app data
 reaches it only in the backend's requests.
 """
 
+import env_unquote  # noqa: F401  first: strip quotes from env values before anything reads them
+
 import asyncio
 import json
 import logging
