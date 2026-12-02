@@ -74,11 +74,39 @@ async function request(input: RequestInfo | URL, init?: RequestInit) {
     const method = (init?.method || 'GET').toUpperCase();
     // Any write may change what a cached read returned — drop them all.
     if (method !== 'GET' && method !== 'HEAD') apiCache.clear();
-    const res = await fetch(`${API_URL}${input}`, { ...init, headers });
+    const res = await fetchWithRetry(`${API_URL}${input}`, { ...init, headers }, method);
     if (res.status === 402 || res.status === 403 || (res.status === 401 && !input.startsWith('/api/auth/otp/'))) announce(res);
     return res;
   }
   return fetch(input, init);
+}
+
+// ---- Retrying reads --------------------------------------------------------
+// The backend sometimes answers 502/503/504 for a moment (on Cloudflare Workers
+// the Free plan cuts requests off at its CPU limit). Cloudflare's own error page
+// has no CORS headers, so the browser reports a CORS / network error instead.
+// Reads (GET/HEAD) are safe to repeat, so retry them a few times, with short
+// waits, before giving up. Writes are not retried: a cut-off write may already
+// have been applied, and repeating it could, say, book a session twice.
+const RETRY_DELAYS_MS = [400, 1000, 2000];
+const RETRY_STATUSES = new Set([502, 503, 504]);
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function fetchWithRetry(url: string, init: RequestInit, method: string): Promise<Response> {
+  const canRetry = method === 'GET' || method === 'HEAD';
+  for (let attempt = 0; ; attempt++) {
+    const last = !canRetry || attempt >= RETRY_DELAYS_MS.length;
+    try {
+      const res = await fetch(url, init);
+      if (last || !RETRY_STATUSES.has(res.status)) return res;
+    } catch (e) {
+      // AbortError: the caller cancelled. TypeError: network / CORS failure.
+      if (last || init.signal?.aborted || (e as Error)?.name === 'AbortError') throw e;
+    }
+    await sleep(RETRY_DELAYS_MS[attempt]);
+    if (init.signal?.aborted) throw new DOMException('The request was aborted.', 'AbortError');
+  }
 }
 
 // ---- Cached GETs -----------------------------------------------------------
