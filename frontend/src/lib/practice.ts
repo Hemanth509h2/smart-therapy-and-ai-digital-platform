@@ -414,6 +414,19 @@ export async function updateSchedule(sessionId: string, action: 'cancel' | 'resc
   return data.session as PracticeSession;
 }
 
+/** Therapist only: completes the session, expires the client's invite link and closes the room for everyone. */
+export async function endSession(sessionId: string) {
+  const data = await jsonOrThrow(
+    await apiFetch(`/api/sessions/${sessionId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'end' }),
+    }),
+    'end this session'
+  );
+  return data.session as PracticeSession;
+}
+
 /* ─────────────────────────── files ─────────────────────────── */
 
 export function downloadFile(filename: string, content: string, mime: string) {

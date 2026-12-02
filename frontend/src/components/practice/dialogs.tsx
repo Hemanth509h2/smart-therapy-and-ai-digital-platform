@@ -11,6 +11,7 @@ import {
   clientEmail,
   createSession,
   describeAvailability,
+  endSession,
   fmtDayTime,
   fromInputs,
   fullName,
@@ -949,6 +950,38 @@ export function CancelSessionDialog({
         if (!session) return;
         await updateSchedule(session.id, 'cancel');
         toast(`${fullName(session.client) || 'The client'}'s session on ${fmtDayTime(session.scheduledAt)} was cancelled.`);
+        onDone?.();
+      }}
+    />
+  );
+}
+
+/** End-session confirmation wired to the API (same call as End in the room). */
+export function EndSessionDialog({
+  session,
+  onClose,
+  onDone,
+}: {
+  session: PracticeSession | null;
+  onClose: () => void;
+  onDone?: () => void;
+}) {
+  return (
+    <ConfirmDialog
+      open={!!session}
+      onOpenChange={(o) => !o && onClose()}
+      title="End this session?"
+      body={
+        session
+          ? `${fullName(session.client) || 'The client'}'s session will be marked as completed and the room will close for everyone in it. Their invite link stops working.`
+          : ''
+      }
+      confirmLabel="End session"
+      danger
+      onConfirm={async () => {
+        if (!session) return;
+        await endSession(session.id);
+        toast(`${fullName(session.client) || 'The client'}'s session has ended.`);
         onDone?.();
       }}
     />

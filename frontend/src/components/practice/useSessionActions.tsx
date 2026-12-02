@@ -2,8 +2,8 @@
 
 import { useCallback, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { CalendarClock, CalendarPlus, CalendarX, FileText, Play, User } from 'lucide-react';
-import { CancelSessionDialog, NotesDrawer, RescheduleDialog } from './dialogs';
+import { CalendarClock, CalendarPlus, CalendarX, FileText, PhoneOff, Play, User } from 'lucide-react';
+import { CancelSessionDialog, EndSessionDialog, NotesDrawer, RescheduleDialog } from './dialogs';
 import { toast, type MenuItem } from './ui';
 import {
   downloadFile,
@@ -16,7 +16,7 @@ import {
 
 /**
  * Session actions shared by the Dashboard, Sessions and Schedule pages — enter
- * the room, notes, reschedule, cancel, add to calendar — plus the dialogs they
+ * the room, end a live session, notes, reschedule, cancel, add to calendar — plus the dialogs they
  * open. Render `dialogs` once in the page.
  */
 export function useSessionActions(refresh: () => void) {
@@ -24,6 +24,7 @@ export function useSessionActions(refresh: () => void) {
   const [notesFor, setNotesFor] = useState<PracticeSession | null>(null);
   const [rescheduleFor, setRescheduleFor] = useState<PracticeSession | null>(null);
   const [cancelFor, setCancelFor] = useState<PracticeSession | null>(null);
+  const [endFor, setEndFor] = useState<PracticeSession | null>(null);
 
   const enter = useCallback((s: PracticeSession) => router.push(sessionRoomUrl(s.id)), [router]);
   const viewClient = useCallback((clientId: string) => router.push(`/clients/${clientId}`), [router]);
@@ -56,6 +57,13 @@ export function useSessionActions(refresh: () => void) {
         onClick: () => setRescheduleFor(s),
         hidden: s.status !== 'SCHEDULED' && s.status !== 'CANCELLED',
       },
+      {
+        label: 'End session',
+        icon: PhoneOff,
+        onClick: () => setEndFor(s),
+        danger: true,
+        hidden: state !== 'live' || s.status === 'COMPLETED' || s.status === 'CANCELLED',
+      },
       { label: 'Cancel session', icon: CalendarX, onClick: () => setCancelFor(s), danger: true, hidden: s.status !== 'SCHEDULED' },
     ];
   };
@@ -65,6 +73,7 @@ export function useSessionActions(refresh: () => void) {
       <NotesDrawer session={notesFor} onClose={() => setNotesFor(null)} onChanged={refresh} />
       <RescheduleDialog session={rescheduleFor} onClose={() => setRescheduleFor(null)} onDone={refresh} />
       <CancelSessionDialog session={cancelFor} onClose={() => setCancelFor(null)} onDone={refresh} />
+      <EndSessionDialog session={endFor} onClose={() => setEndFor(null)} onDone={refresh} />
     </>
   );
 
