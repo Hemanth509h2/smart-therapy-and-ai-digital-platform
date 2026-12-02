@@ -13,6 +13,22 @@ import { apiFetch } from '@/lib/api';
 import { apiErrorMessage, caughtErrorMessage } from '@/lib/apiError';
 import { toast } from '@/components/practice/ui';
 import { LEGAL_VERSION } from '@/content/legal';
+import { MultiSelect } from '@/components/ui/multi-select';
+
+const SPECIALTY_OPTIONS = [
+  'Psychiatrist',
+  'Clinical Psychologist',
+  'Rehabilitation Psychologist',
+  'Counselling Psychologist',
+  'Psychotherapist',
+  'Non-Clinical Psychologist',
+  'Behavioural Analyst',
+  'Integrated Behaviour Health Counsellor',
+  'Health Educator and Counsellor',
+  'Psychiatric Social Worker',
+  'Clinical Social Worker',
+  'Mental Health Support Worker',
+] as const;
 
 function OnboardingForm() {
   const { uid, email, setRoleAndProfile } = useAuthStore();
@@ -23,7 +39,7 @@ function OnboardingForm() {
   // Therapist profile fields
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
-  const [specialtyInput, setSpecialtyInput] = useState('');
+  const [specialty, setSpecialty] = useState<string[]>([]);
   const [phone, setPhone] = useState('');
   // Required: Privacy Policy + Terms (and 18+). Optional and separate:
   // marketing emails. Both start unticked, unless the user just ticked them on
@@ -79,8 +95,6 @@ function OnboardingForm() {
     }
     setLoading(true);
     setPhoneError(null);
-
-    const specialty = specialtyInput.split(',').map(s => s.trim()).filter(s => s.length > 0);
 
     try {
       const response = await apiFetch('/api/users/profile', {
@@ -211,14 +225,13 @@ function OnboardingForm() {
                 )}
               </div>
               <div className="space-y-1">
-                <Label htmlFor="specialty" className="font-medium" style={{ color: 'var(--ink-muted)' }}>Specialties (comma-separated)</Label>
-                <Input 
-                  id="specialty" 
-                  value={specialtyInput} 
-                  onChange={(e) => setSpecialtyInput(e.target.value)} 
-                  placeholder="ADHD, SLD, Autism, Dyslexia"
-                  className="rounded-xl border"
-                  style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
+                <Label htmlFor="specialty" className="font-medium" style={{ color: 'var(--ink-muted)' }}>Specialties</Label>
+                <MultiSelect
+                  id="specialty"
+                  options={SPECIALTY_OPTIONS}
+                  value={specialty}
+                  onChange={setSpecialty}
+                  placeholder="Select one or more"
                 />
               </div>
               </div>
