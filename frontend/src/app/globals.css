@@ -586,3 +586,20 @@ select.ds-input {
   outline: 3px solid var(--focus-ring) !important;
   outline-offset: 2px !important;
 }
+
+/* Text fields match :focus-visible on every focus, mouse clicks included, so
+ * the offset ring above drew a second, detached border around every input.
+ * Fields mark focus on their own border instead: still clearly visible, with
+ * no gap. .ds-input keeps its own clay focus style. */
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+}
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not(.ds-input):focus-visible,
+textarea:not(.ds-input):focus-visible,
+select:not(.ds-input):focus-visible {
+  border-color: var(--focus-ring) !important;
+  box-shadow: 0 0 0 1px var(--focus-ring) !important;
+}
