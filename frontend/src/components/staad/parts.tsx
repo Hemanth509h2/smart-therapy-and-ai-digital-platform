@@ -68,7 +68,7 @@ export function PageHead({
 
 /* ── buttons ────────────────────────────────────────────────────────────── */
 
-type BtnVariant = 'primary' | 'ghost' | 'onlime';
+type BtnVariant = 'primary' | 'ghost' | 'onlime' | 'danger';
 
 export function Btn({
   icon,

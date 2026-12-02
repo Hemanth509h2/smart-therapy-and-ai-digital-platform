@@ -34,6 +34,10 @@ export function useSessionActions(refresh: () => void) {
     toast('Calendar file downloaded — open it to add the session to your calendar.');
   };
 
+  /** Only a live session that hasn't been completed or cancelled can be ended. */
+  const canEnd = (s: PracticeSession, state: SessionState) =>
+    state === 'live' && s.status !== 'COMPLETED' && s.status !== 'CANCELLED';
+
   const menuFor = (s: PracticeSession, state: SessionState, minutes: number): MenuItem[] => {
     const clientId = sessionClientId(s);
     return [
@@ -62,7 +66,7 @@ export function useSessionActions(refresh: () => void) {
         icon: PhoneOff,
         onClick: () => setEndFor(s),
         danger: true,
-        hidden: state !== 'live' || s.status === 'COMPLETED' || s.status === 'CANCELLED',
+        hidden: !canEnd(s, state),
       },
       { label: 'Cancel session', icon: CalendarX, onClick: () => setCancelFor(s), danger: true, hidden: s.status !== 'SCHEDULED' },
     ];
@@ -77,5 +81,14 @@ export function useSessionActions(refresh: () => void) {
     </>
   );
 
-  return { enter, viewClient, openNotes: setNotesFor, openReschedule: setRescheduleFor, menuFor, dialogs };
+  return {
+    enter,
+    viewClient,
+    openNotes: setNotesFor,
+    openReschedule: setRescheduleFor,
+    openEnd: setEndFor,
+    canEnd,
+    menuFor,
+    dialogs,
+  };
 }

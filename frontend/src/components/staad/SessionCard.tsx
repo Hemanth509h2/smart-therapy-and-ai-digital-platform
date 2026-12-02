@@ -1,5 +1,6 @@
 'use client';
 
+import { PhoneOff } from 'lucide-react';
 import { Btn, Notch, StaadMenu } from './parts';
 import { IconArrowRightXs, IconNoteAdd, IconSchTile } from './icons';
 import type { useSessionActions } from '@/components/practice/useSessionActions';
@@ -101,13 +102,20 @@ export function SessionCard({
           <span className="dot dot--hard" />
           {statusLabel}
         </span>
-        <Btn
-          icon={<IconNoteAdd />}
-          variant={highlight ? 'onlime' : 'primary'}
-          onClick={() => actions.openNotes(s)}
-        >
-          {s.status === 'COMPLETED' ? 'View Notes' : 'Add Notes'}
-        </Btn>
+        <span className="sch__acts">
+          {actions.canEnd(s, state) && (
+            <Btn icon={<PhoneOff size={16} aria-hidden />} variant="danger" onClick={() => actions.openEnd(s)}>
+              End session
+            </Btn>
+          )}
+          <Btn
+            icon={<IconNoteAdd />}
+            variant={highlight ? 'onlime' : 'primary'}
+            onClick={() => actions.openNotes(s)}
+          >
+            {s.status === 'COMPLETED' ? 'View Notes' : 'Add Notes'}
+          </Btn>
+        </span>
       </div>
     </article>
   );
