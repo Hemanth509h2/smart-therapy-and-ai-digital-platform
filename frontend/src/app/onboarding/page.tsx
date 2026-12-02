@@ -28,7 +28,10 @@ const SPECIALTY_OPTIONS = [
   'Psychiatric Social Worker',
   'Clinical Social Worker',
   'Mental Health Support Worker',
+  'Other',
 ] as const;
+// Ticking "Other" shows a text field; what's typed there is saved instead.
+const OTHER_SPECIALTY = 'Other';
 
 function OnboardingForm() {
   const { uid, email, setRoleAndProfile } = useAuthStore();
@@ -40,6 +43,8 @@ function OnboardingForm() {
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [specialty, setSpecialty] = useState<string[]>([]);
+  const [otherSpecialty, setOtherSpecialty] = useState('');
+  const otherSelected = specialty.includes(OTHER_SPECIALTY);
   const [phone, setPhone] = useState('');
   // Required: Privacy Policy + Terms (and 18+). Optional and separate:
   // marketing emails. Both start unticked, unless the user just ticked them on
@@ -93,6 +98,16 @@ function OnboardingForm() {
       toast('Please accept the Privacy Policy and Terms & Conditions to continue.', 'warning');
       return;
     }
+    const customSpecialty = otherSpecialty.trim();
+    if (otherSelected && !customSpecialty) {
+      toast('Please type your specialty in the "Other" field.', 'warning');
+      document.getElementById('specialty-other')?.focus();
+      return;
+    }
+    const specialties = [
+      ...specialty.filter((s) => s !== OTHER_SPECIALTY),
+      ...(otherSelected ? [customSpecialty] : []),
+    ];
     setLoading(true);
     setPhoneError(null);
 
@@ -106,7 +121,7 @@ function OnboardingForm() {
           role: 'THERAPIST',
           firstName,
           lastName,
-          specialty,
+          specialty: specialties,
           phoneNumber: phone,
           acceptedTerms,
           termsVersion: LEGAL_VERSION,
@@ -233,6 +248,19 @@ function OnboardingForm() {
                   onChange={setSpecialty}
                   placeholder="Select one or more"
                 />
+                {otherSelected && (
+                  <Input
+                    id="specialty-other"
+                    aria-label="Your specialty"
+                    value={otherSpecialty}
+                    onChange={(e) => setOtherSpecialty(e.target.value)}
+                    placeholder="Type your specialty"
+                    maxLength={60}
+                    required
+                    className="mt-2 rounded-xl border"
+                    style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
+                  />
+                )}
               </div>
               </div>
 
