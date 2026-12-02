@@ -1,4 +1,6 @@
+import tls from 'node:tls';
 import nodemailer, { type SendMailOptions, type Transporter } from 'nodemailer';
+import type { SMTPTransportGetSocket } from 'nodemailer/lib/smtp-transport';
 
 /**
  * Every email the backend sends goes through here: one SMTP transport, and a
@@ -60,15 +62,47 @@ function smtpTimeouts() {
   return { connectionTimeout: ms, greetingTimeout: Math.min(ms, 10_000), socketTimeout: ms };
 }
 
+const onWorkers = typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
+
+// On Cloudflare Workers, nodemailer's own connect fails with ESOCKET:
+// nodemailer looks up the host's IP and connects to that IP, and the Workers TLS
+// layer ignores `servername`, so it checks Zoho's certificate against the IP
+// and rejects it. Here we open the TLS socket ourselves, by hostname, and hand
+// nodemailer the already-secured connection. Only used for implicit TLS (465):
+// STARTTLS on Workers also ignores the hostname, so keep SMTP_PORT=465 there.
+const workersTlsSocket: SMTPTransportGetSocket = (options, callback) => {
+  const host = options.host || 'smtp.zoho.in';
+  const socket = tls.connect({ host, port: Number(options.port) || 465, servername: host });
+  let done = false;
+  const finish = (err: Error | null) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    socket.removeListener('error', finish);
+    if (err) {
+      socket.destroy();
+      callback(Object.assign(err, { code: (err as NodeJS.ErrnoException).code || 'ESOCKET' }));
+    } else callback(null, { connection: socket, secured: true });
+  };
+  const timer = setTimeout(
+    () => finish(Object.assign(new Error(`Connection to ${host} timed out`), { code: 'ETIMEDOUT' })),
+    smtpTimeouts().connectionTimeout,
+  );
+  socket.once('error', finish);
+  socket.once('secureConnect', () => finish(null));
+};
+
 function transportOptions(pool: boolean) {
   const port = Number(process.env.SMTP_PORT || 465);
+  const secure = port === 465; // 465 = implicit TLS; 587 upgrades with STARTTLS
   return {
     ...(pool ? { pool: true as const } : {}),
     host: process.env.SMTP_HOST || 'smtp.zoho.in',
     port,
-    secure: port === 465, // 465 = implicit TLS; 587 upgrades with STARTTLS
+    secure,
     auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
     ...smtpTimeouts(),
+    ...(onWorkers && secure ? { getSocket: workersTlsSocket } : {}),
   };
 }
 
