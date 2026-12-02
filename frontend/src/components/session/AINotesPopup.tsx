@@ -15,15 +15,9 @@ import { toast } from '@/components/practice/ui'
 import { moduleName } from '@/lib/modules'
 import type { CallPlan } from '@/lib/callPlan'
 import CallPlanTab from './CallPlanTab'
+import { useSessionLogs } from '@/lib/sessionLogs'
 
 type Tab = 'notes' | 'plan' | 'suggested' | 'observations'
-
-interface TranscriptEntry {
-  text: string
-  speaker: 'therapist' | 'client' | 'unknown'
-  timestamp: number
-  sessionMinute: number
-}
 
 interface SavedNote {
   content: string
@@ -82,7 +76,8 @@ export default function AINotesPopup({
   planAgent,
 }: AINotesPopupProps) {
   const [tab, setTab] = useState<Tab>('notes')
-  const [transcript, setTranscript] = useState<TranscriptEntry[]>([])
+  // Decrypted by the server; only the therapist can read it (lib/sessionLogs.ts).
+  const { transcript } = useSessionLogs(sessionId)
   const [moduleEvents, setModuleEvents] = useState<ModuleEventEntry[]>([])
   const [savedNotes, setSavedNotes] = useState<SavedNote[]>([])
   const [highlights, setHighlights] = useState<TimelineEntry[]>([])
@@ -158,7 +153,6 @@ export default function AINotesPopup({
     const unsub = onSnapshot(doc(db, 'sessions', sessionId), (snap) => {
       if (!snap.exists()) return
       const d = snap.data()
-      if (Array.isArray(d.transcript)) setTranscript(d.transcript as TranscriptEntry[])
       if (Array.isArray(d.moduleEvents)) setModuleEvents(d.moduleEvents as ModuleEventEntry[])
     })
     // Notes and the call plan are professional-only (lib/sessionClinical.ts).

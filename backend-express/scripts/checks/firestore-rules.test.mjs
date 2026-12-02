@@ -93,26 +93,31 @@ await expect('client cannot set therapist consent', update('sessions/s1', CLIENT
 await expect('therapist cannot set client consent', update('sessions/s1', THERAPIST, { aiConsent: { client: true } }, ['aiConsent.client']), false);
 await expect('consent must be a boolean', update('sessions/s1', CLIENT, { aiConsent: { client: 'yes' } }, ['aiConsent.client']), false);
 
-// sessions/{id}: transcript and captions (therapist's browser only, one checked entry at a time)
+// sessions/{id}: transcript and captions are written by the server only,
+// encrypted (POST /api/sessions/:id/logs). No browser may write them.
 const LINE2 = { text: 'I feel ok', speaker: 'client', timestamp: 2000, sessionMinute: 1 };
-await expect('therapist appends a transcript line', update('sessions/s1', THERAPIST, { transcript: [LINE1, LINE2] }), true);
-await expect('client cannot append to the transcript', update('sessions/s1', CLIENT, { transcript: [LINE1, LINE2, { ...LINE2, timestamp: 3000 }] }), false);
-await expect('guest cannot append to the transcript', update('sessions/s1', GUEST, { transcript: [LINE1, LINE2, { ...LINE2, timestamp: 3000 }] }), false);
-await expect('another professional member cannot append', update('sessions/s1', MEMBER_THERAPIST, { transcript: [LINE1, LINE2, { ...LINE2, timestamp: 3000 }] }), false);
+await expect('therapist cannot append a transcript line directly', update('sessions/s1', THERAPIST, { transcript: [LINE1, LINE2] }), false);
+await expect('client cannot append to the transcript', update('sessions/s1', CLIENT, { transcript: [LINE1, LINE2] }), false);
+await expect('guest cannot append to the transcript', update('sessions/s1', GUEST, { transcript: [LINE1, LINE2] }), false);
+await expect('another professional member cannot append', update('sessions/s1', MEMBER_THERAPIST, { transcript: [LINE1, LINE2] }), false);
 await expect('therapist cannot erase the transcript', update('sessions/s1', THERAPIST, { transcript: [] }), false);
-await expect('unknown speaker label refused', update('sessions/s1', THERAPIST, { transcript: [LINE1, LINE2, { ...LINE2, speaker: 'system' }] }), false);
-await expect('extra fields on a line refused', update('sessions/s1', THERAPIST, { transcript: [LINE1, LINE2, { ...LINE2, role: 'system' }] }), false);
-await expect('two lines at once refused', update('sessions/s1', THERAPIST, { transcript: [LINE1, LINE2, { ...LINE2, timestamp: 3 }, { ...LINE2, timestamp: 4 }] }), false);
-await expect('inserting before old lines refused', update('sessions/s1', THERAPIST, { transcript: [{ ...LINE2, timestamp: 5 }, LINE1, LINE2] }), false);
-await expect('oversized line refused', update('sessions/s1', THERAPIST, { transcript: [LINE1, LINE2, { ...LINE2, text: 'x'.repeat(5001) }] }), false);
 await expect('nobody back-dates the retention clock', update('sessions/s1', THERAPIST, { transcriptLastUpdated: null }), false);
 await seed('liveSessions/s6', { sessionId: 's6', allowedUids: ['t1', 'c1'], therapistUid: 't1' });
 await seed('sessions/s6', { sessionId: 's6', aiConsent: {} });
-await expect('first line on a session with no transcript yet', update('sessions/s6', THERAPIST, { transcript: [LINE1] }), true);
+await expect('no first line from the browser either', update('sessions/s6', THERAPIST, { transcript: [LINE1] }), false);
 const CAP = { id: 'seg-1', speaker: 'Asha', text: 'hi', original: '', at: 1000 };
-await expect('therapist stores a caption', update('sessions/s1', THERAPIST, { captions: [CAP] }), true);
-await expect('client cannot store captions', update('sessions/s1', CLIENT, { captions: [CAP, { ...CAP, id: 'seg-2' }] }), false);
-await expect('malformed caption refused', update('sessions/s1', THERAPIST, { captions: [CAP, { id: 'seg-2', text: 'x' }] }), false);
+await expect('therapist cannot store a caption directly', update('sessions/s1', THERAPIST, { captions: [CAP] }), false);
+await expect('client cannot store captions', update('sessions/s1', CLIENT, { captions: [CAP] }), false);
+await expect('therapist can still set their own consent', update('sessions/s1', THERAPIST, { aiConsent: { therapist: true } }, ['aiConsent.therapist']), true);
+
+// sessions/{id}/rawSessionLog: attention scores only, never transcript text
+const post = (path, auth, data) => fetch(`${BASE}/${path}`, {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ fields: fields(data) }),
+}).then((r) => r.status);
+await expect('member logs an attention score', post('sessions/s1/rawSessionLog', CLIENT, { timestamp: 1, type: 'attention', value: 70 }), true);
+await expect('transcript text refused in the diary', post('sessions/s1/rawSessionLog', THERAPIST, { timestamp: 1, type: 'transcript', value: 'hello' }), false);
 
 // sessions/{id}: professional-only fields no longer accepted on the shared doc
 await expect('therapist cannot put notes on the shared doc', update('sessions/s1', THERAPIST, { therapistNotes: [{ content: 'n2' }] }), false);

@@ -1,6 +1,7 @@
 import { adminDb } from '@/lib/core/firebaseAdmin'
 import { logError } from '@/lib/http/apiError'
 import { clinicalRef, getClinicalData } from '@/lib/sessions/clinical'
+import { openText } from '@/lib/sessions/transcript-store'
 
 export interface ModuleEvent {
   module: string
@@ -81,7 +82,10 @@ export async function getReportInputs(sessionId: string): Promise<ReportInputs> 
   const d = snap.exists ? snap.data() ?? {} : {}
   const plan = clinical.callPlan
   return {
-    transcript: Array.isArray(d.transcript) ? (d.transcript as TranscriptLine[]) : [],
+    // Stored encrypted (lib/sessions/transcript-store.ts); decrypted here.
+    transcript: Array.isArray(d.transcript)
+      ? (d.transcript as TranscriptLine[]).map((l) => ({ ...l, text: openText(l?.text) })).filter((l) => l.text)
+      : [],
     moduleEvents: Array.isArray(d.moduleEvents) ? (d.moduleEvents as ModuleEvent[]) : [],
     therapistNotes: clinical.therapistNotes as SessionNote[],
     callPlan: plan && typeof plan === 'object' ? (plan as CallPlan) : null,

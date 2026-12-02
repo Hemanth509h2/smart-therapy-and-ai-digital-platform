@@ -1,8 +1,9 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'crypto'
 
-// Encrypts session transcripts at rest (AES-256-GCM) before they are stored in
-// Firestore. HIPAA work, PR 1: this helper is NOT wired into the app yet —
-// nothing imports it, so app behaviour is unchanged.
+// Encrypts session transcripts and captions at rest (AES-256-GCM) before they
+// are stored in Firestore. Used by lib/sessions/transcript-store.ts (sealText /
+// openText), which routes/session-logs.ts and the AI and report readers call.
+// On when TRANSCRIPT_ENCRYPTION_ENABLED=true; the key is TRANSCRIPT_ENCRYPTION_KEY.
 //
 // Stored format: 'v1:<iv base64>:<authTag base64>:<ciphertext base64>'.
 // Values without the 'v1:' prefix are treated as legacy plain text.

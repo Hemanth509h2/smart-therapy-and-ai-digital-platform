@@ -46,6 +46,10 @@ process.on('uncaughtException', (err) => {
 
 const port = parseInt(process.env.PORT || '4000', 10);
 
+if (process.env.NODE_ENV === 'production' && process.env.TRANSCRIPT_ENCRYPTION_ENABLED !== 'true') {
+  console.warn('⚠️  [transcripts] TRANSCRIPT_ENCRYPTION_ENABLED is not true: live-session transcripts and captions are stored in Firestore as plain text. Set it and TRANSCRIPT_ENCRYPTION_KEY (see .env.example).');
+}
+
 if (process.env.AUTH_DISABLED === 'true') {
   console.warn('⚠️  [auth] AUTH_DISABLED=true — API routes trust client-supplied identity (x-dev-uid). DEV ONLY, never deploy like this.');
 }

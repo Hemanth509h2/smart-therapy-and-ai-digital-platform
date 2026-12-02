@@ -19,15 +19,13 @@ import { db } from '@/lib/firestore'
  * document ceiling becomes a hard cap on session duration. A subcollection
  * makes each write O(1) and unbounded.
  *
- * CURRENT STATE — only attention entries are written here.
- * Transcript entries still go to the `transcript` array on `sessions/{id}`
- * (see useSessionTranscription.writeChunk / backend-express/src/lib/sessions/transcript-store.ts) and
- * were deliberately left untouched. So a diary read-back is NOT yet a complete
- * interleaved picture of the session. Dual-writing transcripts into this
- * collection is a tracked follow-up.
+ * Only attention entries are written here, and the Firestore rules refuse any
+ * other type. Transcript text must NOT be written here: it is stored
+ * encrypted by the server in the `transcript` array on `sessions/{id}`
+ * (lib/sessionLogs.ts -> POST /api/sessions/:id/logs).
  */
 
-type SessionLogEntryType = 'transcript' | 'attention'
+type SessionLogEntryType = 'attention'
 
 
 /**
