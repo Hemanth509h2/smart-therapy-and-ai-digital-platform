@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { useTracks, useLocalParticipant, VideoTrack } from '@livekit/components-react'
+import { useTracks, VideoTrack } from '@livekit/components-react'
+import { useDeviceToggles } from './mediaDevices'
 import type { TrackReference } from '@livekit/components-react'
 import { Track } from 'livekit-client'
 import { Mic, MicOff, Camera, CameraOff, PhoneOff, X } from 'lucide-react'
@@ -186,7 +187,8 @@ export default function SkillDevLayout({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [expanded])
-  const { localParticipant, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant()
+  // Failures (blocked / missing / busy device) go to the shared device notice.
+  const { isMicrophoneEnabled, isCameraEnabled, toggleMic, toggleCamera } = useDeviceToggles()
 
   // Use useTracks for both local and remote — local tracks work because
   // onlySubscribed:false includes them, and the SDK provides proper TrackReferences.
@@ -246,14 +248,14 @@ export default function SkillDevLayout({
         }}
       >
         <button
-          onClick={() => localParticipant?.setMicrophoneEnabled(!isMicrophoneEnabled)}
+          onClick={toggleMic}
           title={isMicrophoneEnabled ? 'Mute' : 'Unmute'}
           style={ctrl()}
         >
           {isMicrophoneEnabled ? <Mic size={18} /> : <MicOff size={18} />}
         </button>
         <button
-          onClick={() => localParticipant?.setCameraEnabled(!isCameraEnabled)}
+          onClick={toggleCamera}
           title={isCameraEnabled ? 'Turn camera off' : 'Turn camera on'}
           style={ctrl()}
         >

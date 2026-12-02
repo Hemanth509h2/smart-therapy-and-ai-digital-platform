@@ -20,6 +20,7 @@
 # Where the settings come from:
 #   Read when the container starts (see .env.example):
 #     SARVAM_API_KEY, SARVAM_WS_URL            speech-to-text
+#     STT_NOISE_SUPPRESSION, STT_DENOISE_*     RNNoise on the speech-to-text audio
 #     OPENROUTER_API_KEY, OPENROUTER_*_MODEL   the AI features
 #     DATABASE_URL (app database) and
 #     DATABASE_URL_2 (HIPAA database)          searches, same values as backend-express/.env
@@ -52,11 +53,15 @@ ENV PIP_NO_CACHE_DIR=1 \
 
 RUN python -m venv /opt/venv
 
-COPY requirements.txt /tmp/requirements.txt
+COPY requirements.txt requirements-rnnoise.txt /tmp/
 
-# Install websockets, gunicorn, pypdf and psycopg (prebuilt wheels: no
-# compiler needed), then remove the installer tools and anything not loaded.
+# Install websockets, gunicorn, pypdf, psycopg and numpy (prebuilt wheels: no
+# compiler needed), then pyrnnoise for its bundled RNNoise library only
+# (--no-deps skips matplotlib, audiolab, ..., which the service doesn't use;
+# stt/denoise.py loads the library directly). Then remove the installer tools
+# and anything not loaded.
 RUN /opt/venv/bin/pip install --no-compile -r /tmp/requirements.txt \
+ && /opt/venv/bin/pip install --no-compile --no-deps -r /tmp/requirements-rnnoise.txt \
  && /opt/venv/bin/python -m pip uninstall -y pip setuptools wheel \
  && find /opt/venv -depth \( -name '__pycache__' -o -name 'tests' -o -name 'test' \) -type d \
       -path '*/site-packages/*' -exec rm -rf {} + \
