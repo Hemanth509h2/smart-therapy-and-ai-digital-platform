@@ -1,3 +1,16 @@
+// Strip one pair of matching quotes from NEXT_PUBLIC_* (and BACKEND_URL)
+// before Next bakes them into the build. A .env file drops these quotes, but
+// hosting dashboards (Cloudflare build variables, Vercel env) keep them, so a
+// value pasted as "wss://..." would be baked in with the quotes and break
+// (invalid LiveKit URL, wrong API URL, CSP origins left out).
+for (const [key, value] of Object.entries(process.env)) {
+  if (!(key.startsWith('NEXT_PUBLIC_') || key === 'BACKEND_URL') || typeof value !== 'string') continue;
+  const v = value.trim();
+  if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v[v.length - 1] === v[0]) {
+    process.env[key] = v.slice(1, -1);
+  }
+}
+
 // When BACKEND_URL is set (and NEXT_PUBLIC_API_URL is left empty), /api/* is
 // proxied to the backend so the browser only ever talks to its own origin.
 // Needed on Catalyst, whose gateway rejects CORS preflight (OPTIONS) requests

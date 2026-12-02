@@ -1,3 +1,5 @@
+// First: strip quotes pasted into env values before anything reads them.
+import '@/lib/core/unquoteEnv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { cors } from '@/middleware/cors';
 import { apiRouter } from '@/routes';
