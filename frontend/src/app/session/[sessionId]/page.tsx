@@ -164,6 +164,14 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   const [sessionEnded, setSessionEnded] = useState(false);
   // The server refused to start the session: the therapist has no active plan.
   const [planBlocked, setPlanBlocked] = useState(false);
+  // The session whose room documents this browser can read: set by the first
+  // successful liveSessions snapshot. Every other Firestore listener on this
+  // page waits for it. Security rules refuse reads until the server has
+  // provisioned the room (PATCH action=start, which can take several seconds),
+  // and Firestore never retries a refused listener: one attached too early
+  // stays dead for the whole call (no consent, participants or modules).
+  const [readySessionId, setReadySessionId] = useState<string | null>(null);
+  const roomReady = readySessionId === sessionId;
   const [endedSession, setEndedSession] = useState<{
     clientName: string; therapistName: string; scheduledAt?: string; startedAt?: string; endedAt?: string;
   } | null>(null);
@@ -183,7 +191,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   const [showCaptionsPopup, setShowCaptionsPopup] = useState(false);
   // Subtitle bar on the video, for both people: one switch the therapist sets
   // in the Captions popup (lib/captions.ts). Transcription runs either way.
-  const captionsOnVideo = useCaptionsOnVideo(sessionId);
+  const captionsOnVideo = useCaptionsOnVideo(roomReady ? sessionId : '');
   const changeCaptionsOnVideo = (on: boolean) => writeCaptionsOnVideo(sessionId, on);
   const [screenSharing, setScreenSharing] = useState(false);
   // Microphone / camera / speaker picker (Settings button, both roles).
@@ -512,15 +520,26 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
     // collections.
     //
     // Joining therefore means: ask the server to provision, THEN register
-    // ourselves as a participant. The onSnapshot below is attached first and
-    // simply fires once the documents appear.
+    // ourselves as a participant. The listener below is attached at once (on a
+    // rejoin the room already exists, so there is no need to wait). On a new
+    // session the rules refuse it until provisioning is done, and Firestore
+    // never retries a refused listener, so it is attached once more after the
+    // join below has finished.
+    let cancelled = false;
+    let unsubscribe = () => {};
     const joinSession = async () => {
       try {
-        const res = await apiFetch(`/api/sessions/${sessionId}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'start' }),
-        });
+        // Capped like endSessionOnServer: a hung request must not keep the
+        // room on the loading screen (the call itself doesn't need Firestore).
+        const res = await Promise.race([
+          apiFetch(`/api/sessions/${sessionId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'start' }),
+          }),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 15_000)),
+        ]);
+        if (cancelled) return;
         if (res.status === 402) {
           setPlanBlocked(true);
           return;
@@ -530,6 +549,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
         // failing; the room simply stays in its loading state.
       }
 
+      if (cancelled) return;
       // Only after provisioning, so the document exists and we are entitled.
       await updateDoc(doc(db, 'liveSessions', sessionId), {
         [`participants.${uid}`]: {
@@ -542,12 +562,22 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
       }).catch(() => {});
     };
 
+    // Provision server-side, then register as a participant. This also
+    // promotes the Prisma session SCHEDULED -> ACTIVE, which is why the
+    // separate 'start' effect that used to live below is gone: it is the same
+    // call, and firing it twice raced with provisioning.
+    const joined = joinSession();
+
     const sessionRef = doc(db, 'liveSessions', sessionId);
-    const unsubscribe = onSnapshot(
+    let retried = false;
+    const subscribe = () => {
+      unsubscribe = onSnapshot(
       sessionRef,
       (snapshot) => {
         if (snapshot.exists()) {
           const data = snapshot.data() as SessionState & { therapistControl?: boolean };
+          // Readable now: the page's other listeners may attach.
+          setReadySessionId(sessionId);
           setSessionState(data);
           // The other participant ended the call → leave the room and show details.
           if (data.status === 'ended' && !isTherapist) {
@@ -567,22 +597,30 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
         }
         setLoading(false);
       },
-      // Firestore denial (rules/provisioning, e.g. no Google access from the
-      // server on a broken network) must not wedge the room on the loading
-      // screen — the LiveKit call itself doesn't depend on Firestore.
       (err) => {
+        // Refused before the server had provisioned the room: try once more
+        // after the join has finished (the loading screen stays up meanwhile).
+        if (!retried) {
+          retried = true;
+          joined.then(() => {
+            if (!cancelled) subscribe();
+          });
+          return;
+        }
+        // Still refused (rules/provisioning, e.g. no Google access from the
+        // server on a broken network). This must not wedge the room on the
+        // loading screen: the LiveKit call itself doesn't depend on Firestore.
         console.error('Live session listener failed:', err);
         setLoading(false);
       }
-    );
+      );
+    };
+    subscribe();
 
-    // Provision server-side, then register as a participant. This also
-    // promotes the Prisma session SCHEDULED -> ACTIVE, which is why the
-    // separate 'start' effect that used to live below is gone: it is the same
-    // call, and firing it twice raced with provisioning.
-    joinSession();
-
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [sessionId, uid, role, profile, router, setActiveSessionId, setTherapistControl, isTherapist, displayName]);
 
   useEffect(() => {
@@ -610,7 +648,9 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   }, [isTherapist, sessionState, profile]);
 
   useEffect(() => {
-    if (!uid) return;
+    // Not before the room is readable (see readySessionId): a refused
+    // listener is never retried, and consent would then never arrive.
+    if (!uid || !roomReady) return;
 
     const sessionRef = doc(db, 'sessions', sessionId);
 
@@ -623,7 +663,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
           setMyConsent(aiConsent[myKey]);
         }
       }
-    });
+    }).catch((e) => console.error('Consent read failed:', e));
 
     const unsub = onSnapshot(sessionRef, (snap) => {
       if (snap.exists()) {
@@ -642,7 +682,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
           setShowConsentBanner(false);
         }
       }
-    });
+    }, (e) => console.error('Consent listener failed:', e));
 
     // The AI insight is professional-only: it lives in the therapist-only
     // sessions/{id}/private/clinical doc (lib/sessionClinical.ts), which the
@@ -666,7 +706,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
       unsub();
       unsubInsight();
     };
-  }, [sessionId, uid, isTherapist]);
+  }, [sessionId, uid, isTherapist, roomReady]);
 
   // Resolves false when the switch could not reach the shared session (the
   // module then opens on the therapist's screen only).
@@ -879,7 +919,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
 
   // Live-translation languages for this session. `source` is what this
   // participant speaks, `target` is what they read.
-  const translationSettings = useTranslationSettings(sessionId);
+  const translationSettings = useTranslationSettings(roomReady ? sessionId : '');
   const translationPair = pairForRole(translationSettings, userRole);
 
   const therapistConsented = consentStatus?.therapist === true;
