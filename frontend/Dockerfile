@@ -1,5 +1,5 @@
 # =============================================================================
-# STAAD frontend - Docker image
+# STAAD frontend - Docker image (small, low memory)
 # =============================================================================
 #
 # What this is:
@@ -9,73 +9,68 @@
 #   docker build -t staad-frontend .
 #
 # How to run:
-#   docker run -p 3000:3000 staad-frontend
+#   docker run -p 3000:3000 -e SERVER_STATS_SECRET=... staad-frontend
 #
 #   -p 3000:3000   makes the site reachable at http://localhost:3000
 #
 # Where the settings come from:
-#   frontend/.env is used while BUILDING. All its values are NEXT_PUBLIC_*,
-#   which Next.js writes into the JavaScript sent to the browser, so they are
-#   public anyway and safe to include. To change one (for example
-#   NEXT_PUBLIC_API_URL), edit .env and build the image again.
-#   Nothing else is needed when the container runs.
+#   frontend/.env is used while BUILDING. All its values must be NEXT_PUBLIC_*
+#   (or BACKEND_URL), which Next.js writes into the JavaScript sent to the
+#   browser, so they are public anyway. The build refuses anything else.
+#   To change one (for example NEXT_PUBLIC_API_URL), edit .env and build again,
+#   or pass it with --build-arg (docker-compose.yml does this).
+#   Server-only secrets such as SERVER_STATS_SECRET are given to the running
+#   container (-e or docker-compose.yml), never built into the image.
 #
-# The build has two stages:
-#   Stage 1 "build"  installs everything and compiles the site.
-#   Stage 2 (final)  keeps only the small standalone server Next.js produces.
+# Kept small and light:
+#   - The final image is plain Debian plus the `node` program and Next.js's
+#     standalone server only. npm, npx, yarn and corepack are not in it.
+#   - Docs, type definitions and source maps are stripped before copying.
+#   - Node's memory is capped by NODE_MAX_OLD_SPACE_MB (default 320 MB) and
+#     glibc keeps fewer memory pools (MALLOC_ARENA_MAX=2), which lowers idle RAM.
+#   The BUILD itself needs a lot of RAM (Next.js compiling); only while building.
 # =============================================================================
 
 
 # -----------------------------------------------------------------------------
-# Stage 1: build the site
+# Stage 1: build the site, then strip the standalone server
 # -----------------------------------------------------------------------------
-
-# Start from the official Node.js image: Node 22, as in /.nvmrc.
+# Node 22, as in /.nvmrc.
 FROM node:22-bookworm-slim AS build
 
-# All following commands run inside /app.
 WORKDIR /app
 
 # Do not send anonymous usage data to Next.js during the build.
 ENV NEXT_TELEMETRY_DISABLED=1
-
 # Ask Next.js for a "standalone" build: a small server.js with only the files
 # it needs. next.config.mjs only turns this on when this variable is set.
 ENV NEXT_OUTPUT=standalone
 
 # Optional: the public addresses the browser uses. When passed with
-# --build-arg (docker-compose.yml does this on the cloud server), they replace
-# the values in .env, so .env can keep its localhost addresses for development.
+# --build-arg they replace the values in .env.
 #   NEXT_PUBLIC_API_URL        backend API, e.g. https://app.example.com
 #   NEXT_PUBLIC_STT_RELAY_URL  speech-to-text relay, e.g. https://app.example.com
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_STT_RELAY_URL
 
-# Copy only the dependency list first. Docker caches this step, so dependencies
-# are reinstalled only when package.json or package-lock.json change.
+# Dependencies first so Docker caches them. Downloads are kept in a build
+# cache (not in the image).
 COPY package.json package-lock.json ./
-
-# Install the exact versions from package-lock.json. The downloaded packages
-# are kept in a build cache (not in the image), so the next build only
-# downloads what changed.
 RUN --mount=type=cache,id=npm,target=/root/.npm \
     npm ci --prefer-offline --no-audit --no-fund
 
-# Now copy the rest of the source code (including .env).
+# Now the rest of the source code (including .env).
 COPY . .
 
-# Stop early with a clear message if .env is missing. Without it the build
-# fails later with many confusing Firebase errors.
+# Stop early with a clear message if .env is missing.
 RUN if [ ! -f .env ]; then \
       echo "frontend/.env is missing: copy .env.example to .env and fill it in." >&2; \
       exit 1; \
     fi
 
 # Refuse server-side secrets in the env files. Next.js copies .env and
-# .env.production into the standalone output, so anything in them ends up in
-# the final image. Only public NEXT_PUBLIC_* values (and BACKEND_URL, the
-# build-time /api proxy target) may be here; give secrets such as
-# SERVER_STATS_SECRET to the running container instead (docker-compose.yml).
+# .env.production into the standalone output, so anything in them would end
+# up in the final image.
 RUN for f in .env .env.production; do \
       [ -f "$f" ] || continue; \
       bad=$(grep -E '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=' "$f" \
@@ -88,31 +83,45 @@ RUN for f in .env .env.production; do \
       fi; \
     done
 
-# Compile the site. This also downloads the MediaPipe face model into
-# public/mediapipe, so the build needs internet access.
-# Next.js keeps its compile cache in a build cache (not in the image), so the
-# next build only recompiles the files that changed.
+# Compile the site (this also downloads the MediaPipe face model into
+# public/mediapipe, so the build needs internet access), then remove from the
+# standalone server what it never loads. Next.js keeps its compile cache in a
+# build cache (not in the image).
 RUN --mount=type=cache,id=frontend-next-cache,target=/app/.next/cache \
-    npm run build
+    npm run build \
+ && find .next/standalone -type f \( \
+      -name '*.md' -o -name '*.markdown' -o -name '*.map' \
+      -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.tsbuildinfo' \
+      -o -iname 'CHANGELOG*' -o -iname 'HISTORY*' \) -delete \
+ && find .next/standalone/node_modules -type d \( -name '__tests__' -o -name '.github' \) -prune -exec rm -rf {} + \
+ && find .next/static -type f -name '*.map' -delete \
+ && rm -rf /root/.npm
 
 
 # -----------------------------------------------------------------------------
-# Stage 2: the image that actually runs
+# Stage 2: the image that runs - Debian + the node binary + the standalone site
 # -----------------------------------------------------------------------------
+FROM debian:bookworm-slim
 
-# Start again from a clean Node.js image.
-FROM node:22-bookworm-slim
+RUN groupadd --gid 1000 node \
+ && useradd --uid 1000 --gid node --no-create-home --shell /usr/sbin/nologin node
+
+# Only the node program from the official image (same Debian, same glibc).
+COPY --from=build /usr/local/bin/node /usr/local/bin/node
+# Fail the build here, not at start-up, if a library node needs were missing.
+RUN node --version
 
 WORKDIR /app
 
-# Run in production mode on port 3000, reachable from outside the container.
-ENV NODE_ENV=production
-ENV PORT=3000
-ENV HOSTNAME=0.0.0.0
-ENV NEXT_TELEMETRY_DISABLED=1
+ENV NODE_ENV=production \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0 \
+    NEXT_TELEMETRY_DISABLED=1 \
+    NODE_MAX_OLD_SPACE_MB=320 \
+    MALLOC_ARENA_MAX=2
 
-# Copy the standalone server, the static files (JS, CSS) and the public folder
-# (images, MediaPipe model). Files are owned by the "node" user.
+# The standalone server, the static files (JS, CSS) and the public folder
+# (images, MediaPipe model), owned by the "node" user.
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
@@ -120,12 +129,11 @@ COPY --from=build --chown=node:node /app/public ./public
 # Do not run as root.
 USER node
 
-# The port the site listens on.
 EXPOSE 3000
 
 # Docker checks every 30 seconds that the home page still loads.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"
 
-# Start the standalone Next.js server.
-CMD ["node", "server.js"]
+# The heap cap comes from NODE_MAX_OLD_SPACE_MB, so it can be changed per container.
+CMD ["sh", "-c", "exec node --max-old-space-size=${NODE_MAX_OLD_SPACE_MB} server.js"]
