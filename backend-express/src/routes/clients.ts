@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { prisma, appDb } from '@/lib/core/db';
 import { requireAuth } from '@/lib/http/apiAuth';
 import { requireActivePlan } from '@/lib/billing/subscriptions';
+import { requirePlanQuota } from '@/lib/billing/planLimits';
 import { requireTherapist } from '@/lib/http/progressAuth';
 import { normalizePhoneNumber } from '@/lib/core/phone';
 import { errorResponse, notYourProfile } from '@/lib/http/apiError';
@@ -79,6 +80,9 @@ router.post('/clients', handle(async (req, res) => {
     }
     const noPlan = await requireActivePlan({ therapistId }, 'add a client');
     if (noPlan) return send(res, noPlan);
+    // Hard limit: no new client past the plan's allowance (lib/billing/planLimits.ts).
+    const overQuota = await requirePlanQuota(therapistId, 'clients');
+    if (overQuota) return send(res, overQuota);
 
     const client = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({

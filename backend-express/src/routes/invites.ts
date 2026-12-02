@@ -9,6 +9,7 @@ import { createLobbyEntry } from '@/lib/sessions/lobby';
 import { handle, queryParams, send } from '@/lib/http/reply';
 import { limitByIp } from '@/lib/http/rateLimit';
 import { adminOverride } from '@/lib/http/adminAccess';
+import { requirePlanQuota } from '@/lib/billing/planLimits';
 
 export const router = Router();
 
@@ -152,6 +153,13 @@ router.post('/invites/:token/join', inviteLimit, handle(async (req, res) => {
     let sessionId: string;
 
     if (invite.status === 'PENDING') {
+      // Claiming adds a client and a session to the therapist's plan, so both
+      // must have room (lib/billing/planLimits.ts). The invite stays PENDING,
+      // so the same link works once the therapist upgrades.
+      for (const kind of ['clients', 'sessions'] as const) {
+        const overQuota = await requirePlanQuota(invite.therapistId, kind, { forPatient: true });
+        if (overQuota) return send(res, overQuota);
+      }
       // First join: create the guest client + session and claim the invite,
       // all in one transaction. The guest User id is synthetic — the real
       // (anonymous) Firebase uid only appears in Firestore allowedUids.

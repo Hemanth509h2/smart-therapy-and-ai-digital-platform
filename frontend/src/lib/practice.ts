@@ -397,6 +397,8 @@ export async function createSession(
       body: JSON.stringify({ therapistId, clientId, dateTime: when.toISOString(), duration }),
     }).catch(() => {});
   }
+  // At the plan's monthly session limit the server refuses (402 PLAN_LIMIT_REACHED)
+  // and jsonOrThrow above throws its message.
   return { session: data.session };
 }
 

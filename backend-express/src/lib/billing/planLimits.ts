@@ -1,0 +1,159 @@
+// Monthly plan limits: Plan.maxClients, maxSessionsPerMonth and
+// maxAiReportsPerMonth (null = unlimited, 0 = none). See docx/PLANS.md.
+//
+// What happens at a limit (decided 2026-12-02): all three are hard limits.
+//   clients      POST /api/clients and invite claims answer 402 PLAN_LIMIT_REACHED
+//   sessions     POST /api/sessions and invite claims answer 402 PLAN_LIMIT_REACHED
+//   AI reports   POST /api/session-report answers 402 PLAN_LIMIT_REACHED
+// Existing clients and sessions keep working: only creating new ones stops.
+//
+// Months are calendar months in India Standard Time: allowances reset at
+// 00:00 IST on the 1st.
+import { Prisma } from '@prisma/client';
+import { appDb, prisma } from '@/lib/core/db';
+import { reply, type Reply } from '@/lib/http/reply';
+
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+/** 00:00 IST on the 1st of the current month, as a UTC instant. */
+export function istMonthStart(now: Date = new Date()): Date {
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - IST_OFFSET_MS);
+}
+
+export interface PlanLimits {
+  planName: string;
+  maxClients: number | null;
+  maxSessionsPerMonth: number | null;
+  maxAiReportsPerMonth: number | null;
+}
+
+export interface PlanUsage {
+  /** Distinct clients: added by the therapist or seen in one of their sessions. */
+  clients: number;
+  /** Sessions created this month, cancelled ones not counted. */
+  sessions: number;
+  /** AI session reports generated this month (a regeneration counts once). */
+  aiReports: number;
+}
+
+const LIMITS_SELECT = { name: true, maxClients: true, maxSessionsPerMonth: true, maxAiReportsPerMonth: true } as const;
+
+/** Limits of the therapist's active plan, or null without one. */
+export async function currentPlanLimits(therapistId: string): Promise<PlanLimits | null> {
+  const sub = await appDb.subscription.findFirst({
+    where: { therapistId, status: 'ACTIVE', currentPeriodEnd: { gt: new Date() } },
+    orderBy: { startedAt: 'desc' },
+    select: { plan: { select: LIMITS_SELECT } },
+  });
+  if (!sub) return null;
+  const { name, ...limits } = sub.plan;
+  return { planName: name, ...limits };
+}
+
+/** Active plan limits for many therapists at once (admin views). */
+export async function planLimitsFor(therapistIds: string[]): Promise<Map<string, PlanLimits>> {
+  const subs = await appDb.subscription.findMany({
+    where: { therapistId: { in: therapistIds }, status: 'ACTIVE', currentPeriodEnd: { gt: new Date() } },
+    orderBy: { startedAt: 'desc' },
+    select: { therapistId: true, plan: { select: LIMITS_SELECT } },
+  });
+  const out = new Map<string, PlanLimits>();
+  for (const s of subs) {
+    if (out.has(s.therapistId)) continue;
+    const { name, ...limits } = s.plan;
+    out.set(s.therapistId, { planName: name, ...limits });
+  }
+  return out;
+}
+
+/** This month's usage for many therapists at once; missing ids used nothing. */
+export async function planUsageFor(therapistIds: string[], monthStart: Date = istMonthStart()): Promise<Map<string, PlanUsage>> {
+  const out = new Map<string, PlanUsage>(therapistIds.map((id) => [id, { clients: 0, sessions: 0, aiReports: 0 }]));
+  if (therapistIds.length === 0) return out;
+  const [clients, sessions, reports] = await Promise.all([
+    prisma.$queryRaw<{ therapistId: string; n: number }[]>(Prisma.sql`
+      SELECT "therapistId", count(DISTINCT "clientId")::int AS n FROM (
+        SELECT "therapistId", "clientId" FROM "Session" WHERE "therapistId" IN (${Prisma.join(therapistIds)})
+        UNION SELECT "therapistId", id AS "clientId" FROM "ProfileClient" WHERE "therapistId" IN (${Prisma.join(therapistIds)})
+      ) c GROUP BY 1`),
+    prisma.session.groupBy({
+      by: ['therapistId'],
+      where: { therapistId: { in: therapistIds }, createdAt: { gte: monthStart }, status: { not: 'CANCELLED' } },
+      _count: { _all: true },
+    }),
+    prisma.sessionReport.groupBy({
+      by: ['therapistId'],
+      where: { therapistId: { in: therapistIds }, generatedAt: { gte: monthStart } },
+      _count: { _all: true },
+    }),
+  ]);
+  for (const r of clients) { const u = out.get(r.therapistId); if (u) u.clients = r.n; }
+  for (const r of sessions) { const u = out.get(r.therapistId); if (u) u.sessions = r._count._all; }
+  for (const r of reports) { const u = out.get(r.therapistId); if (u) u.aiReports = r._count._all; }
+  return out;
+}
+
+export async function planUsage(therapistId: string): Promise<PlanUsage> {
+  return (await planUsageFor([therapistId])).get(therapistId)!;
+}
+
+export type CountedLimit = 'clients' | 'sessions'
+
+/**
+ * Hard limit for clients and sessions: call BEFORE creating one. Returns a
+ * 402 PLAN_LIMIT_REACHED to send back when the therapist's plan has no room
+ * for one more, or null to go on. `forPatient` words the message for the
+ * client who opened an invite link instead of the therapist.
+ */
+export async function requirePlanQuota(
+  therapistId: string,
+  kind: CountedLimit,
+  opts: { forPatient?: boolean } = {}
+): Promise<Reply | null> {
+  const limits = await currentPlanLimits(therapistId)
+  const max = kind === 'clients' ? limits?.maxClients : limits?.maxSessionsPerMonth
+  if (!limits || max == null) return null
+  const used = (await planUsage(therapistId))[kind]
+  if (used < max) return null
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+  const error = opts.forPatient
+    ? "Your therapist can't add new sessions on STAAD right now. Please contact them directly."
+    : kind === 'clients'
+      ? max === 0
+        ? `Your ${limits.planName} plan doesn't include adding clients. Upgrade on the Plans page to add one.`
+        : `You've reached your ${limits.planName} plan's limit of ${plural(max, 'client')}. To add another client, upgrade on the Plans page.`
+      : max === 0
+        ? `Your ${limits.planName} plan doesn't include sessions. Upgrade on the Plans page to book one.`
+        : `You've used all ${plural(max, 'session')} in your ${limits.planName} plan this month. They reset on the 1st; to add more now, upgrade on the Plans page.`
+  return reply({ error, code: 'PLAN_LIMIT_REACHED', limit: kind, used, max }, 402)
+}
+
+/**
+ * Hard limit for AI session reports. Returns a 402 PLAN_LIMIT_REACHED to send
+ * back, or null to go on. Regenerating a report already generated this month
+ * doesn't use another one.
+ */
+export async function requireAiReportQuota(therapistId: string, sessionId: string): Promise<Reply | null> {
+  const limits = await currentPlanLimits(therapistId);
+  const max = limits?.maxAiReportsPerMonth;
+  if (!limits || max == null) return null;
+  const monthStart = istMonthStart();
+  const existing = await prisma.sessionReport.findUnique({ where: { sessionId }, select: { generatedAt: true } });
+  if (existing && existing.generatedAt >= monthStart) return null;
+  const used = await prisma.sessionReport.count({ where: { therapistId, generatedAt: { gte: monthStart } } });
+  if (used < max) return null;
+  return reply(
+    {
+      error:
+        max === 0
+          ? `Your ${limits.planName} plan doesn't include AI session reports. Upgrade on the Plans page to use them. You can still write your own notes.`
+          : `You've used all ${max} AI session reports in your ${limits.planName} plan this month. They reset on the 1st; to get more now, upgrade on the Plans page. You can still write your own notes.`,
+      code: 'PLAN_LIMIT_REACHED',
+      limit: 'aiReports',
+      used,
+      max,
+    },
+    402
+  );
+}

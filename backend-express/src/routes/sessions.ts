@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import { prisma, appDb } from '@/lib/core/db';
 import { therapistIdForUser, withTherapists } from '@/lib/core/links';
 import { requireActivePlan } from '@/lib/billing/subscriptions';
+import { requirePlanQuota } from '@/lib/billing/planLimits';
 import { requireAuth } from '@/lib/http/apiAuth';
 import { errorResponse, logError, notYourProfile } from '@/lib/http/apiError';
 import { clientOfTherapist, sessionRoleFor } from '@/lib/core/ownership';
@@ -151,6 +152,9 @@ router.post('/sessions', handle(async (req, res) => {
     }
     const noPlan = await requireActivePlan({ therapistId }, booking ? 'book a session' : 'start a session');
     if (noPlan) return send(res, noPlan);
+    // Hard limit: no new session past this month's allowance (lib/billing/planLimits.ts).
+    const overQuota = await requirePlanQuota(therapistId, 'sessions');
+    if (overQuota) return send(res, overQuota);
 
     // If clientId is a userId (firebase UID), look up the profile ID
     if (typeof clientId !== 'string' || !clientId) {

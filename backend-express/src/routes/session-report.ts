@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/core/db';
 import { therapistIdForUser } from '@/lib/core/links';
 import { requireActivePlan } from '@/lib/billing/subscriptions';
+import { requireAiReportQuota } from '@/lib/billing/planLimits';
 import { requireAuth } from '@/lib/http/apiAuth';
 import { requireTherapist } from '@/lib/http/progressAuth';
 import { checkAIConsent } from '@/lib/sessions/transcript-store';
@@ -101,6 +102,9 @@ router.post('/session-report', handle(async (req, res) => {
     }
     const noPlan = await requireActivePlan({ therapistId: session.therapistId }, 'generate a session report')
     if (noPlan) return send(res, noPlan)
+    // Hard limit: AI session reports per month on the therapist's plan.
+    const overQuota = await requireAiReportQuota(session.therapistId, sessionId)
+    if (overQuota) return send(res, overQuota)
 
     // The report sends the session's notes, activity and transcript to a
     // third-party LLM, so it needs the same consent as the in-call AI features:

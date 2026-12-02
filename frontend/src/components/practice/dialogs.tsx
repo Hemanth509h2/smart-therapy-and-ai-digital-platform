@@ -261,7 +261,10 @@ export function StartSessionDialog({
     if (!profile?.id || !clientId) return void toast('Choose a client.', 'warning');
     setStarting(true);
     try {
-      const id = existing?.id ?? (await createSession(profile.id, clientId, new Date())).session.id;
+      let id = existing?.id;
+      if (!id) {
+        id = (await createSession(profile.id, clientId, new Date())).session.id;
+      }
       // Get (or create) the patient join link for this session.
       const res = await apiFetch(`/api/sessions/${id}/guest-link`, { method: 'POST' });
       if (!res.ok) throw new Error(await apiErrorMessage(res, 'create the session link'));

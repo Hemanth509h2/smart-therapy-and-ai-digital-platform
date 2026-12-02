@@ -7,6 +7,7 @@ import { deleteAccount } from '@/lib/core/deleteAccount';
 import { handle, send } from '@/lib/http/reply';
 import { optDate, optStr, strList } from '@/lib/http/validate';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { requirePlanQuota } from '@/lib/billing/planLimits';
 import { CONSENT_MARKETING, CONSENT_TERMS, LEGAL_VERSION } from '@/lib/core/legal';
 import { recordConsent, setMarketingOptIn } from '@/lib/core/consent';
 import { exportAccount } from '@/lib/core/exportAccount';
@@ -82,6 +83,19 @@ router.post('/users/profile', handle(async (req, res) => {
       }
     }
 
+    // Claiming a PENDING invite adds a client and a session to the therapist's
+    // plan. With no room left the account is still created, but the invite is
+    // left PENDING (no session) until the therapist upgrades (lib/billing/planLimits.ts).
+    let inviteOverQuota = false;
+    if (roleEnum !== 'THERAPIST' && typeof inviteToken === 'string' && inviteToken) {
+      const pending = await prisma.invite.findUnique({ where: { token: inviteToken }, select: { status: true, therapistId: true } });
+      if (pending?.status === 'PENDING') {
+        inviteOverQuota =
+          !!(await requirePlanQuota(pending.therapistId, 'clients')) ||
+          !!(await requirePlanQuota(pending.therapistId, 'sessions'));
+      }
+    }
+
     // Create user and profile transactionally; claim invite if present.
     // The therapist profile lives in the app database, so that path is not
     // atomic: the User is removed again if the profile can't be created.
@@ -116,7 +130,7 @@ router.post('/users/profile', handle(async (req, res) => {
       // If this signup came from a therapist invite, claim it: create the assigned
       // session and mark the invite CLAIMED.
       let session = null;
-      if (inviteToken) {
+      if (inviteToken && !inviteOverQuota) {
         if (invite && invite.status === 'PENDING') {
           session = await tx.session.create({
             data: {
