@@ -9,9 +9,20 @@
 // holds a use as well, so approvals can't promise more uses than a code has.
 // Pending checkouts don't count: two therapists paying at the same moment can
 // both get the last use of a limited code — acceptable for discount codes, and
-// an abandoned checkout never burns a use.
-import type { Coupon, CouponType, Plan } from '.prisma/app-client';
-import { appDb, prisma } from '@/lib/core/db';
+// an abandoned checkout never burns a use. A ₹0 purchase, which activates at
+// once, re-checks the limits under a row lock on the coupon inside its
+// activation transaction (lockAndRecheckCoupon), so parallel ₹0 checkouts
+// can't overrun them.
+//
+// An email-bound coupon only matches a VERIFIED email: the caller's Firebase
+// token must carry email_verified (or, when no token for the therapist is at
+// hand, e.g. an admin approving their request, Firebase must report the
+// account's email verified). Otherwise anyone could sign up with someone
+// else's address and claim their personal code.
+import type { Coupon, CouponType, Plan, Prisma } from '.prisma/app-client';
+import { appDb } from '@/lib/core/db';
+import { adminAuth } from '@/lib/core/firebaseAdmin';
+import { PublicError } from '@/lib/http/apiError';
 
 export const MAX_CODE_LENGTH = 32;
 
@@ -20,11 +31,27 @@ export const normalizeCode = (code: unknown) =>
 
 export const normalizeEmail = (email: unknown) => String(email ?? '').trim().toLowerCase();
 
-/** The account email of a therapist, lower-case, or '' if not found. */
-async function therapistEmail(therapistId: string) {
+/**
+ * The verified email from a requireAuth() result, lower-case: null when the
+ * token's email is missing or not verified, undefined when there is no token
+ * to read (the dev AUTH_DISABLED bypass), which makes applyCoupon ask Firebase.
+ */
+export function verifiedEmailOf(auth: { decoded?: { email?: string; email_verified?: boolean } | null }): string | null | undefined {
+  if (!auth.decoded) return undefined;
+  return auth.decoded.email && auth.decoded.email_verified === true ? normalizeEmail(auth.decoded.email) : null;
+}
+
+/** The therapist's account email, lower-case, only if Firebase reports it verified; '' otherwise. */
+async function therapistVerifiedEmail(therapistId: string) {
   const t = await appDb.profileTherapist.findUnique({ where: { id: therapistId }, select: { userId: true } });
-  const u = t ? await prisma.user.findUnique({ where: { id: t.userId }, select: { email: true } }) : null;
-  return normalizeEmail(u?.email);
+  if (!t) return '';
+  try {
+    const user = await adminAuth().getUser(t.userId);
+    return user.emailVerified && user.email ? normalizeEmail(user.email) : '';
+  } catch {
+    // Unknown user or Firebase unreachable: treat as unverified (fail closed).
+    return '';
+  }
 }
 
 /**
@@ -46,7 +73,14 @@ export function couponDiscount(coupon: Pick<Coupon, 'type' | 'discountValue'>, s
  */
 export async function applyCoupon(
   code: unknown,
-  opts: { plan: Plan; months: number; therapistId: string; excludeRequestId?: string }
+  opts: {
+    plan: Plan;
+    months: number;
+    therapistId: string;
+    excludeRequestId?: string;
+    /** From verifiedEmailOf(auth) when the therapist themself is the caller. */
+    verifiedEmail?: string | null;
+  }
 ): Promise<
   | { ok: true; coupon: Coupon; subtotal: number; discount: number; total: number }
   | { ok: false; error: string }
@@ -56,10 +90,13 @@ export async function applyCoupon(
 
   const coupon = await appDb.coupon.findUnique({ where: { code: normalized } });
   const now = new Date();
-  // Someone else's personal code reads as unknown, so its existence isn't revealed.
+  // Someone else's personal code (or an email-bound one whose email isn't
+  // verified) reads as unknown, so its existence isn't revealed.
   const notYours =
     (!!coupon?.therapistId && coupon.therapistId !== opts.therapistId) ||
-    (!!coupon?.email && coupon.email !== (await therapistEmail(opts.therapistId)));
+    (!!coupon?.email &&
+      coupon.email !==
+        (opts.verifiedEmail !== undefined ? opts.verifiedEmail : await therapistVerifiedEmail(opts.therapistId)));
   if (!coupon || notYours || !coupon.isActive || (coupon.startsAt && coupon.startsAt > now)) {
     return { ok: false, error: 'That coupon code is not valid.' };
   }
@@ -79,34 +116,68 @@ export async function applyCoupon(
     };
   }
 
-  // Paid uses plus approved requests still waiting for payment (except the one being priced).
-  const held = { couponId: coupon.id, status: 'AWAITING_PAYMENT' as const, ...(opts.excludeRequestId ? { id: { not: opts.excludeRequestId } } : {}) };
-  const [paid, heldByApprovals, paidByTherapist, heldForTherapist] = await Promise.all([
-    coupon.maxRedemptions != null
-      ? appDb.payment.count({ where: { couponId: coupon.id, orderStatus: 'PAID' } })
-      : Promise.resolve(0),
-    coupon.maxRedemptions != null ? appDb.subscriptionRequest.count({ where: held }) : Promise.resolve(0),
-    coupon.oncePerTherapist
-      ? appDb.payment.count({
-          where: { couponId: coupon.id, orderStatus: 'PAID', therapistId: opts.therapistId },
-        })
-      : Promise.resolve(0),
-    coupon.oncePerTherapist
-      ? appDb.subscriptionRequest.count({ where: { ...held, therapistId: opts.therapistId } })
-      : Promise.resolve(0),
-  ]);
-  const used = paid + heldByApprovals;
-  const usedByTherapist = paidByTherapist + heldForTherapist;
-  if (coupon.maxRedemptions != null && used >= coupon.maxRedemptions) {
-    return { ok: false, error: 'That coupon has been fully used.' };
-  }
-  if (usedByTherapist > 0) {
-    return { ok: false, error: "You've already used that coupon." };
-  }
+  const limit = await couponLimitReached(appDb, coupon, opts.therapistId, opts.excludeRequestId);
+  if (limit) return { ok: false, error: limit };
 
   const subtotal = opts.plan.priceMonthly * opts.months;
   const discount = couponDiscount(coupon, subtotal);
   return { ok: true, coupon, subtotal, discount, total: subtotal - discount };
+}
+
+type CouponDb = Pick<Prisma.TransactionClient, 'payment' | 'subscriptionRequest'>;
+
+/**
+ * The message to show when `coupon` has no uses left overall or for this
+ * therapist, else null. Uses = PAID payments with the coupon plus approved
+ * requests still waiting for payment (except `excludeRequestId`, the request
+ * being priced or paid).
+ */
+async function couponLimitReached(
+  db: CouponDb,
+  coupon: Pick<Coupon, 'id' | 'maxRedemptions' | 'oncePerTherapist'>,
+  therapistId: string,
+  excludeRequestId?: string | null
+): Promise<string | null> {
+  const held = { couponId: coupon.id, status: 'AWAITING_PAYMENT' as const, ...(excludeRequestId ? { id: { not: excludeRequestId } } : {}) };
+  const [paid, heldByApprovals, paidByTherapist, heldForTherapist] = await Promise.all([
+    coupon.maxRedemptions != null
+      ? db.payment.count({ where: { couponId: coupon.id, orderStatus: 'PAID' } })
+      : Promise.resolve(0),
+    coupon.maxRedemptions != null ? db.subscriptionRequest.count({ where: held }) : Promise.resolve(0),
+    coupon.oncePerTherapist
+      ? db.payment.count({ where: { couponId: coupon.id, orderStatus: 'PAID', therapistId } })
+      : Promise.resolve(0),
+    coupon.oncePerTherapist
+      ? db.subscriptionRequest.count({ where: { ...held, therapistId } })
+      : Promise.resolve(0),
+  ]);
+  if (coupon.maxRedemptions != null && paid + heldByApprovals >= coupon.maxRedemptions) {
+    return 'That coupon has been fully used.';
+  }
+  if (paidByTherapist + heldForTherapist > 0) return "You've already used that coupon.";
+  return null;
+}
+
+/**
+ * Run inside the transaction that records a coupon use (a ₹0 activation),
+ * before writing it. Locks the coupon row (SELECT … FOR UPDATE), so parallel
+ * activations with the same code queue here, then re-counts its uses: each
+ * waiter sees the uses committed before it (READ COMMITTED takes a fresh
+ * snapshot per statement). Throws a PublicError (409) when no use is left,
+ * which rolls the transaction back.
+ */
+export async function lockAndRecheckCoupon(
+  tx: Prisma.TransactionClient,
+  couponId: string,
+  therapistId: string,
+  excludeRequestId?: string | null
+) {
+  const rows = await tx.$queryRaw<{ id: string; maxRedemptions: number | null; oncePerTherapist: boolean; isActive: boolean }[]>`
+    SELECT "id", "maxRedemptions", "oncePerTherapist", "isActive" FROM "Coupon" WHERE "id" = ${couponId} FOR UPDATE`;
+  const coupon = rows[0];
+  if (!coupon || !coupon.isActive) throw new PublicError('That coupon code is not valid any more.', 409);
+  const limit = await couponLimitReached(tx, coupon, therapistId, excludeRequestId);
+  if (limit) throw new PublicError(limit, 409);
 }
 
 /**

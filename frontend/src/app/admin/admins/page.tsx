@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Copy, Lock, Mail, MessageCircle, UserPlus } from 'lucide-react';
 import {
   AdminPage, Badge, Btn, ConfirmDialog, DataTable, ErrorBanner, Field, Input, Modal, Section, Select,

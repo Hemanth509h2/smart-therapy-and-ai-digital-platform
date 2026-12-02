@@ -46,9 +46,6 @@ export function languageLabel(code: string): string {
   return TRANSLATION_LANGUAGES.find((l) => l.code === code)?.label ?? code
 }
 
-function languageNative(code: string): string {
-  return TRANSLATION_LANGUAGES.find((l) => l.code === code)?.native ?? code
-}
 
 export function sttSupported(code: string): boolean {
   return TRANSLATION_LANGUAGES.find((l) => l.code === code)?.sttSupported ?? false

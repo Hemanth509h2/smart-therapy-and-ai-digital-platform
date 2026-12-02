@@ -122,6 +122,25 @@ const securityHeaders = [
   },
 ];
 
+// Browser caching for files served from public/ (Next already sends
+// "immutable" for its own content-hashed /_next/static files, fonts included).
+// Files in public/ keep a fixed, human-chosen name ("worry vault.webp",
+// "face_landmarker.task") that can be overwritten with new content, so none
+// of them is marked immutable: they get a long max-age plus
+// stale-while-revalidate, and an updated file reaches returning visitors
+// after at most that long. The MediaPipe runtime gets a shorter max-age
+// because its wasm and JS glue must match the @mediapipe/tasks-vision version
+// bundled with the app. public/_headers sets the same values on Cloudflare,
+// where static files are served before the worker runs.
+const DAY = 60 * 60 * 24;
+const longCache = `public, max-age=${7 * DAY}, stale-while-revalidate=${30 * DAY}`;
+const mediapipeCache = `public, max-age=${DAY}, stale-while-revalidate=${7 * DAY}`;
+const cacheHeaders = [
+  { source: '/assets/:path*', headers: [{ key: 'Cache-Control', value: longCache }] },
+  { source: '/assests/:path*', headers: [{ key: 'Cache-Control', value: longCache }] },
+  { source: '/mediapipe/:path*', headers: [{ key: 'Cache-Control', value: mediapipeCache }] },
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // The Dockerfile sets NEXT_OUTPUT=standalone; other hosts keep `next start`.
@@ -134,7 +153,7 @@ const nextConfig = {
   // Next 16's `next dev` otherwise writes an AGENTS.md into the project.
   agentRules: false,
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }];
+    return [{ source: '/:path*', headers: securityHeaders }, ...cacheHeaders];
   },
   async rewrites() {
     return backendUrl ? [{ source: '/api/:path*', destination: `${backendUrl}/api/:path*` }] : [];

@@ -16,6 +16,7 @@ import time
 import openrouter
 from copilot import safety, study_material
 from copilot.prompt import SYSTEM_PROMPT, build_analysis_prompt
+from copilot.untrusted import clean_line, speaker_label
 from staad_ai import service as staad
 
 log = logging.getLogger("copilot")
@@ -48,7 +49,9 @@ PREVIOUS_NOTES = 3
 
 
 def format_transcript(chunks, minutes, now_ms=None):
-    """The last `minutes` of the transcript as '[SPEAKER]: text' lines."""
+    """The last `minutes` of the transcript as '[SPEAKER]: text' lines. Speaker
+    labels are limited to THERAPIST / CLIENT / UNKNOWN and each text is one line,
+    so a line can't pass itself off as another speaker's."""
     if not chunks:
         return "No transcript available for this session yet."
     now_ms = time.time() * 1000 if now_ms is None else now_ms
@@ -56,7 +59,7 @@ def format_transcript(chunks, minutes, now_ms=None):
     recent = [c for c in chunks if isinstance(c, dict) and _number(c.get("timestamp")) >= cutoff]
     if not recent:
         return "No transcript available for this time window."
-    return "\n".join(f"[{str(c.get('speaker') or 'unknown').upper()}]: {c.get('text', '')}" for c in recent)
+    return "\n".join(f"[{speaker_label(c.get('speaker')).upper()}]: {clean_line(c.get('text', ''))}" for c in recent)
 
 
 def _number(value):

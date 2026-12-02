@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { randomUUID } from 'crypto';
 import { prisma, appDb } from '@/lib/core/db';
 import { requireAuth } from '@/lib/http/apiAuth';
@@ -8,6 +8,8 @@ import { provisionSessionDocs } from '@/lib/sessions/session-provisioning';
 import { createLobbyEntry } from '@/lib/sessions/lobby';
 import { handle, queryParams, send } from '@/lib/http/reply';
 import { limitByIp } from '@/lib/http/rateLimit';
+import { adminOverride } from '@/lib/http/adminAccess';
+import { requirePlanQuota } from '@/lib/billing/planLimits';
 
 export const router = Router();
 
@@ -18,14 +20,17 @@ const inviteLimit = limitByIp({ name: 'invite-token', limit: 30, windowMs: 10 * 
 
 // ---- /api/invites --------------------------------------------------------------
 
-// The caller must own the therapist profile or be an ADMIN.
-async function mayAccessTherapist(uid: string, therapistId: string) {
-  const [therapist, user] = await Promise.all([
-    appDb.profileTherapist.findUnique({ where: { id: therapistId }, select: { userId: true } }),
-    prisma.user.findUnique({ where: { id: uid }, select: { role: true } }),
-  ]);
-  return therapist?.userId === uid || user?.role === 'ADMIN';
+// The caller must own the therapist profile. Otherwise only an admin with
+// phi.read: invites hold client names, contact details and live join tokens.
+// Each such read is audited as phi.reveal.
+async function mayAccessTherapist(req: Request, auth: { uid: string; email: string | null }, therapistId: string) {
+  const therapist = await appDb.profileTherapist.findUnique({ where: { id: therapistId }, select: { userId: true } });
+  if (therapist?.userId === auth.uid) return true;
+  return adminOverride(req, auth, 'phi.read', 'phi.reveal', { type: 'ProfileTherapist', id: therapistId }, { scope: 'invites' });
 }
+
+// Invite tokens are UUIDs; anything far longer is not one (and isn't worth a query).
+const plausibleToken = (token: unknown): token is string => typeof token === 'string' && token.length > 0 && token.length <= 100;
 
 // POST /api/invites (therapist creates a bare invite) was removed: nothing
 // called it, and it bypassed the consent and date-of-birth checks that
@@ -40,10 +45,10 @@ router.get('/invites', handle(async (req, res) => {
 
     const searchParams = queryParams(req);
     const therapistId = searchParams.get('therapistId');
-    if (!therapistId) {
+    if (!therapistId || therapistId.length > 100) {
       return res.status(400).json({ error: "Your therapist profile hasn't loaded yet. Refresh the page and try again." });
     }
-    if (!(await mayAccessTherapist(auth.uid, therapistId))) {
+    if (!(await mayAccessTherapist(req, auth, therapistId))) {
       return send(res, notYourProfile('these invites'));
     }
 
@@ -64,6 +69,9 @@ router.get('/invites', handle(async (req, res) => {
 router.get('/invites/:token', inviteLimit, handle(async (req, res) => {
   try {
     const { token } = req.params;
+    if (!plausibleToken(token)) {
+      return res.status(404).json({ error: 'That invite link is not valid. Ask your therapist for a new invite.' });
+    }
 
     const invite = await prisma.invite.findUnique({
       where: { token },
@@ -125,9 +133,11 @@ router.get('/invites/:token', inviteLimit, handle(async (req, res) => {
  */
 router.post('/invites/:token/join', inviteLimit, handle(async (req, res) => {
   try {
-    const body = req.body;
     // Server-generated guest id — never trust a client-supplied uid.
     const guestUid = `guest:${randomUUID()}`;
+    if (!plausibleToken(req.params.token)) {
+      return res.status(404).json({ error: 'That invite link is not valid. Ask your therapist for a new invite.' });
+    }
 
     const invite = await prisma.invite.findUnique({
       where: { token: req.params.token },
@@ -143,6 +153,13 @@ router.post('/invites/:token/join', inviteLimit, handle(async (req, res) => {
     let sessionId: string;
 
     if (invite.status === 'PENDING') {
+      // Claiming adds a client and a session to the therapist's plan, so both
+      // must have room (lib/billing/planLimits.ts). The invite stays PENDING,
+      // so the same link works once the therapist upgrades.
+      for (const kind of ['clients', 'sessions'] as const) {
+        const overQuota = await requirePlanQuota(invite.therapistId, kind, { forPatient: true });
+        if (overQuota) return send(res, overQuota);
+      }
       // First join: create the guest client + session and claim the invite,
       // all in one transaction. The guest User id is synthetic — the real
       // (anonymous) Firebase uid only appears in Firestore allowedUids.

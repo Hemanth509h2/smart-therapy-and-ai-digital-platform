@@ -8,6 +8,7 @@ import { audit } from '@/lib/admin/audit';
 import { appUrl } from '@/lib/core/app-url';
 import { errorResponse } from '@/lib/http/apiError';
 import { handle, queryParams, send } from '@/lib/http/reply';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
 
@@ -31,6 +32,7 @@ router.post('/admin/invites', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'admins.manage');
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'admin-invite-send', limit: 30, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
     const stepUp = requireRecentLogin(auth);
     if (stepUp) return send(res, stepUp);
 

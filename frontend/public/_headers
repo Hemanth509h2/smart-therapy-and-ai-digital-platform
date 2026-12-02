@@ -1,0 +1,22 @@
+# Cloudflare static-asset headers (copied into .open-next/assets by OpenNext;
+# Workers static assets are served before the worker, so next.config.mjs
+# headers() does not reach them). Keep in sync with cacheHeaders there.
+#
+# /_next/static: content-hashed file names (JS, CSS, self-hosted fonts), so
+#   they never change under the same name -> cache for a year, immutable.
+# /assets, /assests: human-named files that can be replaced in place -> 7 days,
+#   then served stale for up to 30 more days while revalidating.
+# /mediapipe: wasm runtime and model whose names don't change between
+#   @mediapipe/tasks-vision versions -> 1 day, plus 7 days stale-while-revalidate.
+
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/assets/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
+
+/assests/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
+
+/mediapipe/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, CreditCard, Download, Inbox, RefreshCw, X } from 'lucide-react';
 import {
   AdminPage, Badge, Btn, Card, Checkbox, ConfirmDialog, DataTable, EmptyState, ErrorBanner, Field, Modal, Pagination,

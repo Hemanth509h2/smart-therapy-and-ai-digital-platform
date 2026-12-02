@@ -9,6 +9,7 @@ import { audit } from '@/lib/admin/audit';
 import { mailConfigured, sendMail } from '@/lib/core/mail';
 import { can } from '@/lib/admin/adminRoles';
 import { handle, send } from '@/lib/http/reply';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
 
@@ -417,6 +418,7 @@ router.post('/admin/therapists/:id/message', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req);
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'admin-therapist-message', limit: 60, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
     if (!can(auth.adminRole, 'support') && !can(auth.adminRole, 'people.write')) {
       return res.status(403).json({ error: "Your admin role doesn't allow this. Ask a super admin if you need access.", code: 'ADMIN_FORBIDDEN' });
     }

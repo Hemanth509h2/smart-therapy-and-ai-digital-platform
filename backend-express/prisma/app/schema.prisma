@@ -358,3 +358,24 @@ model RateLimitBucket {
   @@id([name, key, windowStart])
   @@index([windowStart])
 }
+
+// Email one-time codes for email-and-password sign-ins (lib/auth/loginOtp.ts).
+// One row per Firebase sign-in: userId is the Firebase uid and authTime the
+// token's `auth_time` (seconds), which stays the same across token refreshes.
+// The backend only accepts that sign-in's requests once verifiedAt is set.
+// The code is stored only as a hash. Rows are deleted by the daily cleanup
+// job once they can no longer be used (see LOGIN_OTP_SESSION_DAYS).
+model LoginOtp {
+  userId     String
+  authTime   Int
+  codeHash   String?
+  expiresAt  DateTime
+  attempts   Int       @default(0)
+  sends      Int       @default(0)
+  lastSentAt DateTime?
+  verifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@id([userId, authTime])
+  @@index([createdAt])
+}

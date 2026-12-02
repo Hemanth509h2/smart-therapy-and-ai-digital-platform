@@ -1,14 +1,13 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  EmailAuthProvider,
   GoogleAuthProvider,
   deleteUser,
-  reauthenticateWithCredential,
   reauthenticateWithPopup,
 } from 'firebase/auth';
+import { reauthenticateWithPassword } from '@/lib/loginOtp';
 import { auth } from '@/lib/firebase';
 import { useAuthStore } from '@/store/useAuthStore';
 import { usePracticeData } from '@/hooks/usePracticeData';
@@ -241,7 +240,8 @@ export default function ProfilePage() {
       // sign-in account survives.
       if (usesPassword) {
         if (!currentUser.email || !deletePassword) throw new Error('Enter your password to confirm.');
-        await reauthenticateWithCredential(currentUser, EmailAuthProvider.credential(currentUser.email, deletePassword));
+        // Keeps this session's emailed sign-in code confirmation (lib/loginOtp.ts).
+        await reauthenticateWithPassword(currentUser, deletePassword);
       } else {
         await reauthenticateWithPopup(currentUser, new GoogleAuthProvider());
       }

@@ -1,8 +1,7 @@
 'use client'
 
 import { useMemo, useRef, useState } from 'react'
-import { doc, updateDoc } from 'firebase/firestore'
-import { db } from '@/lib/firestore'
+import { saveCallPlan } from '@/lib/sessionClinical'
 import { CheckCircle2, Circle, FileText, Play, RefreshCw, Sparkles, Upload } from 'lucide-react'
 import { GLASS } from './roomTheme'
 import { toast } from '@/components/practice/ui'
@@ -23,7 +22,8 @@ import { pressable } from '@/lib/a11y'
 
 // "Call Plan" tab of the AI Notes popup (therapist only). The therapist gives
 // the AI agent the client's previous notes; it recommends modules and a task
-// list for this call, which is saved on the session doc as `callPlan` (and so
+// list for this call, which is saved as `callPlan` in the professional-only
+// sessions/{id}/private/clinical doc (lib/sessionClinical.ts; and so
 // reaches the end-of-session report). "Check progress" lets the agent tick off
 // tasks the transcript shows were covered.
 
@@ -87,7 +87,7 @@ export default function CallPlanTab({
   )
 
   const busy = step !== null || checking
-  const savePlan = (next: CallPlan) => updateDoc(doc(db, 'sessions', sessionId), { callPlan: next })
+  const savePlan = (next: CallPlan) => saveCallPlan(sessionId, next)
 
   const handleMakePlan = async () => {
     if (busy) return

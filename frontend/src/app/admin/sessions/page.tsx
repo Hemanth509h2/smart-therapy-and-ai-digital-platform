@@ -1,17 +1,19 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, CheckCircle2, Clock, Download, Radio, Video, XCircle } from 'lucide-react';
+import { AlertTriangle, Blocks, Brain, CheckCircle2, Clock, Download, FileText, Mic, Radio, Video, XCircle } from 'lucide-react';
 import {
   AdminPage,
   Badge,
   Btn,
+  Card,
   DataTable,
   EmptyState,
   ErrorBanner,
   Field,
   Input,
+  KV,
   Modal,
   Pagination,
   Select,
@@ -25,7 +27,7 @@ import {
   type Column,
   type Tone,
 } from '@/components/admin/kit';
-import { adminFetch, downloadCsv, fetchAllPages, fmtDateTime, fmtMinutes, num, timeAgo } from '@/lib/adminApi';
+import { adminFetch, downloadCsv, fetchAllPages, fmtDate, fmtDateTime, fmtMinutes, num, timeAgo } from '@/lib/adminApi';
 import { caughtErrorMessage } from '@/lib/apiError';
 import { toast } from '@/components/practice/ui';
 
@@ -53,6 +55,10 @@ interface SessionRow {
   therapist: string;
   client: string;
   riskFlag: boolean;
+  aiReport: boolean;
+  aiAnalyses: number;
+  transcriptSegments: number;
+  moduleLaunches: number;
 }
 
 interface Stats {
@@ -67,6 +73,10 @@ interface Stats {
   avgMinutes: number | null;
   cancellationRate: number | null;
   noShowRate: number | null;
+  aiReports: number;
+  aiAnalyses: number;
+  transcribedSessions: number;
+  moduleLaunches: number;
 }
 
 interface RiskFlag {
@@ -191,12 +201,111 @@ function LiveTab() {
 
 // ─── All sessions ────────────────────────────────────────────────────────────
 
+interface LimitUse {
+  used: number;
+  max: number | null;
+}
+
+/** Summary of the professional picked in the filter (see therapistSummary in the API). */
+interface TherapistSummary {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  specialty: string[];
+  accountStatus: string | null;
+  joinedAt: string;
+  lastSeenAt: string | null;
+  trackUsage: boolean;
+  plan: { name: string; renewsAt: string | null } | null;
+  thisMonth: { clients: LimitUse; sessions: LimitUse; aiReports: LimitUse };
+  allTime: {
+    clients: number;
+    sessions: number;
+    completed: number;
+    cancelled: number;
+    aiReports: number;
+    aiAnalyses: number;
+    lastSessionAt: string | null;
+  };
+}
+
+function LimitBar({ label, use }: { label: string; use: LimitUse }) {
+  const ratio = use.max == null ? 0 : use.max === 0 ? (use.used > 0 ? 1 : 0) : Math.min(1, use.used / use.max);
+  const color = use.max != null && ratio >= 1 ? '#dc2626' : ratio >= 0.8 ? '#b45309' : 'var(--sage)';
+  return (
+    <div className="min-w-0">
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="font-semibold uppercase tracking-wide" style={{ color: 'var(--ink-muted)' }}>{label}</span>
+        <span className="font-semibold tabular-nums" style={{ color: use.max != null && ratio >= 1 ? '#dc2626' : 'var(--ink)' }}>
+          {num(use.used)} / {use.max == null ? 'no limit' : num(use.max)}
+        </span>
+      </div>
+      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--glass-border)' }}>
+        <div className="h-full rounded-full" style={{ width: `${use.max == null ? 0 : ratio * 100}%`, background: color }} />
+      </div>
+    </div>
+  );
+}
+
+function TherapistDetails({ t, onClear }: { t: TherapistSummary; onClear: () => void }) {
+  return (
+    <Card className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="font-heading text-lg" style={{ color: 'var(--ink)' }}>{t.name}</h2>
+          <p className="text-xs font-medium" style={{ color: 'var(--ink-muted)' }}>
+            {t.plan ? `${t.plan.name} plan${t.plan.renewsAt ? ` · renews ${fmtDate(t.plan.renewsAt)}` : ''}` : 'No active plan'}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link href={`/admin/professionals/${t.id}`} className="text-sm font-semibold hover:underline" style={linkStyle}>Profile</Link>
+          <Link href={`/admin/usage/${t.id}`} className="text-sm font-semibold hover:underline" style={linkStyle}>Usage &amp; cost</Link>
+          <Btn variant="ghost" size="sm" onClick={onClear}>Show everyone</Btn>
+        </div>
+      </div>
+      <KV
+        items={[
+          { label: 'Email', value: t.email ?? '—' },
+          { label: 'Phone', value: t.phone ?? '—' },
+          { label: 'Specialty', value: t.specialty.length ? t.specialty.join(', ') : '—' },
+          { label: 'Account', value: t.accountStatus ?? '—' },
+          { label: 'Joined', value: fmtDate(t.joinedAt) },
+          { label: 'Last seen', value: t.lastSeenAt ? timeAgo(t.lastSeenAt) : '—' },
+          { label: 'Clients', value: num(t.allTime.clients) },
+          {
+            label: 'Sessions (all time)',
+            value: `${num(t.allTime.sessions)} · ${num(t.allTime.completed)} completed · ${num(t.allTime.cancelled)} cancelled`,
+          },
+          { label: 'Last session', value: t.allTime.lastSessionAt ? fmtDateTime(t.allTime.lastSessionAt) : '—' },
+          { label: 'AI reports (all time)', value: num(t.allTime.aiReports) },
+          { label: 'AI analyses (all time)', value: t.trackUsage ? num(t.allTime.aiAnalyses) : 'Usage tracking off' },
+        ]}
+      />
+      <div>
+        <div className="mb-2 text-xs font-semibold" style={{ color: 'var(--ink-muted)' }}>This month against the plan</div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <LimitBar label="Clients" use={t.thisMonth.clients} />
+          <LimitBar label="Sessions" use={t.thisMonth.sessions} />
+          <LimitBar label="AI reports" use={t.thisMonth.aiReports} />
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 const STATUS_TONE: Record<SessionRow['status'], Tone> = { SCHEDULED: 'info', ACTIVE: 'good', COMPLETED: 'neutral', CANCELLED: 'bad' };
 const STATUS_LABEL: Record<SessionRow['status'], string> = { SCHEDULED: 'Scheduled', ACTIVE: 'Active', COMPLETED: 'Completed', CANCELLED: 'Cancelled' };
 
 function AllTab() {
-  const list = useListState({ sort: 'scheduledAt', dir: 'desc', filters: { status: '', therapist: '', from: '', to: '' } });
-  const { data, loading, error, reload } = useAdminQuery<{ sessions: SessionRow[]; total: number; stats: Stats; therapists: { id: string; name: string }[] }>(
+  const list = useListState({ sort: 'scheduledAt', dir: 'desc', filters: { status: '', therapist: '', ai: '', from: '', to: '' } });
+  const { data, loading, error, reload } = useAdminQuery<{
+    sessions: SessionRow[];
+    total: number;
+    stats: Stats;
+    therapists: { id: string; name: string }[];
+    therapist: TherapistSummary | null;
+  }>(
     `/api/admin/sessions?view=all&${list.query}`,
     'load the sessions'
   );
@@ -219,6 +328,11 @@ function AllTab() {
         { header: 'Professional', value: (r) => r.therapist },
         { header: 'Client (initials)', value: (r) => r.client },
         { header: 'Risk flag', value: (r) => (r.riskFlag ? 'yes' : '') },
+        { header: 'AI report', value: (r) => (r.aiReport ? 'yes' : '') },
+        { header: 'AI analyses', value: (r) => r.aiAnalyses },
+        { header: 'Transcribed', value: (r) => (r.transcriptSegments ? 'yes' : '') },
+        { header: 'Transcript segments', value: (r) => r.transcriptSegments },
+        { header: 'Module launches', value: (r) => r.moduleLaunches },
       ]);
       toast(`Exported ${rows.length} session${rows.length === 1 ? '' : 's'}.`);
     } catch (e) {
@@ -243,6 +357,21 @@ function AllTab() {
     { key: 'therapist', header: 'Professional', render: (r) => <TherapistLink id={r.therapistId} name={r.therapist} /> },
     { key: 'client', header: 'Client', render: (r) => r.client },
     { key: 'duration', header: 'Length', sortKey: 'duration', align: 'right', render: (r) => (r.minutes == null ? '—' : fmtMinutes(r.minutes)) },
+    {
+      key: 'ai',
+      header: 'AI',
+      render: (r) =>
+        r.aiReport || r.aiAnalyses || r.transcriptSegments || r.moduleLaunches ? (
+          <span className="inline-flex flex-wrap gap-1">
+            {r.aiReport && <Badge tone="good">AI report</Badge>}
+            {r.aiAnalyses > 0 && <Badge tone="info">{`${num(r.aiAnalyses)} analys${r.aiAnalyses === 1 ? 'is' : 'es'}`}</Badge>}
+            {r.transcriptSegments > 0 && <Badge tone="neutral">Transcribed</Badge>}
+            {r.moduleLaunches > 0 && <Badge tone="neutral">{`${num(r.moduleLaunches)} module${r.moduleLaunches === 1 ? '' : 's'}`}</Badge>}
+          </span>
+        ) : (
+          <span style={{ color: 'var(--ink-muted)' }}>—</span>
+        ),
+    },
   ];
 
   const therapistOptions = [{ value: '', label: 'All professionals' }, ...(data?.therapists ?? []).map((t) => ({ value: t.id, label: t.name }))];
@@ -252,6 +381,11 @@ function AllTab() {
     <div className="space-y-4">
       {error && <ErrorBanner message={error} onRetry={reload} />}
 
+      {/* No professional picked: everyone. One picked: their details, and the figures below are theirs. */}
+      {list.filters.therapist && data?.therapist && (
+        <TherapistDetails t={data.therapist} onClear={() => list.setFilter('therapist', '')} />
+      )}
+
       {stats && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
           <StatCard label="Sessions" value={num(stats.total)} hint={rangeLabel} icon={<Video className="h-4 w-4" />} />
@@ -259,6 +393,14 @@ function AllTab() {
           <StatCard label="Cancelled" value={num(stats.cancelled)} hint={`${pct(stats.cancellationRate)} of sessions due`} icon={<XCircle className="h-4 w-4" />} />
           <StatCard label="No-shows" value={num(stats.noShow)} hint={`${pct(stats.noShowRate)} of sessions due`} icon={<AlertTriangle className="h-4 w-4" />} />
           <StatCard label="Avg length" value={stats.avgMinutes == null ? '—' : fmtMinutes(stats.avgMinutes)} hint="Completed sessions" icon={<Clock className="h-4 w-4" />} />
+        </div>
+      )}
+      {stats && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatCard label="AI reports" value={num(stats.aiReports)} hint={`For ${num(stats.completed)} completed sessions`} icon={<FileText className="h-4 w-4" />} />
+          <StatCard label="AI analyses" value={num(stats.aiAnalyses)} hint="Live copilot runs in these sessions" icon={<Brain className="h-4 w-4" />} />
+          <StatCard label="Transcribed sessions" value={num(stats.transcribedSessions)} hint={`Of ${num(stats.total)} sessions`} icon={<Mic className="h-4 w-4" />} />
+          <StatCard label="Module launches" value={num(stats.moduleLaunches)} hint={rangeLabel} icon={<Blocks className="h-4 w-4" />} />
         </div>
       )}
 
@@ -274,6 +416,16 @@ function AllTab() {
             { value: 'COMPLETED', label: 'Completed' },
             { value: 'CANCELLED', label: 'Cancelled' },
             { value: 'NO_SHOW', label: 'No-show' },
+          ]}
+        />
+        <Select
+          ariaLabel="AI report"
+          value={list.filters.ai}
+          onChange={(v) => list.setFilter('ai', v)}
+          options={[
+            { value: '', label: 'With or without AI report' },
+            { value: 'report', label: 'With AI report' },
+            { value: 'none', label: 'Without AI report' },
           ]}
         />
         <Select ariaLabel="Professional" value={list.filters.therapist} onChange={(v) => list.setFilter('therapist', v)} options={therapistOptions} className="max-w-[220px]" />

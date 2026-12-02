@@ -36,7 +36,6 @@ export default function TreasureHunt3DScene({
   shakeId,
   canInteract,
   onPlayerMove,
-  stageTheme = 'study',
   remoteMove = null,
   canMove = true,
 }: Props) {

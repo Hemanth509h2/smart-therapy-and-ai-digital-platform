@@ -7,6 +7,7 @@ import { googleAccessToken, projectId } from '@/lib/core/google';
 //   db.collection('sessions').doc(id).get() / .set(data, { merge }) / .update() / .delete()
 //   ref.collection('lobby').where('status', 'in', [...]).get()
 //   db.batch() ... .commit()
+//   db.runTransaction(async (tx) => { await tx.get(ref); tx.set(ref, data) })
 //   db.recursiveDelete(ref)
 //   FieldValue.serverTimestamp() / arrayUnion / arrayRemove / increment / delete
 //   Timestamp (read back for timestamp fields, as firebase-admin does)
@@ -394,6 +395,32 @@ export class WriteBatch {
   async commit() { await commit(this.writes); }
 }
 
+// ── Transactions ─────────────────────────────────────────────────────────────
+
+/** Reads inside a transaction see one consistent state; writes are buffered and sent with the commit. */
+export class Transaction {
+  readonly writes: Value[] = [];
+  constructor(private readonly id: string) {}
+  async get(ref: DocumentReference): Promise<DocumentSnapshot> {
+    // batchGet, as firebase-admin reads in a transaction (a GET with a
+    // transaction parameter hangs on the emulator). One result per document:
+    // { found: Document } or { missing: name }.
+    const results = await request<{ found?: any; missing?: string }[]>(
+      'POST',
+      resourceUrl(databaseName(), 'batchGet'),
+      { documents: [ref.name], transaction: this.id },
+    );
+    const found = results.find((r) => r.found)?.found;
+    return found ? snapshotOf(ref, found) : new DocumentSnapshot(ref, null);
+  }
+  set(ref: DocumentReference, data: DocumentData, options?: SetOptions) { this.writes.push(setWrite(ref, data, options)); return this; }
+  update(ref: DocumentReference, data: DocumentData) { this.writes.push(updateWrite(ref, data)); return this; }
+  delete(ref: DocumentReference) { this.writes.push({ delete: ref.name }); return this; }
+}
+
+// Attempts in total, as firebase-admin's default (maxAttempts: 5).
+const TRANSACTION_ATTEMPTS = 5;
+
 // ── Recursive delete ─────────────────────────────────────────────────────────
 
 async function subcollections(docName: string): Promise<string[]> {
@@ -446,6 +473,40 @@ export class Firestore {
   collection(path: string) { return new CollectionReference(path); }
   doc(path: string) { return new DocumentReference(path); }
   batch() { return new WriteBatch(); }
+
+  /**
+   * Runs `fn` in a read-write transaction and commits its writes. When another
+   * writer touched what it read, Firestore aborts the commit (ABORTED) and
+   * `fn` runs again, as in firebase-admin. `fn` may therefore run more than
+   * once: it must not have side effects other than through `tx`.
+   */
+  async runTransaction<T>(fn: (tx: Transaction) => Promise<T>): Promise<T> {
+    const name = databaseName();
+    let retryOf: string | undefined;
+    for (let attempt = 1; ; attempt++) {
+      const { transaction } = await request<{ transaction: string }>(
+        'POST',
+        resourceUrl(name, 'beginTransaction'),
+        retryOf ? { options: { readWrite: { retryTransaction: retryOf } } } : {},
+      );
+      const tx = new Transaction(transaction);
+      let result: T;
+      try {
+        result = await fn(tx);
+      } catch (e) {
+        // Release the transaction's locks; the error is what the caller sees.
+        await request('POST', resourceUrl(name, 'rollback'), { transaction }).catch(() => {});
+        throw e;
+      }
+      try {
+        await request('POST', resourceUrl(name, 'commit'), { writes: tx.writes, transaction });
+        return result;
+      } catch (e: any) {
+        if (e?.code !== 10 || attempt >= TRANSACTION_ATTEMPTS) throw e;
+        retryOf = transaction;
+      }
+    }
+  }
 
   /** Deletes a document (or every document of a collection) with all its subcollections. */
   async recursiveDelete(ref: DocumentReference | CollectionReference) {

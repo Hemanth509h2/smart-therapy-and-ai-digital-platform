@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Download, Pencil, Plus, Power, PowerOff, TicketPercent, Trash2 } from 'lucide-react';
 import {
   AdminPage, Badge, Btn, Checkbox, ConfirmDialog, DataTable, EmptyState, ErrorBanner, Field, Input, Modal, Select,

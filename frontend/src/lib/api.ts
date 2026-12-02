@@ -15,6 +15,11 @@ export const PLAN_REQUIRED_EVENT = 'staad:plan-required';
  *  profile. AuthProvider reloads the profile in response. */
 export const PROFILE_MISMATCH_EVENT = 'staad:profile-mismatch';
 
+/** Fired on window when the backend says this email-and-password sign-in
+ *  hasn't entered its emailed code yet (401 OTP_REQUIRED). AuthProvider sends
+ *  the user to /auth to enter it. */
+export const OTP_REQUIRED_EVENT = 'staad:otp-required';
+
 // The backend answers therapist actions with 402 + code PLAN_REQUIRED when
 // there is no active plan, and 403 + PROFILE_MISMATCH when the page sent
 // another profile's id. Announce them so the app can react, whichever page
@@ -29,6 +34,8 @@ function announce(res: Response) {
         window.dispatchEvent(new CustomEvent(PLAN_REQUIRED_EVENT, { detail: body.error }));
       } else if (body?.code === 'PROFILE_MISMATCH') {
         window.dispatchEvent(new CustomEvent(PROFILE_MISMATCH_EVENT));
+      } else if (body?.code === 'OTP_REQUIRED') {
+        window.dispatchEvent(new CustomEvent(OTP_REQUIRED_EVENT));
       }
     })
     .catch(() => {});
@@ -68,7 +75,7 @@ async function request(input: RequestInfo | URL, init?: RequestInit) {
     // Any write may change what a cached read returned — drop them all.
     if (method !== 'GET' && method !== 'HEAD') apiCache.clear();
     const res = await fetch(`${API_URL}${input}`, { ...init, headers });
-    if (res.status === 402 || res.status === 403) announce(res);
+    if (res.status === 402 || res.status === 403 || (res.status === 401 && !input.startsWith('/api/auth/otp/'))) announce(res);
     return res;
   }
   return fetch(input, init);

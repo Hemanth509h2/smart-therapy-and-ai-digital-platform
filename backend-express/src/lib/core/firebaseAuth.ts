@@ -188,6 +188,7 @@ export interface FirebaseAuth {
   updateUser(uid: string, props: { email?: string; password?: string; displayName?: string; emailVerified?: boolean; disabled?: boolean }): Promise<UserRecord>;
   deleteUser(uid: string): Promise<void>;
   setCustomUserClaims(uid: string, claims: Record<string, unknown> | null): Promise<void>;
+  revokeRefreshTokens(uid: string): Promise<void>;
   generatePasswordResetLink(email: string, actionCodeSettings?: { url: string; handleCodeInApp?: boolean }): Promise<string>;
 }
 
@@ -230,6 +231,14 @@ export const firebaseAuth: FirebaseAuth = {
 
   async setCustomUserClaims(uid, claims) {
     await call('accounts:update', { localId: uid, customAttributes: JSON.stringify(claims ?? {}) });
+  },
+
+  async revokeRefreshTokens(uid) {
+    // As firebase-admin does: refresh tokens issued before `validSince` (in
+    // seconds) stop working. An unknown uid is reported like firebase-admin
+    // (auth/user-not-found), which the API itself would not do.
+    await lookup({ localId: [uid] });
+    await call('accounts:update', { localId: uid, validSince: String(Math.floor(Date.now() / 1000)) });
   },
 
   async generatePasswordResetLink(email, actionCodeSettings) {

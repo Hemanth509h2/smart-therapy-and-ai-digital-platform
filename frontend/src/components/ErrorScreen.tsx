@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Btn } from '@/components/staad/parts';
 import { IconArrowRightXs } from '@/components/staad/icons';

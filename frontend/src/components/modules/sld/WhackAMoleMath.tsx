@@ -36,9 +36,6 @@ interface WamHit {
   wrongCount: number
 }
 
-interface HoleState {
-  flash: 'correct' | 'wrong' | null
-}
 
 /* ---------------------------------------------------------------------------
    Art assets. The delivered folder name contains spaces, so every path segment
@@ -52,12 +49,12 @@ const A = (f: string) =>
 /* Standalone green-rimmed burrow, transparent PNG. Painted twice per cell: once
    whole as the hole, once clipped to its lower half as the NEAR rim in front of
    the mole, which is what makes the mole read as being *inside* the hole. */
-const WAM_HOLE = A('ChatGPT Image Sep 3, 2026, 11_11_36 PM.png')
+const WAM_HOLE = A('ChatGPT Image Sep 3, 2026, 11_11_36 PM.webp')
 
 /* 3x2 sheet of six cheerful moles (512px cells). Cropped to the top 380px of a
    cell — head, belly and paws, with the sheet's own flat rim left behind, so
    the sprite can rise out of WAM_HOLE instead of carrying a second rim. */
-const WAM_MOLE_SHEET = A('ChatGPT Image Sep 4, 2026, 01_21_07 PM.png')
+const WAM_MOLE_SHEET = A('ChatGPT Image Sep 4, 2026, 01_21_07 PM.webp')
 const WAM_MOLE_COLS = 3
 const WAM_MOLE_ROWS = 2
 const WAM_MOLE_CELL = 512
@@ -88,7 +85,7 @@ const WAM_MOLE_HEADROOM = 8
    replace the whole cell for the 400ms flash and the rim will not jump. Frame
    widths (458px) differ from WAM_HOLE's rim (1122/1254), hence the 106.2%
    width and -3.1% left below — that scales rim to rim. */
-const WAM_HIT_SHEET = A('ChatGPT Image Sep 4, 2026, 01_20_56 PM (1).png')
+const WAM_HIT_SHEET = A('ChatGPT Image Sep 4, 2026, 01_20_56 PM (1).webp')
 const WAM_HIT_FRAMES = 4
 const WAM_HIT_W = 543
 const WAM_HIT_H = 724
@@ -115,7 +112,7 @@ const WAM_SFX = A('whack_hit_sfx_v2.wav')
 
 /* The illustrated meadow the mockup sets the board in — rolling hills, bushes,
    daisies and rocks. Painted as a cover background behind the playfield. */
-const WAM_SCENE = `/assets/modules/Background/${encodeURIComponent('whack a mole_.png')}`
+const WAM_SCENE = `/assets/modules/Background/${encodeURIComponent('whack a mole_.webp')}`
 
 /* ---------------------------------------------------------------------------
    Palette. The stage canvas is WHITE, so every label here is dark ink on a pale
@@ -501,7 +498,6 @@ export default function WhackAMoleMath({ sessionId, role, isLocked }: WhackAMole
   const gameRef = useRef({ question, moles, isPlaying, operation, difficulty, speed, score, streak, wrongCount, answerHoleIndex })
   gameRef.current = { question, moles, isPlaying, operation, difficulty, speed, score, streak, wrongCount, answerHoleIndex }
   const reactIdRef = useRef(0)
-  const firestoreReady = useRef(true)
   const hitPrimedRef = useRef(false)
   const answeredRef = useRef<{ key: string; at: number } | null>(null)
   const lastHitIdRef = useRef<string | null>(null)

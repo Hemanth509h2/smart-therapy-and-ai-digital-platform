@@ -7,7 +7,7 @@
 // starts when Cashfree reports the order PAID (lib/billing/cashfree.ts).
 import { randomUUID } from 'crypto';
 import type { Plan, Prisma } from '.prisma/app-client';
-import { applyCoupon } from '@/lib/billing/coupons';
+import { applyCoupon, lockAndRecheckCoupon } from '@/lib/billing/coupons';
 import { activatePlan } from '@/lib/billing/subscriptions';
 
 export interface Priced {
@@ -24,6 +24,8 @@ export async function pricePurchase(opts: {
   therapistId: string;
   couponCode?: unknown;
   excludeRequestId?: string;
+  /** verifiedEmailOf(auth) when the therapist is the caller (email-bound coupons). */
+  verifiedEmail?: string | null;
 }): Promise<{ ok: true; priced: Priced } | { ok: false; error: string }> {
   const subtotal = opts.plan.priceMonthly * opts.months;
   if (!opts.couponCode || !String(opts.couponCode).trim()) {
@@ -56,7 +58,9 @@ export async function closeOpenRequests(tx: Prisma.TransactionClient, therapistI
 /**
  * Starts a plan that costs nothing (a free plan, or a coupon covering the
  * whole order) without Cashfree. A coupon use is recorded as a PAID ₹0
- * Payment so it counts toward the coupon's limits. Run inside a transaction.
+ * Payment so it counts toward the coupon's limits. Run inside a transaction:
+ * the coupon's limits are re-checked there under a row lock, so parallel ₹0
+ * checkouts can't both take its last use (throws a 409 PublicError instead).
  */
 export async function activateFreePurchase(
   tx: Prisma.TransactionClient,
@@ -70,6 +74,12 @@ export async function activateFreePurchase(
     requestId?: string;
   }
 ) {
+  // Pricing checked the coupon's uses outside this transaction; check again
+  // under the lock before recording this use.
+  if (opts.priced.coupon) {
+    await lockAndRecheckCoupon(tx, opts.priced.coupon.couponId, opts.therapistId, opts.requestId);
+  }
+
   const subscriptionId = randomUUID();
   const { subscription, grantedModules } = await activatePlan(tx, {
     therapistId: opts.therapistId,

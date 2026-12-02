@@ -8,9 +8,7 @@ import React, { useState } from 'react';
 import { Check, Eye, EyeOff, TriangleAlert } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-
-/** Same minimum as the sign-up form on /auth. */
-export const MIN_PASSWORD = 8;
+import { passwordPolicyError, passwordRules, MAX_PASSWORD, type PasswordContext } from '@/lib/passwordPolicy';
 
 // White text on the sage button: #835C3A (light) is 5.9:1; dark mode's sage is
 // too light for white text, so it gets a deeper shade (also 5.9:1).
@@ -20,9 +18,10 @@ export const PRIMARY_BTN =
 const FIELD_STYLE: React.CSSProperties = { background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' };
 const FIELD_CLASS = 'h-11 rounded-xl border text-[15px] focus-visible:ring-[var(--sage)]/40';
 
-/** Whether the pair is ready to submit. */
-export function passwordProblem(password: string, confirm: string): string | null {
-  if (password.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters.`;
+/** Whether the pair is ready to submit (lib/passwordPolicy.ts has the rules). */
+export function passwordProblem(password: string, confirm: string, ctx: PasswordContext = {}): string | null {
+  const weak = passwordPolicyError(password, ctx);
+  if (weak) return weak;
   if (password !== confirm) return "The two passwords don't match.";
   return null;
 }
@@ -34,8 +33,11 @@ export function NewPasswordFields({
   onPassword,
   onConfirm,
   autoFocus,
+  context,
 }: {
   idPrefix: string;
+  /** The account's email and name, so the password can't contain them. */
+  context?: PasswordContext;
   password: string;
   confirm: string;
   onPassword: (v: string) => void;
@@ -61,6 +63,7 @@ export function NewPasswordFields({
             onChange={(e) => onPassword(e.target.value)}
             required
             autoFocus={autoFocus}
+            maxLength={MAX_PASSWORD}
             aria-describedby={rulesId}
             className={`${FIELD_CLASS} pr-11`}
             style={FIELD_STYLE}
@@ -89,17 +92,38 @@ export function NewPasswordFields({
           value={confirm}
           onChange={(e) => onConfirm(e.target.value)}
           required
+          maxLength={MAX_PASSWORD}
           aria-describedby={rulesId}
           className={FIELD_CLASS}
           style={FIELD_STYLE}
         />
       </div>
 
-      <ul id={rulesId} className="space-y-1.5 text-[13px]" aria-live="polite">
-        <Rule ok={password.length >= MIN_PASSWORD}>At least {MIN_PASSWORD} characters</Rule>
-        <Rule ok={confirm.length > 0 && password === confirm}>Both passwords match</Rule>
-      </ul>
+      <PasswordChecklist id={rulesId} password={password} context={context} confirm={confirm} />
     </div>
+  );
+}
+
+/** Live list of the password rules, ticked as each one is met. */
+export function PasswordChecklist({
+  id,
+  password,
+  context,
+  confirm,
+}: {
+  id: string;
+  password: string;
+  context?: PasswordContext;
+  /** Pass the confirm field's value to add a "Both passwords match" line. */
+  confirm?: string;
+}) {
+  return (
+    <ul id={id} className="space-y-1.5 text-[13px]" aria-live="polite">
+      {passwordRules(password, context).map((r) => (
+        <Rule key={r.id} ok={r.ok}>{r.label}</Rule>
+      ))}
+      {confirm !== undefined && <Rule ok={confirm.length > 0 && password === confirm}>Both passwords match</Rule>}
+    </ul>
   );
 }
 

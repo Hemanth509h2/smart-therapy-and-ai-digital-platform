@@ -9,9 +9,24 @@ import { apiErrorMessage, networkErrorMessage } from '@/lib/apiError';
 // The server refused the video token (the message says why).
 class TokenError extends Error {}
 import { toast } from '@/components/practice/ui';
-import { DeviceConsentScreen, useDeviceChoice } from '@/components/session/DeviceConsent';
+import { useDeviceChoice } from '@/components/session/DeviceConsent';
+import {
+  DeviceIssueNotice,
+  DeviceIssuesCtx,
+  useDeviceIssueState,
+} from '@/components/session/mediaDevices';
 import '@livekit/components-styles'
-import { Room, RoomEvent, Track, VideoPresets, type LocalTrackPublication, type RoomOptions } from 'livekit-client'
+import {
+  ConnectionState,
+  DisconnectReason,
+  MediaDeviceFailure,
+  Room,
+  RoomEvent,
+  Track,
+  VideoPresets,
+  type LocalTrackPublication,
+  type RoomOptions,
+} from 'livekit-client'
 import { useEffect, useRef, useState, useMemo, useCallback, createContext, useContext } from 'react'
 
 // Video quality policy (see Smart_Therapy_Video_Quality_Report):
@@ -73,7 +88,7 @@ interface StaadVideoProps {
   targetLang?: string
   /** Shown to a client while the therapist hasn't joined yet. */
   waitingScreen?: React.ReactNode
-  /** The other participant's name, for the "Before you join" device step. */
+  /** The other participant's name. No longer shown (the "Before you join" step was removed). */
   peerName?: string
   children: React.ReactNode
 }
@@ -94,20 +109,32 @@ export default function StaadVideo({
   sourceLang,
   targetLang,
   waitingScreen,
-  peerName,
   children,
 }: StaadVideoProps) {
-  // Camera and microphone are only used once the participant has chosen on the
-  // "Before you join" step (see DeviceConsent.tsx). Until then the room is not
-  // connected and no device is touched.
+  // Everyone joins with camera and microphone on (DeviceConsent.tsx).
   const { choice: devices } = useDeviceChoice()
   const [token, setToken] = useState<string>('')
   const [error, setError] = useState('')
   // Client only: the backend withholds the token until the therapist is in the room.
   const [waiting, setWaiting] = useState(false)
 
+  // Bumped by "Try again" (token error) and "Rejoin" (lost connection) to
+  // fetch a fresh token.
+  const [attempt, setAttempt] = useState(0)
+  // Bumped each time a token arrives: the LiveKitRoom key, so a rejoin
+  // reconnects even if the server happened to return an identical token.
+  const [roomKey, setRoomKey] = useState(0)
+
   const room = useMemo(() => new Room(ROOM_OPTIONS), [])
-  const [connected, setConnected] = useState(false)
+
+  // Connection health. 'reconnecting' = LiveKit is retrying on its own;
+  // 'lost' = it gave up (or never connected) and the user must rejoin.
+  const [conn, setConn] = useState<'idle' | 'connected' | 'reconnecting' | 'lost'>('idle')
+  const [lostReason, setLostReason] = useState<DisconnectReason | undefined>()
+  const [online, setOnline] = useState(true)
+
+  // Camera / microphone failures (see components/session/mediaDevices.tsx).
+  const deviceIssues = useDeviceIssueState()
 
   // Verify the actual capture each time the camera is (re)published.
   useEffect(() => {
@@ -163,11 +190,14 @@ export default function StaadVideo({
             // Therapist hasn't joined yet — ask again shortly.
             isWaiting = true
             setWaiting(true)
+            // A rejoin while the therapist is away goes back to waiting.
+            setToken('')
             schedule(3000)
           } else if (d.token) {
             done = true
             setWaiting(false)
             setToken(d.token)
+            setRoomKey((k) => k + 1)
           } else setError("We couldn't join the video call. Please leave and rejoin the session.")
         })
         .catch((e) => {
@@ -192,33 +222,116 @@ export default function StaadVideo({
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
     }
-  }, [sessionId, userName, role])
+  }, [sessionId, userName, role, attempt])
 
   const disconnect = useCallback(() => {
     room.disconnect()
   }, [room])
 
+  // Track LiveKit's own reconnect cycle and the browser's online state.
   useEffect(() => {
-    if (error) toast(error, 'error')
-  }, [error])
+    const onReconnecting = () => setConn('reconnecting')
+    const onConnected = () => {
+      setConn('connected')
+      setLostReason(undefined)
+    }
+    const onDisconnected = (reason?: DisconnectReason) => {
+      // Leaving on purpose (End call, unmount on rejoin), the therapist ending
+      // the session or removing a guest: other parts of the page handle those.
+      if (
+        reason === DisconnectReason.CLIENT_INITIATED ||
+        reason === DisconnectReason.ROOM_DELETED ||
+        reason === DisconnectReason.PARTICIPANT_REMOVED
+      ) {
+        setConn('idle')
+        return
+      }
+      setLostReason(reason)
+      setConn('lost')
+    }
+    room
+      .on(RoomEvent.Reconnecting, onReconnecting)
+      .on(RoomEvent.SignalReconnecting, onReconnecting)
+      .on(RoomEvent.Reconnected, onConnected)
+      .on(RoomEvent.Connected, onConnected)
+      .on(RoomEvent.Disconnected, onDisconnected)
+    return () => {
+      room
+        .off(RoomEvent.Reconnecting, onReconnecting)
+        .off(RoomEvent.SignalReconnecting, onReconnecting)
+        .off(RoomEvent.Reconnected, onConnected)
+        .off(RoomEvent.Connected, onConnected)
+        .off(RoomEvent.Disconnected, onDisconnected)
+    }
+  }, [room])
 
-  // The browser refused a device (blocked permission, no camera, in use by
-  // another app). The call carries on without it; the controls can retry.
-  const handleMediaDeviceFailure = useCallback((failure?: unknown) => {
-    console.warn('[video] media device failure:', failure)
-    toast("We couldn't use your camera or microphone. Check your browser's permission and try again from the call controls.", 'warning')
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine)
+    update()
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
   }, [])
 
-  const handleConnected = useCallback(() => setConnected(true), [])
-  const handleDisconnected = useCallback(() => setConnected(false), [])
+  // A device that publishes again is working: drop its warning.
+  const { clear: clearDeviceIssue, report: reportDeviceIssue } = deviceIssues
+  useEffect(() => {
+    const onPublished = (pub: LocalTrackPublication) => {
+      if (pub.source === Track.Source.Microphone) clearDeviceIssue('mic')
+      else if (pub.source === Track.Source.Camera) clearDeviceIssue('camera')
+    }
+    room.on(RoomEvent.LocalTrackPublished, onPublished)
+    return () => {
+      room.off(RoomEvent.LocalTrackPublished, onPublished)
+    }
+  }, [room, clearDeviceIssue])
+
+  // The browser refused a device (blocked permission, no device, in use by
+  // another app). The call carries on without it; the notice explains the
+  // fix and the mic/camera buttons keep a warning badge until it works.
+  const handleMediaDeviceFailure = useCallback((failure?: MediaDeviceFailure, kind?: MediaDeviceKind) => {
+    console.warn('[video] media device failure:', failure, kind)
+    const f = failure ?? MediaDeviceFailure.Other
+    if (kind === 'audioinput') reportDeviceIssue('mic', f)
+    else if (kind === 'videoinput') reportDeviceIssue('camera', f)
+    else toast("We couldn't use your camera or microphone. Check your browser's permission and try again from the call controls.", 'warning')
+  }, [reportDeviceIssue])
+
+  // LiveKitRoom reports both connect failures and failed initial publishes
+  // here. Only a failure to connect leaves the room disconnected.
+  const handleRoomError = useCallback((e: Error) => {
+    console.warn('[video] room error:', e)
+    if (room.state === ConnectionState.Disconnected) {
+      setLostReason(undefined)
+      setConn('lost')
+    }
+  }, [room])
+
+  const retry = useCallback(() => {
+    setError('')
+    // Show "Reconnecting…" (not the lost panel) while a fresh token is fetched.
+    setConn((c) => (c === 'lost' ? 'reconnecting' : c))
+    setAttempt((a) => a + 1)
+  }, [])
+
+  const roomValue = useMemo(() => ({ disconnect, room }), [disconnect, room])
 
   if (error) return (
-    <div className="h-full flex items-center justify-center" style={{ color: 'var(--ink-muted)', fontSize: 13 }}>
-      Video unavailable
+    <div role="alert" className="h-full flex flex-col items-center justify-center gap-3 px-6 text-center" style={{ minHeight: '60vh' }}>
+      <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--ink)' }}>Video unavailable</div>
+      <p style={{ margin: 0, maxWidth: 420, fontSize: 14, lineHeight: 1.55, color: 'var(--ink)' }}>{error}</p>
+      <button
+        type="button"
+        onClick={retry}
+        style={{ marginTop: 4, padding: '9px 20px', borderRadius: 12, border: 'none', background: 'var(--sage)', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+      >
+        Try again
+      </button>
     </div>
   )
-
-  if (!devices) return <DeviceConsentScreen peerName={peerName} />
 
   if (!token && waiting && waitingScreen) return <>{waitingScreen}</>
 
@@ -236,26 +349,126 @@ export default function StaadVideo({
   )
 
   return (
-    <RoomCtx.Provider value={{ disconnect, room }}>
-      <LiveKitRoom
-        key={token}
-        room={room}
-        serverUrl={process.env.NEXT_PUBLIC_LIVEKIT_URL}
-        token={token}
-        connect={true}
-        // Exactly what the participant chose on the "Before you join" step.
-        // LiveKit applies these once, when the room connects; after that the
-        // call controls turn devices on and off.
-        video={devices.camera}
-        audio={devices.mic}
-        onMediaDeviceFailure={handleMediaDeviceFailure}
-        onConnected={handleConnected}
-        onDisconnected={handleDisconnected}
-        style={{ width: '100%', height: '100%' }}
-      >
-        <RoomAudioRenderer />
-        {children}
-      </LiveKitRoom>
+    <RoomCtx.Provider value={roomValue}>
+      <DeviceIssuesCtx.Provider value={deviceIssues}>
+        <LiveKitRoom
+          key={roomKey}
+          room={room}
+          serverUrl={process.env.NEXT_PUBLIC_LIVEKIT_URL}
+          token={token}
+          connect={true}
+          // Join with camera and microphone on. LiveKit applies these once, when
+          // the room connects; after that the call controls turn devices on and off.
+          video={devices.camera}
+          audio={devices.mic}
+          onMediaDeviceFailure={handleMediaDeviceFailure}
+          onError={handleRoomError}
+          style={{ width: '100%', height: '100%' }}
+        >
+          <RoomAudioRenderer />
+          {children}
+          <DeviceIssueNotice open={deviceIssues.noticeOpen} onClose={deviceIssues.closeNotice} />
+          {conn === 'lost' ? (
+            <ConnectionLostPanel reason={lostReason} online={online} onRejoin={retry} />
+          ) : (conn === 'reconnecting' || (!online && conn === 'connected')) ? (
+            <ReconnectingBanner offline={!online} />
+          ) : null}
+        </LiveKitRoom>
+      </DeviceIssuesCtx.Provider>
     </RoomCtx.Provider>
+  )
+}
+
+function ReconnectingBanner({ offline }: { offline: boolean }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      style={{
+        position: 'fixed',
+        top: 16,
+        left: '50%',
+        transform: 'translateX(-50%)',
+        zIndex: 96,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 10,
+        padding: '9px 16px',
+        borderRadius: 999,
+        background: '#2b2f33',
+        color: '#fff',
+        fontSize: 13.5,
+        fontWeight: 600,
+        boxShadow: '0 10px 28px rgba(0,0,0,0.25)',
+        maxWidth: 'calc(100vw - 32px)',
+      }}
+    >
+      <span
+        aria-hidden
+        className="h-3.5 w-3.5 motion-safe:animate-spin rounded-full border-2"
+        style={{ borderColor: 'rgba(255,255,255,0.35)', borderTopColor: '#fff', flexShrink: 0 }}
+      />
+      {offline ? "You're offline. Reconnecting when your internet is back…" : 'Reconnecting…'}
+    </div>
+  )
+}
+
+function ConnectionLostPanel({
+  reason,
+  online,
+  onRejoin,
+}: {
+  reason?: DisconnectReason
+  online: boolean
+  onRejoin: () => void
+}) {
+  const message =
+    reason === DisconnectReason.DUPLICATE_IDENTITY
+      ? 'You joined this session from another tab or device, so this one was disconnected.'
+      : !online
+        ? "You're offline. Check your internet connection, then rejoin."
+        : 'Your connection to the video call dropped and could not be restored.'
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 105,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 16,
+        background: 'rgba(10,16,14,0.55)',
+      }}
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="conn-lost-title"
+        aria-describedby="conn-lost-desc"
+        style={{
+          width: 'min(380px, 100%)',
+          padding: '22px 24px',
+          borderRadius: 18,
+          background: '#fff',
+          color: '#2b2f33',
+          textAlign: 'center',
+          boxShadow: '0 18px 44px rgba(0,0,0,0.3)',
+        }}
+      >
+        <h2 id="conn-lost-title" style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Connection lost</h2>
+        <p id="conn-lost-desc" style={{ margin: '8px 0 18px', fontSize: 14, lineHeight: 1.55, color: '#4a5056' }}>
+          {message}
+        </p>
+        <button
+          type="button"
+          autoFocus
+          onClick={onRejoin}
+          style={{ width: '100%', padding: '11px 16px', borderRadius: 12, border: 'none', background: '#237a49', color: '#fff', fontSize: 14.5, fontWeight: 600, cursor: 'pointer' }}
+        >
+          Rejoin
+        </button>
+      </div>
+    </div>
   )
 }

@@ -10,10 +10,16 @@ import { callAIService } from '@/lib/ai-service';
 import { appendCopilotEvent, checkAIConsent, getSessionActivity, getSessionTranscript } from '@/lib/sessions/transcript-store';
 import { getSetting } from '@/lib/core/settings';
 import { errorResponse, logError, notYourProfile } from '@/lib/http/apiError';
-import { adminDb } from '@/lib/core/firebaseAdmin';
+import { clinicalRef } from '@/lib/sessions/clinical';
 import { handle, send } from '@/lib/http/reply';
 
 export const router = Router();
+
+// "Asha K. Rao" -> "Asha". Everything after the first word is dropped before
+// the name leaves for the third-party LLM.
+function firstNameOnly(name: string | null | undefined): string {
+  return (name ?? '').trim().split(/\s+/)[0] || 'Unknown'
+}
 
 // ---- /api/ai-insight -----------------------------------------------------------
 
@@ -70,11 +76,12 @@ router.post('/ai-insight', handle(async (req, res) => {
     }
 
     // name/age/conditions are the owning therapist's descriptive input for the
-    // prompt only — not identity.
+    // prompt only — not identity. First name only: the model doesn't need the
+    // client's full name (same as the session report).
     const age = Number(clientProfile.age ?? 0)
     const sessionNumber = Number(clientProfile.sessionNumber ?? 1)
     const client = {
-      name: optStr(clientProfile.name, "The client's name", 120) ?? 'Unknown',
+      name: firstNameOnly(optStr(clientProfile.name, "The client's name", 120)),
       age: Number.isFinite(age) && age >= 0 && age <= 130 ? age : 0,
       conditions: Array.isArray(clientProfile.conditions)
         ? strList(clientProfile.conditions.map(String), "The client's conditions", 30, 100) ?? []
@@ -132,8 +139,10 @@ router.post('/ai-insight', handle(async (req, res) => {
       })),
     })
 
-    const db = adminDb()
-    await db.collection('sessions').doc(sessionId).set(
+    // Professional-only: the insight carries the risk level and detail, so it
+    // goes in the clinical subdocument only the therapist may read, never on
+    // the session doc the client can read.
+    await clinicalRef(sessionId).set(
       {
         aiInsight: insight,
         aiInsightGeneratedAt: new Date().toISOString(),

@@ -4,7 +4,7 @@ import { appDb } from '@/lib/core/db';
 import { mailConfigured } from '@/lib/core/mail';
 import { errorResponse, logError } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
-import { hit, limitByIp } from '@/lib/http/rateLimit';
+import { hitShared, limitByIp } from '@/lib/http/rateLimit';
 import { emailBaseUrl } from '@/lib/email/format';
 import { isEmailAddress, sendServiceEmail } from '@/lib/email/notify';
 import { passwordResetEmail } from '@/lib/email/templates';
@@ -40,7 +40,7 @@ router.post('/auth/password-reset', ipLimit, handle(async (req, res) => {
     }
     const ok = { ok: true };
     // Quietly stop repeat requests for one address (the answer stays the same).
-    if (hit(PER_EMAIL, raw).limited) return res.json(ok);
+    if ((await hitShared(PER_EMAIL, raw)).limited) return res.json(ok);
 
     const auth = adminAuth();
     const user = await auth.getUserByEmail(raw).catch((e: any) => {

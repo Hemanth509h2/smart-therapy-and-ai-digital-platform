@@ -1,41 +1,46 @@
 # =============================================================================
-# STAAD - run the website, backend API and AI service with Docker Compose
+# STAAD - run all four servers with Docker Compose
 # =============================================================================
+#
+#   frontend   the website (Next.js)                       port 3000
+#   backend    the API, /api/...  (Express + Prisma)       port 4000
+#   ai         speech-to-text relay and AI (Python)        port 4100
+#   n8n        workflow automation (WhatsApp, reminders)   port 5678
+#   cron       tiny scheduler for the backend's two daily jobs (no port)
 #
 # Before the first start:
 #   1. Copy .env.example to .env in backend-express/, frontend/ and ai/ and fill
-#      them in.
-#   2. Optional: copy .env.example to .env next to this file and set the public
-#      addresses. Without it everything runs on localhost.
+#      them in. frontend/.env may only hold NEXT_PUBLIC_* values.
+#   2. Copy .env.example to .env next to this file. Set CRON_SECRET (the same
+#      value as in backend-express/.env) so the daily jobs run, and on a server
+#      the public addresses and BIND_ADDRESS.
 #
 # Start everything (builds the images the first time):
 #   docker compose up -d --build
+# After a build, clear the leftovers (old layers and the build cache):
+#   docker image prune -f && docker builder prune -f
 #
-# Watch the logs:
-#   docker compose logs -f
-#   docker compose logs -f backend        (one service only)
+# Watch the logs:                docker compose logs -f
+#   one service only:            docker compose logs -f backend
+# Running, healthy, memory:      docker compose ps     and     docker stats --no-stream
+# Update after a git pull:       docker compose up -d --build
+# Stop everything:               docker compose down
 #
-# See which services are running and healthy:
-#   docker compose ps
+# Memory: every image is built to use little RAM (see each Dockerfile) and
+# each container has a cap (mem_limit). Node's heap (NODE_MAX_OLD_SPACE_MB)
+# is kept about 128 MB under the cap. If a container is stopped for running
+# out of memory ("OOMKilled": true in `docker inspect <container>`), raise
+# both values for it below. All five together are capped at about 2 GB.
 #
-# Update after a git pull:
-#   docker compose up -d --build
-#
-# Stop everything:
-#   docker compose down
-#
-# Where each part is reachable (defaults):
-#   http://localhost:3000     website            (frontend)
-#   http://localhost:4000     API, /api/...      (backend)
-#   http://localhost:4100     speech-to-text and AI (ai)
-#
-# The containers talk to each other by service name (http://ai:4100, ...).
+# The containers talk to each other by service name (http://backend:4000, ...).
 # Inside a container, "localhost" means that container itself.
 #
 # There is no HTTPS here. On a public server, put a reverse proxy with HTTPS
-# in front of the three ports and set WEBSITE_URL, API_URL and AI_URL in .env
-# to the https:// addresses. Browsers only allow the camera and microphone on
-# https:// pages or on localhost.
+# in front of the ports, set BIND_ADDRESS=127.0.0.1 in .env so the ports are
+# reachable only through that proxy, and set WEBSITE_URL, API_URL, AI_URL and
+# N8N_URL to the https:// addresses. Browsers only allow the camera and
+# microphone on https:// pages or on localhost. Ports published by Docker
+# bypass ufw. See DOCKER_REPORT.md, "Production requirements".
 # =============================================================================
 
 
@@ -56,7 +61,9 @@ services:
   backend:
     build: ./backend-express
     ports:
-      - "4000:4000"
+      # BIND_ADDRESS (.env): 0.0.0.0 = every network, 127.0.0.1 = this
+      # machine only (use that behind a reverse proxy on the same host).
+      - "${BIND_ADDRESS:-0.0.0.0}:4000:4000"
     volumes:
       # Your settings, read-only. src/server.ts (dotenv) loads this file on start.
       - ./backend-express/.env:/app/.env:ro
@@ -69,6 +76,8 @@ services:
       # The backend reaches the AI service by its service name: AI insights,
       # session reports and the admin health check.
       STT_RELAY_URL: http://ai:4100
+      NODE_MAX_OLD_SPACE_MB: "384"
+    mem_limit: 512m
     depends_on:
       - ai
     restart: unless-stopped
@@ -88,7 +97,14 @@ services:
         NEXT_PUBLIC_API_URL: ${API_URL:-http://localhost:4000}
         NEXT_PUBLIC_STT_RELAY_URL: ${AI_URL:-http://localhost:4100}
     ports:
-      - "3000:3000"
+      - "${BIND_ADDRESS:-0.0.0.0}:3000:3000"
+    environment:
+      # Server-only secret for /server-stats (Admin > Usage host stats), the
+      # same value as SERVER_STATS_SECRET in backend-express/.env. Given to the
+      # running container, never built into the image.
+      SERVER_STATS_SECRET: ${SERVER_STATS_SECRET:-}
+      NODE_MAX_OLD_SPACE_MB: "320"
+    mem_limit: 448m
     depends_on:
       - backend
       - ai
@@ -102,7 +118,7 @@ services:
   ai:
     build: ./ai
     ports:
-      - "4100:4100"
+      - "${BIND_ADDRESS:-0.0.0.0}:4100:4100"
     # Your settings from ai/.env become environment variables.
     env_file: ./ai/.env
     environment:
@@ -110,5 +126,99 @@ services:
       NODE_ENV: production
       # Only the website may open speech-to-text connections.
       ALLOWED_ORIGINS: ${WEBSITE_URL:-http://localhost:3000}
+      WEB_CONCURRENCY: "1"
+    mem_limit: 384m
     restart: unless-stopped
     logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # n8n: the four STAAD workflows (daily doctor schedule, session reminders,
+  # session link, doctor WhatsApp chatbot). See n8n/README.md.
+  # On the first start the workflows are imported with the backend address
+  # below. Then open http://localhost:5678, create the owner account at once,
+  # add the credentials (x-api-key = AUTOMATION_API_KEY from
+  # backend-express/.env, WhatsApp, Anthropic) and activate the workflows.
+  # ---------------------------------------------------------------------------
+  n8n:
+    build: ./n8n
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:5678:5678"
+    volumes:
+      # Workflows, credentials and n8n's encryption key. Keep this volume:
+      # losing it loses the credentials.
+      - n8n-data:/home/node/.n8n
+    environment:
+      # The workflows call the backend by its service name.
+      STAAD_BACKEND_URL: http://backend:4000
+      # The public address of n8n, for webhooks (WhatsApp) and the editor.
+      WEBHOOK_URL: ${N8N_URL:-http://localhost:5678}/
+      N8N_EDITOR_BASE_URL: ${N8N_URL:-http://localhost:5678}
+      # true once n8n is served over https:// (set it in .env).
+      N8N_SECURE_COOKIE: ${N8N_SECURE_COOKIE:-false}
+      NODE_MAX_OLD_SPACE_MB: "512"
+    mem_limit: 640m
+    depends_on:
+      - backend
+    restart: unless-stopped
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # Scheduler: the backend's daily jobs, as "crons" in
+  # backend-express/vercel.json does on Vercel (keep the two in step):
+  #   02:00 UTC  /api/cleanup-transcripts  deletes old transcripts (patient data)
+  #   02:30 UTC  /api/cron/subscriptions   ends expired plans, sends reminders
+  # A plain Alpine container with busybox crond: nothing to build, ~2 MB RAM.
+  # Failures show in: docker compose logs cron   (lines contain ERROR)
+  # Run a job now:    docker compose exec cron staad-job /api/cleanup-transcripts
+  # ---------------------------------------------------------------------------
+  cron:
+    image: alpine:3.20
+    environment:
+      # Same value as CRON_SECRET in backend-express/.env. Set it in the .env
+      # next to this file; it is read when the container starts and is not
+      # part of any image.
+      CRON_SECRET: ${CRON_SECRET:-}
+      BACKEND_URL: http://backend:4000
+      TZ: UTC
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        # crond starts jobs with an empty environment: keep the two settings in a private file.
+        umask 077
+        printf 'CRON_SECRET=%s\nBACKEND_URL=%s\n' "$$CRON_SECRET" "$$BACKEND_URL" > /etc/staad-cron.env
+        cat > /usr/local/bin/staad-job <<'JOB'
+        #!/bin/sh
+        # Calls one backend job, up to 3 tries a minute apart.
+        set -a; . /etc/staad-cron.env; set +a
+        if [ -z "$$CRON_SECRET" ]; then
+          echo "[cron] ERROR $$1 not run: CRON_SECRET is not set. Put the value from backend-express/.env into the .env next to docker-compose.yml, then: docker compose up -d cron" >&2
+          exit 1
+        fi
+        for try in 1 2 3; do
+          if wget -q -O /dev/null -T 600 --header "x-cron-secret: $$CRON_SECRET" "$$BACKEND_URL$$1"; then
+            echo "[cron] $$1 ok"; exit 0
+          fi
+          echo "[cron] ERROR $$1 failed (try $$try of 3)" >&2
+          [ "$$try" -lt 3 ] && sleep 60
+        done
+        exit 1
+        JOB
+        chmod 755 /usr/local/bin/staad-job
+        printf '%s\n' \
+          '0 2 * * * /usr/local/bin/staad-job /api/cleanup-transcripts >/proc/1/fd/1 2>/proc/1/fd/2' \
+          '30 2 * * * /usr/local/bin/staad-job /api/cron/subscriptions >/proc/1/fd/1 2>/proc/1/fd/2' \
+          > /etc/crontabs/root
+        [ -n "$$CRON_SECRET" ] || echo "[cron] ERROR CRON_SECRET is not set: the daily jobs will not run." >&2
+        echo "[cron] scheduled: 02:00 UTC cleanup-transcripts, 02:30 UTC cron/subscriptions"
+        exec crond -f -l 8
+    mem_limit: 32m
+    depends_on:
+      - backend
+    restart: unless-stopped
+    logging: *logging
+
+
+volumes:
+  # n8n's data (see the n8n service). `docker compose down` keeps it;
+  # `docker compose down -v` DELETES it.
+  n8n-data:

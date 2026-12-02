@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Save } from 'lucide-react';
 import { AdminPage, Badge, Btn, Card, Checkbox, EmptyState, ErrorBanner, Field, Input, KV, Section, Spinner, useAdminQuery } from '@/components/admin/kit';
 import { toast } from '@/components/practice/ui';

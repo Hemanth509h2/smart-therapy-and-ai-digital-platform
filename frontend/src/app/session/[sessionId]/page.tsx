@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
+import { MotionConfig } from 'motion/react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useSessionStore } from '@/store/useSessionStore';
 import { useParams, useRouter } from 'next/navigation';
@@ -13,7 +15,7 @@ import { AIErrorBoundary } from '@/components/session/AIErrorBoundary';
 import { useSessionTranscription } from '@/hooks/useSessionTranscription';
 import { useAttentionScoring, type AttentionState } from '@/hooks/useAttentionScoring';
 import { useVideoFrameStyle } from '@/hooks/useVideoTrackDimensions';
-import { useLocalParticipant, useTracks, VideoTrack, type TrackReference } from '@livekit/components-react';
+import { useTracks, VideoTrack, type TrackReference } from '@livekit/components-react';
 import { Track } from 'livekit-client';
 import StaadVideo, { useSessionRoom } from '@/components/StaadVideo';
 import RemoteVideoArea from '@/components/RemoteVideoArea';
@@ -21,7 +23,6 @@ import LocalVideoPip from '@/components/LocalVideoPip';
 import ConnectionQualityBadge from '@/components/session/ConnectionQualityBadge';
 import VideoStatsBadge from '@/components/session/VideoStatsBadge';
 import { SkillModuleView } from '@/components/GlassModulePanel';
-import SkillDevLayout from '@/components/session/SkillDevLayout';
 import ReactionOverlay from '@/components/ReactionOverlay';
 import { resolveAllowedModuleIds, isSkillModule, moduleName as moduleDisplayName } from '@/lib/modules';
 import { loadModuleSettings } from '@/hooks/useModuleSettings';
@@ -31,28 +32,38 @@ import CaptionOverlay from '@/components/session/CaptionOverlay';
 import TranslationSync from '@/components/session/TranslationSync';
 import { useTranslationSettings, pairForRole, writeTranslationSettings } from '@/lib/translation';
 import { useCaptionsOnVideo, writeCaptionsOnVideo } from '@/lib/captions';
+import { clinicalDoc } from '@/lib/sessionClinical';
 import SessionTopBar from '@/components/session/SessionTopBar';
 import SessionBottomBar from '@/components/session/SessionBottomBar';
-import AIAssistantPopup from '@/components/session/AIAssistantPopup';
 import AISuggestionToast from '@/components/session/AISuggestionToast';
 import type { AIInsight } from '@/lib/rag/types';
-import AINotesPopup from '@/components/session/AINotesPopup';
-import CaptionsPopup from '@/components/session/CaptionsPopup';
 import WaitingLobby from '@/components/session/WaitingLobby';
 import GuestAdmissionGate from '@/components/session/GuestAdmissionGate';
 import { DeviceConsentProvider } from '@/components/session/DeviceConsent';
 import LobbyRequests from '@/components/session/LobbyRequests';
 import LivePresence from '@/components/session/LivePresence';
-import TherapyModulesPanel from '@/components/session/TherapyModulesPanel';
-import { ShareWhiteboardModal } from '@/components/session/WhiteboardStage';
-import StaadWhiteboard from '@/components/session/StaadWhiteboard';
-import ModuleStage from '@/components/session/ModuleStage';
 import { ModuleContent } from '@/components/GlassModulePanel';
 import { apiFetch } from '@/lib/api';
 import { clearPracticeData } from '@/hooks/usePracticeData';
 import ErrorScreen from '@/components/ErrorScreen';
 import { toast } from '@/components/practice/ui';
 import { apiErrorMessage, caughtErrorMessage } from '@/lib/apiError';
+import { CrisisHelpButton } from '@/components/CrisisHelpline';
+import { DeviceSettingsDialog, DeviceWarnBadge, deviceIssueShort, useDeviceToggles } from '@/components/session/mediaDevices';
+
+// Popups and panels that are only opened on demand (or once a module /
+// whiteboard starts) load in their own chunks, after the room is up.
+const SkillDevLayout = dynamic(() => import('@/components/session/SkillDevLayout'), { ssr: false });
+const AIAssistantPopup = dynamic(() => import('@/components/session/AIAssistantPopup'), { ssr: false });
+const AINotesPopup = dynamic(() => import('@/components/session/AINotesPopup'), { ssr: false });
+const CaptionsPopup = dynamic(() => import('@/components/session/CaptionsPopup'), { ssr: false });
+const TherapyModulesPanel = dynamic(() => import('@/components/session/TherapyModulesPanel'), { ssr: false });
+const ShareWhiteboardModal = dynamic(
+  () => import('@/components/session/WhiteboardStage').then((m) => m.ShareWhiteboardModal),
+  { ssr: false }
+);
+const StaadWhiteboard = dynamic(() => import('@/components/session/StaadWhiteboard'), { ssr: false });
+const ModuleStage = dynamic(() => import('@/components/session/ModuleStage'), { ssr: false });
 
 interface SessionState {
   sessionId: string;
@@ -117,8 +128,7 @@ export default function SessionRoomPage() {
   const uid = useAuthStore((s) => s.uid);
   // Invite-link guests wait in the waiting room until the therapist admits
   // them; the room (and its Firestore/LiveKit access) only mounts after that.
-  // Camera and microphone stay untouched until the participant chooses on the
-  // "Before you join" step (DeviceConsent.tsx), shown by the gate or the call.
+  // Everyone joins with camera and microphone on (DeviceConsent.tsx).
   if (uid?.startsWith('guest:')) {
     const name = (typeof window !== 'undefined' && sessionStorage.getItem('guestName')) || 'Guest';
     return (
@@ -154,6 +164,14 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   const [sessionEnded, setSessionEnded] = useState(false);
   // The server refused to start the session: the therapist has no active plan.
   const [planBlocked, setPlanBlocked] = useState(false);
+  // The session whose room documents this browser can read: set by the first
+  // successful liveSessions snapshot. Every other Firestore listener on this
+  // page waits for it. Security rules refuse reads until the server has
+  // provisioned the room (PATCH action=start, which can take several seconds),
+  // and Firestore never retries a refused listener: one attached too early
+  // stays dead for the whole call (no consent, participants or modules).
+  const [readySessionId, setReadySessionId] = useState<string | null>(null);
+  const roomReady = readySessionId === sessionId;
   const [endedSession, setEndedSession] = useState<{
     clientName: string; therapistName: string; scheduledAt?: string; startedAt?: string; endedAt?: string;
   } | null>(null);
@@ -173,9 +191,11 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   const [showCaptionsPopup, setShowCaptionsPopup] = useState(false);
   // Subtitle bar on the video, for both people: one switch the therapist sets
   // in the Captions popup (lib/captions.ts). Transcription runs either way.
-  const captionsOnVideo = useCaptionsOnVideo(sessionId);
+  const captionsOnVideo = useCaptionsOnVideo(roomReady ? sessionId : '');
   const changeCaptionsOnVideo = (on: boolean) => writeCaptionsOnVideo(sessionId, on);
   const [screenSharing, setScreenSharing] = useState(false);
+  // Microphone / camera / speaker picker (Settings button, both roles).
+  const [showDeviceSettings, setShowDeviceSettings] = useState(false);
   const [shareWhiteboardAsk, setShareWhiteboardAsk] = useState(false);
   const whiteboardPromptedRef = useRef(false);
 
@@ -500,15 +520,26 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
     // collections.
     //
     // Joining therefore means: ask the server to provision, THEN register
-    // ourselves as a participant. The onSnapshot below is attached first and
-    // simply fires once the documents appear.
+    // ourselves as a participant. The listener below is attached at once (on a
+    // rejoin the room already exists, so there is no need to wait). On a new
+    // session the rules refuse it until provisioning is done, and Firestore
+    // never retries a refused listener, so it is attached once more after the
+    // join below has finished.
+    let cancelled = false;
+    let unsubscribe = () => {};
     const joinSession = async () => {
       try {
-        const res = await apiFetch(`/api/sessions/${sessionId}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'start' }),
-        });
+        // Capped like endSessionOnServer: a hung request must not keep the
+        // room on the loading screen (the call itself doesn't need Firestore).
+        const res = await Promise.race([
+          apiFetch(`/api/sessions/${sessionId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'start' }),
+          }),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 15_000)),
+        ]);
+        if (cancelled) return;
         if (res.status === 402) {
           setPlanBlocked(true);
           return;
@@ -518,6 +549,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
         // failing; the room simply stays in its loading state.
       }
 
+      if (cancelled) return;
       // Only after provisioning, so the document exists and we are entitled.
       await updateDoc(doc(db, 'liveSessions', sessionId), {
         [`participants.${uid}`]: {
@@ -530,12 +562,22 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
       }).catch(() => {});
     };
 
+    // Provision server-side, then register as a participant. This also
+    // promotes the Prisma session SCHEDULED -> ACTIVE, which is why the
+    // separate 'start' effect that used to live below is gone: it is the same
+    // call, and firing it twice raced with provisioning.
+    const joined = joinSession();
+
     const sessionRef = doc(db, 'liveSessions', sessionId);
-    const unsubscribe = onSnapshot(
+    let retried = false;
+    const subscribe = () => {
+      unsubscribe = onSnapshot(
       sessionRef,
       (snapshot) => {
         if (snapshot.exists()) {
           const data = snapshot.data() as SessionState & { therapistControl?: boolean };
+          // Readable now: the page's other listeners may attach.
+          setReadySessionId(sessionId);
           setSessionState(data);
           // The other participant ended the call → leave the room and show details.
           if (data.status === 'ended' && !isTherapist) {
@@ -555,22 +597,30 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
         }
         setLoading(false);
       },
-      // Firestore denial (rules/provisioning, e.g. no Google access from the
-      // server on a broken network) must not wedge the room on the loading
-      // screen — the LiveKit call itself doesn't depend on Firestore.
       (err) => {
+        // Refused before the server had provisioned the room: try once more
+        // after the join has finished (the loading screen stays up meanwhile).
+        if (!retried) {
+          retried = true;
+          joined.then(() => {
+            if (!cancelled) subscribe();
+          });
+          return;
+        }
+        // Still refused (rules/provisioning, e.g. no Google access from the
+        // server on a broken network). This must not wedge the room on the
+        // loading screen: the LiveKit call itself doesn't depend on Firestore.
         console.error('Live session listener failed:', err);
         setLoading(false);
       }
-    );
+      );
+    };
+    subscribe();
 
-    // Provision server-side, then register as a participant. This also
-    // promotes the Prisma session SCHEDULED -> ACTIVE, which is why the
-    // separate 'start' effect that used to live below is gone: it is the same
-    // call, and firing it twice raced with provisioning.
-    joinSession();
-
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [sessionId, uid, role, profile, router, setActiveSessionId, setTherapistControl, isTherapist, displayName]);
 
   useEffect(() => {
@@ -598,7 +648,9 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   }, [isTherapist, sessionState, profile]);
 
   useEffect(() => {
-    if (!uid) return;
+    // Not before the room is readable (see readySessionId): a refused
+    // listener is never retried, and consent would then never arrive.
+    if (!uid || !roomReady) return;
 
     const sessionRef = doc(db, 'sessions', sessionId);
 
@@ -611,7 +663,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
           setMyConsent(aiConsent[myKey]);
         }
       }
-    });
+    }).catch((e) => console.error('Consent read failed:', e));
 
     const unsub = onSnapshot(sessionRef, (snap) => {
       if (snap.exists()) {
@@ -629,23 +681,32 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
         if (aiConsent[myKey] != null) {
           setShowConsentBanner(false);
         }
+      }
+    }, (e) => console.error('Consent listener failed:', e));
 
-        if (isTherapist) {
-          if (data?.aiInsight) setAiInsight(data.aiInsight);
+    // The AI insight is professional-only: it lives in the therapist-only
+    // sessions/{id}/private/clinical doc (lib/sessionClinical.ts), which the
+    // client can't read.
+    const unsubInsight = isTherapist
+      ? onSnapshot(clinicalDoc(sessionId), (snap) => {
+          const insight = snap.data()?.aiInsight;
+          if (insight) setAiInsight(insight);
           // Each new insight from Analyse shows as a
           // suggestion toast, but not one that was already there when the
           // room opened.
-          const at = data?.aiInsight?.generatedAt ?? 0;
+          const at = insight?.generatedAt ?? 0;
           if (insightSeenAt.current !== undefined && at && at !== insightSeenAt.current) {
-            setSuggestion(data.aiInsight);
+            setSuggestion(insight);
           }
           insightSeenAt.current = at;
-        }
-      }
-    });
+        }, () => {})
+      : () => {};
 
-    return () => unsub();
-  }, [sessionId, uid, isTherapist]);
+    return () => {
+      unsub();
+      unsubInsight();
+    };
+  }, [sessionId, uid, isTherapist, roomReady]);
 
   // Resolves false when the switch could not reach the shared session (the
   // module then opens on the therapist's screen only).
@@ -807,7 +868,12 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
       // Guests (invite link) have no account or dashboard: never send them to
       // the login page. /session-ended signs the throwaway guest out.
       if (auth.currentUser?.uid?.startsWith('guest:')) {
-        window.location.href = '/session-ended?left=1';
+        // Carry the invite link's token so /session-ended can offer "Rejoin".
+        let invite = '';
+        try {
+          invite = sessionStorage.getItem('inviteToken') || '';
+        } catch {}
+        window.location.href = `/session-ended?left=1${invite ? `&invite=${encodeURIComponent(invite)}` : ''}`;
       } else if (isTherapist) {
         // The dashboard asks the therapist how the call went (SessionFeedbackDialog).
         window.location.href = `/?feedback=${encodeURIComponent(sessionId)}`;
@@ -853,7 +919,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
 
   // Live-translation languages for this session. `source` is what this
   // participant speaks, `target` is what they read.
-  const translationSettings = useTranslationSettings(sessionId);
+  const translationSettings = useTranslationSettings(roomReady ? sessionId : '');
   const translationPair = pairForRole(translationSettings, userRole);
 
   const therapistConsented = consentStatus?.therapist === true;
@@ -933,7 +999,6 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   // the feeds show there); whiteboard also keeps it available so participants
   // can be viewed in the draggable popup alongside the board.
   const participantsPopupAvailable = true;
-  const sidebarOpen = sidebarPanel !== null && sidebarPanel !== 'modules' && sidebarPanel !== 'assistant' && sidebarPanel !== 'notes' && !whiteboardMode;
   const selfName = profile || guestName ? displayName : 'You';
 
   // Doctor side: auto-open the participants popup so the client's live video is
@@ -1006,7 +1071,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
       <div className="flex h-screen w-screen items-center justify-center" style={{ background: '#0d1614' }}>
         <div className="text-center">
           <div className="h-10 w-10 animate-spin rounded-full border-2 border-t-transparent mx-auto" style={{ borderColor: 'var(--sage-mid)', borderTopColor: 'transparent' }} />
-          <p className="mt-4 font-medium" style={{ color: 'var(--ink-muted)', fontSize: 14 }}>Joining session room...</p>
+          <p className="mt-4 font-medium" style={{ color: 'rgba(255,255,255,0.82)', fontSize: 14 }}>Joining session room...</p>
         </div>
       </div>
     );
@@ -1030,11 +1095,11 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
       <div className="flex h-screen w-screen items-center justify-center px-4" style={{ background: '#0d1614' }}>
         <div className="w-full max-w-md rounded-2xl p-8 text-center" style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
           <h1 className="text-xl font-semibold" style={{ color: '#fff' }}>Session ended</h1>
-          <p className="mt-2 text-sm" style={{ color: 'var(--ink-muted)' }}>
+          <p className="mt-2 text-sm" style={{ color: 'rgba(255,255,255,0.82)' }}>
             The therapist has ended the session. Here are the details:
           </p>
           {endedSession && (
-            <dl className="mt-6 space-y-3 text-left text-sm" style={{ color: 'var(--ink-muted)' }}>
+            <dl className="mt-6 space-y-3 text-left text-sm" style={{ color: 'rgba(255,255,255,0.82)' }}>
               <div className="flex justify-between"><dt>Client</dt><dd style={{ color: '#fff' }}>{endedSession?.clientName ?? '—'}</dd></div>
               <div className="flex justify-between"><dt>Therapist</dt><dd style={{ color: '#fff' }}>{endedSession?.therapistName ?? '—'}</dd></div>
               <div className="flex justify-between"><dt>Date</dt><dd style={{ color: '#fff' }}>{endedSession?.scheduledAt ? new Date(endedSession.scheduledAt).toLocaleString() : '—'}</dd></div>
@@ -1054,6 +1119,8 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   }
 
   return (
+    // Skill modules animate with motion; honour the OS "reduce motion" setting.
+    <MotionConfig reducedMotion="user">
     <StaadVideo
       sessionId={sessionId}
       userName={displayName}
@@ -1344,6 +1411,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
                       onEndClick={() => setShowConfirm(true)}
                       reactionBarOpen={reactionBarOpen}
                       onToggleReactions={() => setReactionBarOpen((o) => !o)}
+                      onOpenSettings={() => setShowDeviceSettings(true)}
                     />
                   )}
                 </div>
@@ -1381,6 +1449,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
                 onBackToVideo={() => (whiteboardMode ? closeWhiteboard() : handleModuleClose())}
                 captionsOpen={showCaptionsPopup}
                 onToggleCaptions={() => setShowCaptionsPopup((open) => !open)}
+                onOpenSettings={() => setShowDeviceSettings(true)}
               />
             )}
           </div>
@@ -1493,7 +1562,15 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
           50% { opacity: 0.3; }
         }
       `}</style>
+      <DeviceSettingsDialog open={showDeviceSettings} onOpenChange={setShowDeviceSettings} />
+      {/* Client only: crisis helplines, always reachable but out of the way. */}
+      {!isTherapist && (
+        <div style={{ position: 'fixed', left: 16, bottom: 16, zIndex: 35 }}>
+          <CrisisHelpButton />
+        </div>
+      )}
     </StaadVideo>
+    </MotionConfig>
   );
 }
 
@@ -1504,22 +1581,16 @@ function PillControls({
   onEndClick,
   reactionBarOpen,
   onToggleReactions,
+  onOpenSettings,
 }: {
   onEndClick: () => void;
   reactionBarOpen: boolean;
   onToggleReactions: () => void;
+  onOpenSettings: () => void;
 }) {
-  const { localParticipant, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant();
-
-  const toggleMic = () => {
-    if (!localParticipant) return;
-    localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled);
-  };
-
-  const toggleCam = () => {
-    if (!localParticipant) return;
-    localParticipant.setCameraEnabled(!isCameraEnabled);
-  };
+  // Toggles route device failures (blocked / missing / busy) into the shared
+  // notice instead of throwing; a failed device keeps a warning badge.
+  const { isMicrophoneEnabled, isCameraEnabled, toggleMic, toggleCamera: toggleCam, micIssue, cameraIssue } = useDeviceToggles();
 
   const circle = (active = false): React.CSSProperties => ({
     width: 46,
@@ -1540,26 +1611,32 @@ function PillControls({
   return (
     <div style={containerStyle}>
       <button
-        title={isMicrophoneEnabled ? 'Mute' : 'Unmute'}
+        title={micIssue ? deviceIssueShort('mic', micIssue) : isMicrophoneEnabled ? 'Mute' : 'Unmute'}
+        aria-label={`${isMicrophoneEnabled ? 'Mute' : 'Unmute'}${micIssue ? ` (${deviceIssueShort('mic', micIssue)})` : ''}`}
+        aria-pressed={!isMicrophoneEnabled}
         onClick={toggleMic}
-        style={{ ...circle(), background: !isMicrophoneEnabled ? RC.redSoft : RC.tile, color: !isMicrophoneEnabled ? RC.red : RC.ink }}
+        style={{ ...circle(), position: 'relative', background: !isMicrophoneEnabled ? RC.redSoft : RC.tile, color: !isMicrophoneEnabled ? RC.red : RC.ink }}
       >
         {isMicrophoneEnabled ? <Mic size={19} /> : <MicOff size={19} />}
+        {micIssue && <DeviceWarnBadge />}
       </button>
       <button
-        title={isCameraEnabled ? 'Stop camera' : 'Start camera'}
+        title={cameraIssue ? deviceIssueShort('camera', cameraIssue) : isCameraEnabled ? 'Stop camera' : 'Start camera'}
+        aria-label={`${isCameraEnabled ? 'Stop camera' : 'Start camera'}${cameraIssue ? ` (${deviceIssueShort('camera', cameraIssue)})` : ''}`}
+        aria-pressed={!isCameraEnabled}
         onClick={toggleCam}
-        style={{ ...circle(), background: !isCameraEnabled ? RC.redSoft : RC.tile, color: !isCameraEnabled ? RC.red : RC.ink }}
+        style={{ ...circle(), position: 'relative', background: !isCameraEnabled ? RC.redSoft : RC.tile, color: !isCameraEnabled ? RC.red : RC.ink }}
       >
         {isCameraEnabled ? <Camera size={19} /> : <CameraOff size={19} />}
+        {cameraIssue && <DeviceWarnBadge />}
       </button>
-      <button title="Reactions" onClick={onToggleReactions} style={circle(reactionBarOpen)}>
+      <button title="Reactions" aria-label="Reactions" aria-pressed={reactionBarOpen} onClick={onToggleReactions} style={circle(reactionBarOpen)}>
         <Smile size={19} />
       </button>
-      <button title="End call" onClick={onEndClick} style={{ ...circle(), width: 54, height: 54, background: RC.red, color: '#fff', boxShadow: '0 6px 16px rgba(255,90,95,0.4)' }}>
+      <button title="End call" aria-label="End call" onClick={onEndClick} style={{ ...circle(), width: 54, height: 54, background: RC.red, color: '#fff', boxShadow: '0 6px 16px rgba(255,90,95,0.4)' }}>
         <PhoneOff size={21} />
       </button>
-      <button title="Settings" style={circle(false)}>
+      <button title="Audio & video settings" aria-label="Audio and video settings" aria-haspopup="dialog" onClick={onOpenSettings} style={circle(false)}>
         <Settings size={19} />
       </button>
     </div>

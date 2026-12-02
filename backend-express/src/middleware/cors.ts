@@ -1,5 +1,4 @@
 import type { NextFunction, Request, Response } from 'express';
-import { authBypassActive } from '@/lib/http/apiAuth';
 
 /**
  * The frontend is deployed separately, so every API response needs CORS
@@ -33,11 +32,12 @@ function corsHeaders(req: Request): Record<string, string> {
     ...(isAllowedOrigin(origin) ? { 'Access-Control-Allow-Origin': origin } : {}),
     Vary: 'Origin',
     'Access-Control-Allow-Methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS',
-    // The dev identity headers are only accepted while the local
-    // AUTH_DISABLED bypass is active (never in production).
-    'Access-Control-Allow-Headers': authBypassActive()
-      ? 'Content-Type,Authorization,X-Cron-Secret,x-dev-uid,x-dev-email'
-      : 'Content-Type,Authorization,X-Cron-Secret',
+    // The frontend dev server always sends the dev identity headers
+    // (x-dev-uid, x-dev-email). They are allowed through CORS so a local
+    // frontend works with any backend, but the backend only TRUSTS them while
+    // the local AUTH_DISABLED bypass is active (lib/http/apiAuth.ts); otherwise
+    // they are ignored and the Firebase token is checked as usual.
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Cron-Secret,x-dev-uid,x-dev-email',
     'Access-Control-Max-Age': '86400',
   };
 }

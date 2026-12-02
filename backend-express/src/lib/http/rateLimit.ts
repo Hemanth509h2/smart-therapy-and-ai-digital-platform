@@ -157,3 +157,22 @@ export function limitByIp(opts: LimitOptions, message?: string) {
     next();
   };
 }
+
+/**
+ * Baseline for the whole API, per client IP, counted in this instance's
+ * memory only (no database write per request). Generous enough for a clinic
+ * of therapists behind one office address; it stops floods and scrapers.
+ * Routes keep their own tighter limits on top.
+ */
+const API_PER_IP = { name: 'api-ip', limit: 600, windowMs: 60_000 };
+// Callers that authenticate with their own secret and come from fixed
+// addresses: the payment provider's webhook and the scheduled jobs.
+const IP_BASELINE_EXEMPT = ['/payments/cashfree/webhook', '/cron/', '/cleanup-transcripts'];
+
+export function ipBaseline(req: Request, res: Response, next: NextFunction) {
+  if (req.method === 'OPTIONS' || IP_BASELINE_EXEMPT.some((p) => req.path.startsWith(p))) return next();
+  const r = hit(API_PER_IP, clientIp(req));
+  if (!r.limited) return next();
+  res.set('Retry-After', String(r.retryAfterSeconds));
+  res.status(429).json({ error: TOO_MANY, code: 'RATE_LIMITED', retryAfter: r.retryAfterSeconds });
+}

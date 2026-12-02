@@ -93,6 +93,24 @@ export function loginAlertEmail(p: {
   };
 }
 
+/** The one-time code that finishes an email-and-password sign-in (lib/auth/loginOtp.ts). */
+export function loginOtpEmail(p: { firstName?: string | null; code: string; minutes: number; device: string }): EmailContent {
+  return {
+    tag: 'account.login_code',
+    audience: 'account',
+    subject: 'Your STAAD sign-in code',
+    greeting: hi(p.firstName),
+    paragraphs: [
+      'Someone signed in to your STAAD account with your email and password. To finish signing in, enter this code on the sign-in page:',
+      p.code,
+      `The code works once and expires in ${p.minutes} minutes. Never share it: STAAD will never ask you for it.`,
+    ],
+    details: [['Device', p.device]],
+    footnote:
+      "If this wasn't you, someone knows your password: reset it from the STAAD sign-in page straight away. Without this code they can't get in.",
+  };
+}
+
 export function accountDeletedEmail(p: { firstName?: string | null; at: Date }): EmailContent {
   return {
     tag: 'account.deleted',

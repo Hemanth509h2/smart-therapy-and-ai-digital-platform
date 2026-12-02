@@ -9,6 +9,7 @@ import { hasCronSecret } from '@/lib/http/secrets';
 import { alertAdmins } from '@/lib/email/notify';
 import { ACCESS_LOG_DAYS } from '@/lib/http/accessLog';
 import { jobFailedAlert } from '@/lib/email/alerts';
+import { staleLoginOtpWhere } from '@/lib/auth/loginOtp';
 
 export const router = Router();
 
@@ -68,7 +69,7 @@ router.get('/cleanup-transcripts', handle(async (req, res) => {
       await batch.commit()
     }
 
-    const [whatsApp, cronRuns, accessLogs, rateLimitBuckets] = await Promise.all([
+    const [whatsApp, cronRuns, accessLogs, rateLimitBuckets, loginOtps] = await Promise.all([
       prisma.whatsAppMessage.deleteMany({
         where: { createdAt: { lt: new Date(Date.now() - WHATSAPP_LOG_DAYS * DAY_MS) } },
       }),
@@ -81,6 +82,7 @@ router.get('/cleanup-transcripts', handle(async (req, res) => {
       appDb.rateLimitBucket.deleteMany({
         where: { windowStart: { lt: new Date(Date.now() - RATE_LIMIT_BUCKET_DAYS * DAY_MS) } },
       }),
+      appDb.loginOtp.deleteMany({ where: staleLoginOtpWhere() }),
     ])
 
     const result = {
@@ -90,6 +92,7 @@ router.get('/cleanup-transcripts', handle(async (req, res) => {
       cronRunsDeleted: cronRuns.count,
       accessLogsDeleted: accessLogs.count,
       rateLimitBucketsDeleted: rateLimitBuckets.count,
+      loginOtpsDeleted: loginOtps.count,
       retentionHours: hours,
       cutoff: cutoff.toDate().toISOString(),
     }

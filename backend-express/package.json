@@ -18,6 +18,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p worker/tsconfig.json",
     "dev:worker": "wrangler dev",
     "deploy:worker": "wrangler deploy",
+    "test": "npm run build && node scripts/checks/email-templates.test.cjs",
+    "test:rules": "firebase emulators:exec --only firestore --project staad-rules-test \"node scripts/checks/firestore-rules.test.mjs\"",
     "seed:admin": "node --env-file=.env scripts/seed/seed-admin.cjs",
     "seed:plans": "node --env-file=.env scripts/seed/seed-plans.cjs",
     "emulators": "firebase emulators:start --only firestore --project staad-rules-test",

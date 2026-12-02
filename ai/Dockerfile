@@ -1,5 +1,5 @@
 # =============================================================================
-# STAAD AI service - Docker image
+# STAAD AI service - Docker image (small, low memory)
 # =============================================================================
 #
 # What this is:
@@ -28,39 +28,62 @@
 #     ALLOWED_ORIGINS                          sites allowed to connect
 #   WEB_CONCURRENCY sets how many worker processes run (default 1).
 #
+# Kept small and light:
+#   - Packages are installed into a virtual environment in a build stage. The
+#     final image gets only that environment, without pip, setuptools, wheel,
+#     caches, tests or compiled-bytecode folders.
+#   - One gunicorn worker by default and glibc keeps fewer memory pools
+#     (MALLOC_ARENA_MAX=2), which lowers idle RAM.
+#
 # Safety:
 #   NODE_ENV=production is set below. In production the relay refuses every
 #   connection if STT_TOKEN_SECRET is missing, instead of letting anyone in.
 # =============================================================================
 
 
-# Start from the official Python image.
+# -----------------------------------------------------------------------------
+# Stage 1: install the Python packages into /opt/venv
+# -----------------------------------------------------------------------------
+FROM python:3.12-slim AS build
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+RUN python -m venv /opt/venv
+
+COPY requirements.txt /tmp/requirements.txt
+
+# Install websockets, gunicorn, pypdf and psycopg (prebuilt wheels: no
+# compiler needed), then remove the installer tools and anything not loaded.
+RUN /opt/venv/bin/pip install --no-compile -r /tmp/requirements.txt \
+ && /opt/venv/bin/python -m pip uninstall -y pip setuptools wheel \
+ && find /opt/venv -depth \( -name '__pycache__' -o -name 'tests' -o -name 'test' \) -type d \
+      -path '*/site-packages/*' -exec rm -rf {} + \
+ && find /opt/venv -type f \( -name '*.pyc' -o -name '*.pyo' -o -name '*.pyi' \) -delete \
+ && rm -f /opt/venv/bin/activate* /opt/venv/bin/Activate.ps1
+
+
+# -----------------------------------------------------------------------------
+# Stage 2: the image that runs
+# -----------------------------------------------------------------------------
 FROM python:3.12-slim
 
-# All following commands run inside /app.
 WORKDIR /app
 
-# Production mode (see "Safety" above).
-ENV NODE_ENV=production
+# NODE_ENV=production: see "Safety" above. PYTHONUNBUFFERED prints logs at
+# once. gunicorn's control socket goes in /tmp (the "app" user has no home).
+ENV NODE_ENV=production \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/opt/venv/bin:$PATH" \
+    WEB_CONCURRENCY=1 \
+    MALLOC_ARENA_MAX=2 \
+    GUNICORN_CMD_ARGS="--control-socket /tmp/gunicorn.ctl"
 
-# Print logs immediately instead of buffering them.
-ENV PYTHONUNBUFFERED=1
+COPY --from=build /opt/venv /opt/venv
 
-# Do not write .pyc files into the image.
-ENV PYTHONDONTWRITEBYTECODE=1
-
-# gunicorn opens a small control socket. The "app" user below has no home
-# folder, so the socket goes in /tmp.
-ENV GUNICORN_CMD_ARGS="--control-socket /tmp/gunicorn.ctl"
-
-# Copy only the dependency list first. Docker caches this step, so packages
-# are reinstalled only when requirements.txt changes.
-COPY requirements.txt ./
-
-# Install websockets, gunicorn, pypdf and psycopg.
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Copy the service code:
+# The service code:
 #   server.py         the WebSocket server and /health
 #   worker.py         lets gunicorn run the WebSocket server
 #   gunicorn.conf.py  port, worker type and logging
@@ -81,16 +104,15 @@ COPY copilot ./copilot
 COPY report ./report
 COPY staad_ai ./staad_ai
 
-# Create a normal user and stop running as root.
-RUN useradd --system --uid 10001 app
+# Do not run as root.
+RUN useradd --system --uid 10001 --no-create-home app
 USER app
 
-# The port the relay listens on.
 EXPOSE 4100
 
 # Docker checks every 30 seconds that /health still answers.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4100/health', timeout=4)"
 
-# Start gunicorn. It reads its settings from gunicorn.conf.py.
+# gunicorn reads its settings from gunicorn.conf.py.
 CMD ["gunicorn"]

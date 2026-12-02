@@ -129,30 +129,6 @@ export function NotchLink({ href, label }: { href: string; label: string }) {
   );
 }
 
-function NotchButton({
-  onClick,
-  label,
-  arrow,
-  onPanel,
-  children,
-}: {
-  onClick: () => void;
-  label: string;
-  arrow?: boolean;
-  onPanel?: boolean;
-  children?: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      className={cx('nbtn', arrow && 'arrow', onPanel && 'nbtn--onpanel')}
-      aria-label={label}
-      onClick={onClick}
-    >
-      {children ?? <IconArrowUpRightSm />}
-    </button>
-  );
-}
 
 /* ── overflow menu, using the design's round button as the trigger ──────── */
 
@@ -307,18 +283,6 @@ export function Chips<T extends string | number>({
 
 /* ── states ─────────────────────────────────────────────────────────────── */
 
-function InlineError({ message, onRetry }: { message: string; onRetry?: () => void }) {
-  return (
-    <div className="inline-err" role="alert">
-      <span style={{ flex: 1 }}>{message}</span>
-      {onRetry && (
-        <button type="button" className="btn btn--sm btn--primary" onClick={onRetry}>
-          <span>Retry</span>
-        </button>
-      )}
-    </div>
-  );
-}
 
 export function EmptyCard({
   mark,
@@ -350,12 +314,3 @@ export function SkeletonCard({ height = 186 }: { height?: number }) {
   return <div className="sk--card" style={{ minHeight: height }} aria-hidden />;
 }
 
-function SkeletonLines({ rows = 3 }: { rows?: number }) {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} aria-hidden>
-      {Array.from({ length: rows }).map((_, i) => (
-        <span key={i} className="sk" style={{ height: 12, width: i % 2 ? '58%' : '82%' }} />
-      ))}
-    </div>
-  );
-}

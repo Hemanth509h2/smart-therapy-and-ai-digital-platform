@@ -26,9 +26,19 @@ function OnboardingForm() {
   const [specialtyInput, setSpecialtyInput] = useState('');
   const [phone, setPhone] = useState('');
   // Required: Privacy Policy + Terms (and 18+). Optional and separate:
-  // marketing emails. Both start unticked.
+  // marketing emails. Both start unticked, unless the user just ticked them on
+  // the sign-up form (/auth), which leaves its choices in sessionStorage. They
+  // are recorded on the server only when this form is submitted.
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [marketingOptIn, setMarketingOptIn] = useState(false);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('staad-signup-consent') || 'null');
+      sessionStorage.removeItem('staad-signup-consent');
+      if (saved?.terms === true) setAcceptedTerms(true);
+      if (saved?.marketing === true) setMarketingOptIn(true);
+    } catch {}
+  }, []);
 
   const [loading, setLoading] = useState(false);
   // Shown under the phone field (not just a toast) when the number is

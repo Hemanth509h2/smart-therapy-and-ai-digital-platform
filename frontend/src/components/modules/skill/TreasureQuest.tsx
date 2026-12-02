@@ -1930,7 +1930,6 @@ export default function TreasureQuest({
     else loadScenario('easy_1', 'easy')
   }, [levelScenarios, scenario.id, level, loadScenario])
 
-  const questIdx = levelScenarios.findIndex((s) => s.id === scenario.id)
 
   const toggleSound = () => {
     sound.enabled = !soundEnabled

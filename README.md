@@ -12,21 +12,30 @@ Monorepo with three deployables that talk **only over HTTP/WebSocket**:
 │   ├── src/routes/           # one Express router per API area, mounted under /api
 │   ├── api/index.js          # Vercel entry: serves the compiled app from dist/
 │   ├── src/lib/              # shared server code, grouped by feature:
-│   │   ├── core/             #   db, Firebase Admin, settings, app URL, phone
-│   │   ├── http/             #   auth guards (apiAuth, progressAuth), error responses
+│   │   ├── core/             #   db, Firebase Admin, settings, mail, app URL, phone
+│   │   ├── http/             #   auth guards, errors, rate limits, cron secret
 │   │   ├── admin/            #   admin roles, list helpers, audit log
 │   │   ├── billing/          #   Cashfree, coupons, subscriptions
 │   │   ├── sessions/         #   provisioning, STT token, transcript crypto, attention
 │   │   ├── modules/          #   therapy module library
-│   │   ├── progress/         #   progress measurement + reports
-│   │   ├── ai/rag/           #   in-call copilot (retrieval, safety, prompt, ingest)
-│   │   ├── ai/report/        #   end-of-session report generation (OpenRouter)
-│   │   └── automation/       #   n8n automation endpoints' logic
-│   ├── prisma/               # DB schema + migrations
-│   └── scripts/              # seed/, maintenance/, checks/ (RAG/provider smoke tests), reports/
+│   │   ├── progress/         #   progress measurement
+│   │   ├── reports/          #   end-of-session report data + stats (text by ai/report)
+│   │   ├── email/            #   email templates, admin alerts, notify()
+│   │   ├── automation/       #   n8n automation endpoints' logic
+│   │   └── ai-service.ts     #   calls the Python AI service (insights, reports)
+│   ├── prisma/               # DB schemas (HIPAA DB + prisma/app for the app DB)
+│   └── scripts/              # seed/, maintenance/ (SQL + one-off scripts), checks/ (tests)
 ├── ai/         # Python AI service — port 4100
 │   ├── server.py             # entry: /health + routes WebSockets to feature packages
-│   └── stt/                  # package: Sarvam speech-to-text relay
+│   ├── internal.py           # endpoint the backend calls for insights and reports
+│   ├── stt/                  # Sarvam speech-to-text relay
+│   ├── call_plan/            # call-plan agent
+│   ├── copilot/              # AI insights and the safety scan
+│   ├── report/               # end-of-session report narrative
+│   ├── staad_ai/             # retrieval and context pipeline
+│   └── tests/                # pytest suite
+├── cron/       # Docker only: calls the backend's daily jobs (Vercel uses vercel.json)
+├── n8n/        # n8n automation workflows (not part of docker-compose.yml)
 └── ...
 ```
 
@@ -54,23 +63,34 @@ straight from the browser to the STT relay at `NEXT_PUBLIC_STT_RELAY_URL`
 (`/api/stt-token`); `STT_TOKEN_SECRET` must match in `backend-express/.env` and
 `ai/.env`.
 
-## Docker (cloud server)
+## Docker
 
-The whole platform runs on one cloud server with Docker Compose, behind Caddy
-(automatic HTTPS):
+`docker-compose.yml` runs four services: `frontend` (port 3000), `backend`
+(4000), `ai` (4100) and `cron`, which calls the backend's two daily jobs
+(transcript cleanup 02:00 UTC, subscription expiry 02:30 UTC) the way
+`backend-express/vercel.json` does on Vercel. There is **no HTTPS and no
+reverse proxy** in the compose file.
 
 ```bash
-cp .env.example .env      # domains and e-mail
+cp .env.example .env      # addresses, BIND_ADDRESS, CRON_SECRET
 # plus backend-express/.env, frontend/.env and ai/.env
 docker compose up -d --build
 ```
 
-| Address | Goes to |
-|---|---|
-| `https://APP_DOMAIN` | website (frontend) |
-| `https://APP_DOMAIN/api/...` | backend |
-| `wss://APP_DOMAIN/sarvam-stream` | ai (speech-to-text) |
-| `https://N8N_DOMAIN` | n8n |
+On a public server you must put an HTTPS reverse proxy in front, set
+`BIND_ADDRESS=127.0.0.1` (Docker-published ports bypass ufw) and set
+`TRUST_PROXY=1` in `backend-express/.env` only when the backend is behind that
+proxy. Browsers block the camera and microphone on plain HTTP, and Firebase
+sign-in and Cashfree need real domains. The full setup and the production
+requirements are in `DOCKER_REPORT.md`.
 
-Only ports 80 and 443 are open. The step-by-step server setup (DNS, firewall,
-settings, Firebase and webhook changes, backups) is in `DOCKER_REPORT.md`.
+## Tests
+
+| Part | Run locally |
+|---|---|
+| backend | `npm run typecheck`, `npm test` (build + email template checks), `npm run test:rules` (Firestore rules, needs Java for the emulator) |
+| frontend | `npm run build`, `npx tsc --noEmit` |
+| ai | `pip install -r requirements-dev.txt`, `python -m pytest` |
+| images | `docker build` in each folder |
+
+Node 22 everywhere (`.nvmrc`, Dockerfiles); Python 3.12.

@@ -93,8 +93,6 @@ export const fmtTime = (d: Date | string) =>
 export const fmtDate = (d: Date | string) =>
   new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
-const fmtShortDate = (d: Date | string) =>
-  new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
 /** "Today" / "Tomorrow" / "Yesterday" / "Wed, Sep 9". */
 export function fmtDay(d: Date | string, now = new Date()) {
@@ -108,29 +106,6 @@ export function fmtDay(d: Date | string, now = new Date()) {
 
 export const fmtDayTime = (d: Date | string, now = new Date()) => `${fmtDay(d, now)}, ${fmtTime(d)}`;
 
-/** Human countdown/elapsed label for a session start time. */
-function fmtRelative(d: Date | string, now = new Date(), durationMin = DEFAULT_DURATION) {
-  const mins = Math.round((new Date(d).getTime() - now.getTime()) / MIN);
-  if (mins > 0) {
-    if (mins < 60) return `Starts in ${mins} min`;
-    if (mins < 24 * 60) {
-      const h = Math.floor(mins / 60);
-      const m = mins % 60;
-      return `Starts in ${h}h${m ? ` ${m}m` : ''}`;
-    }
-    const days = Math.round(mins / (24 * 60));
-    return `In ${days} day${days === 1 ? '' : 's'}`;
-  }
-  const ago = -mins;
-  if (ago === 0) return 'Starting now';
-  if (ago <= durationMin) return `Started ${ago} min ago`;
-  if (ago < 24 * 60) {
-    const h = Math.floor(ago / 60);
-    return h ? `${h}h ago` : `${ago} min ago`;
-  }
-  const days = Math.round(ago / (24 * 60));
-  return `${days} day${days === 1 ? '' : 's'} ago`;
-}
 
 /** Big-number countdown ("22" + "min"); null once the start time has passed. */
 export function countdown(d: Date | string, now = new Date()): { value: string; unit: string } | null {
@@ -308,18 +283,6 @@ export const byStartAsc = (a: PracticeSession, b: PracticeSession) =>
 export const fmtListDate = (d: Date | string) =>
   new Date(d).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-/** Non-cancelled sessions per week for the last `weeks` weeks, oldest first. */
-function weeklyCounts(sessions: PracticeSession[], weeks = 6, now = new Date()) {
-  const thisWeek = startOfWeek(now).getTime();
-  const counts: number[] = Array(weeks).fill(0);
-  for (const s of sessions) {
-    if (s.status === 'CANCELLED') continue;
-    const back = Math.round((thisWeek - startOfWeek(new Date(s.scheduledAt)).getTime()) / (7 * DAY));
-    const idx = weeks - 1 - back;
-    if (idx >= 0 && idx < weeks) counts[idx]++;
-  }
-  return counts;
-}
 
 /** Clients whose first (non-cancelled) session falls on or after `since`. */
 export function newClientsSince(clients: PracticeClient[], sessions: PracticeSession[], since: Date) {
@@ -434,6 +397,8 @@ export async function createSession(
       body: JSON.stringify({ therapistId, clientId, dateTime: when.toISOString(), duration }),
     }).catch(() => {});
   }
+  // At the plan's monthly session limit the server refuses (402 PLAN_LIMIT_REACHED)
+  // and jsonOrThrow above throws its message.
   return { session: data.session };
 }
 

@@ -1,6 +1,5 @@
 'use client';
 
-import React from 'react';
 import { Btn, Notch, StaadMenu } from './parts';
 import { IconArrowRightXs, IconNoteAdd, IconSchTile } from './icons';
 import type { useSessionActions } from '@/components/practice/useSessionActions';

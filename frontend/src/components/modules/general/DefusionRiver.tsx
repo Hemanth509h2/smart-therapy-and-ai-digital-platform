@@ -18,7 +18,7 @@ import VoiceLanguageToggle from '@/components/modules/VoiceLanguageToggle'
    encodeURI() would have left the (legal but fragile) raw space in place.
    Same helper shape as WorryVault, the first module redesigned this way.
 --------------------------------------------------------------------------- */
-const DR_SCENE = `/assets/modules/Background/${encodeURIComponent('Defusion river_.png')}`
+const DR_SCENE = `/assets/modules/Background/${encodeURIComponent('Defusion river_.webp')}`
 
 /* ---------------------------------------------------------------------------
    Palette — nature greens on white cards, dark ink on every pale surface.

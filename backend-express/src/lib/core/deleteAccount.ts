@@ -62,6 +62,9 @@ export async function deleteAccount(uid: string) {
   };
 
   // 1. Firestore session data (transcripts, session diary, live-room docs).
+  // recursiveDelete also removes the subcollections: rawSessionLog, the
+  // professional-only private/clinical doc (notes, call plan, AI insight, risk
+  // events) and the room's lobby.
   const warnings: string[] = [];
   if (sessionIds.length) {
     const db = adminDb();

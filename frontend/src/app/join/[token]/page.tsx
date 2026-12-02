@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { signInWithCustomToken } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { apiFetch } from '@/lib/api';
 import { apiErrorMessage, caughtErrorMessage, networkErrorMessage } from '@/lib/apiError';
+import CrisisHelpline from '@/components/CrisisHelpline';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Heart, Video, ShieldCheck, Loader2 } from 'lucide-react';
@@ -34,25 +35,38 @@ export default function GuestJoinPage() {
   const [loading, setLoading] = useState(true);
   // The session behind this link has ended (410): the link can't be used again.
   const [ended, setEnded] = useState(false);
+  // The invite couldn't be checked (offline, or the server failed): unlike a
+  // bad link, this is worth retrying.
+  const [unreachable, setUnreachable] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setUnreachable(false);
     apiFetch(`/api/invites/${token}`)
       .then(async (res) => {
         if (res.status === 410) {
           if (!cancelled) setEnded(true);
           return { invite: null };
         }
-        if (!res.ok) throw new Error(await apiErrorMessage(res, 'open this invite link'));
+        // 5xx: STAAD is having trouble, not the link.
+        if (res.status >= 500) {
+          if (!cancelled) setUnreachable(true);
+          return { invite: null };
+        }
+        // 404 / 400 etc.: the link itself is not valid.
+        if (!res.ok) return { invite: null };
         return res.json();
       })
-      .then((data) => !cancelled && setInvite(data.invite))
-      .catch((e) => !cancelled && toast(caughtErrorMessage(e, 'open this invite link'), 'error'))
+      .then((data) => !cancelled && setInvite(data?.invite ?? null))
+      // apiFetch rejects only when the request never got a response.
+      .catch(() => !cancelled && setUnreachable(true))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, attempt]);
 
   const join = async () => {
     setJoining(true);
@@ -73,6 +87,8 @@ export default function GuestJoinPage() {
       const data = await res.json().catch(() => ({}));
       await signInWithCustomToken(auth, data.guestToken);
       sessionStorage.setItem('guestName', data.clientName || 'Guest');
+      // Lets /session-ended offer "Rejoin session" after the guest leaves.
+      sessionStorage.setItem('inviteToken', token);
       router.push(`/session/${data.sessionId}?guest=1`);
     } catch (e: any) {
       if (e?.code === 'auth/operation-not-allowed') {
@@ -166,6 +182,7 @@ export default function GuestJoinPage() {
                 </a>
                 .
               </p>
+              <CrisisHelpline compact style={{ color: 'var(--ink)' }} />
             </>
           )}
 
@@ -180,11 +197,31 @@ export default function GuestJoinPage() {
             </div>
           )}
 
-          {!loading && !invite && !ended && (
+          {!loading && !invite && !ended && unreachable && (
+            <div role="alert" className="py-4 text-center">
+              <p className="text-base font-semibold" style={{ color: 'var(--ink)' }}>
+                We couldn&apos;t reach STAAD
+              </p>
+              <p className="mt-1 text-sm" style={{ color: 'var(--ink-muted)' }}>
+                Check your internet connection, then try again.
+              </p>
+              <Button
+                onClick={() => setAttempt((a) => a + 1)}
+                className="mt-4 rounded-xl px-6 py-4 font-semibold"
+                style={{ background: 'var(--sage)', color: '#fff', border: 'none' }}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
+
+          {!loading && !invite && !ended && !unreachable && (
             <p className="py-4 text-center text-sm font-medium" style={{ color: 'var(--ink-muted)' }}>
               This invite link is not valid. Ask your therapist for a new one.
             </p>
           )}
+
+          {!loading && !invite && <CrisisHelpline compact style={{ color: 'var(--ink)' }} />}
         </CardContent>
       </Card>
     </div>

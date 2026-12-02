@@ -1,7 +1,6 @@
 'use client';
 
-import React from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { useAuthStore } from '@/store/useAuthStore';
 import DashboardLayout from '@/components/layout/DashboardLayout';
 import MeasurementDashboard from '@/progress_features/frontend/components/MeasurementDashboard.jsx';
@@ -10,7 +9,6 @@ import ReportDownload from '@/progress_features/frontend/components/ReportDownlo
 
 export default function ProgressFeaturesPage() {
   const { role, profile } = useAuthStore();
-  const router = useRouter();
   const params = useParams();
   const clientId = params.clientId;
 

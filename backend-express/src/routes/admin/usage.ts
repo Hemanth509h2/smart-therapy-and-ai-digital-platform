@@ -3,6 +3,7 @@ import { prisma, appDb } from '@/lib/core/db';
 import { usersById } from '@/lib/core/links';
 import { requireAdmin } from '@/lib/http/apiAuth';
 import { startOfMonth } from '@/lib/admin/adminList';
+import { planLimitsFor, planUsageFor } from '@/lib/billing/planLimits';
 import { getSettings } from '@/lib/core/settings';
 import { ALL_MODULE_IDS, moduleName } from '@/lib/modules/modules';
 import { minutesBetween, round2, therapistStorage, usageCost, usageRange, usageRates } from '@/lib/admin/usage';
@@ -208,6 +209,21 @@ router.get('/admin/usage', handle(async (req, res) => {
     const planOf = new Map<string, string>();
     for (const s of subscriptions) if (!planOf.has(s.therapistId)) planOf.set(s.therapistId, s.plan.name);
 
+    // Plan limits and this month's use of them (IST calendar month, see
+    // lib/billing/planLimits.ts), plus sessions completed in the range, so one
+    // table answers "how much has each professional used".
+    const ids = therapists.map((t) => t.id);
+    const [limitsOf, monthUsage, completedRows] = await Promise.all([
+      planLimitsFor(ids),
+      planUsageFor(ids),
+      prisma.session.groupBy({
+        by: ['therapistId'],
+        where: { therapistId: { in: ids }, status: 'COMPLETED', endedAt: { gte: since } },
+        _count: { _all: true },
+      }),
+    ]);
+    const completedOf = new Map(completedRows.map((g) => [g.therapistId, g._count._all]));
+
     const professionals = therapists
       .map((t) => {
         const r = byTherapist.get(t.id)!;
@@ -223,6 +239,16 @@ router.get('/admin/usage', handle(async (req, res) => {
           joinedAt: t.createdAt,
           plan: planOf.get(t.id) ?? null,
           ...r,
+          completedSessions: completedOf.get(t.id) ?? 0,
+          planUsage: (() => {
+            const used = monthUsage.get(t.id) ?? { clients: 0, sessions: 0, aiReports: 0 };
+            const l = limitsOf.get(t.id);
+            return {
+              clients: { used: used.clients, max: l?.maxClients ?? null },
+              sessions: { used: used.sessions, max: l?.maxSessionsPerMonth ?? null },
+              aiReports: { used: used.aiReports, max: l?.maxAiReportsPerMonth ?? null },
+            };
+          })(),
           storageBytes: storageOf.get(t.id) ?? 0,
           videoMinutes,
           cost,
@@ -274,6 +300,7 @@ router.get('/admin/usage', handle(async (req, res) => {
         professionals: professionals.length,
         activeProfessionals: professionals.filter((p) => p.sessions || p.aiAnalyses || p.moduleLaunches || p.aiReports).length,
         sessions: sum((p) => p.sessions),
+        completedSessions: sum((p) => p.completedSessions),
         videoMinutes,
         aiAnalyses,
         aiReports,

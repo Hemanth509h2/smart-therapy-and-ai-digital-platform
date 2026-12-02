@@ -52,7 +52,3 @@ export function analyticsAllowed(): boolean {
   return readCookieChoice()?.analytics === true;
 }
 
-/** Re-open the cookie banner so the visitor can change their choice. */
-function openCookieSettings(): void {
-  window.dispatchEvent(new Event(COOKIE_SETTINGS_EVENT));
-}

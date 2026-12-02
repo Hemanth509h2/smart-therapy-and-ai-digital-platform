@@ -93,55 +93,6 @@ const START: Pos = { row: 0, col: 0 }
 
 const TIME_LIMITS = [60, 90, 120]
 
-function generateMaze(gridSize: number): { maze: number[]; startPos: Pos; goalPos: Pos } {
-  const cells = gridSize * gridSize
-  const maze = new Array(cells).fill(1)
-  const visited = new Set<string>()
-
-  const getIdx = (r: number, c: number) => r * gridSize + c
-  const inBounds = (r: number, c: number) => r >= 0 && r < gridSize && c >= 0 && c < gridSize
-  const isRoom = (r: number, c: number) => r % 2 === 0 && c % 2 === 0
-
-  const stack: Pos[] = [{ row: 0, col: 0 }]
-  maze[getIdx(0, 0)] = 0
-  visited.add('0-0')
-
-  while (stack.length > 0) {
-    const current = stack[stack.length - 1]
-    const neighbors: { dr: number; dc: number }[] = []
-
-    for (const [dr, dc] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) {
-      const nr = current.row + dr
-      const nc = current.col + dc
-      const key = `${nr}-${nc}`
-      if (inBounds(nr, nc) && isRoom(nr, nc) && !visited.has(key)) {
-        neighbors.push({ dr, dc })
-      }
-    }
-
-    if (neighbors.length > 0) {
-      const { dr, dc } = neighbors[Math.floor(Math.random() * neighbors.length)]
-      const nr = current.row + dr
-      const nc = current.col + dc
-
-      const wallR = current.row + dr / 2
-      const wallC = current.col + dc / 2
-      maze[getIdx(wallR, wallC)] = 0
-      maze[getIdx(nr, nc)] = 0
-      visited.add(`${nr}-${nc}`)
-      stack.push({ row: nr, col: nc })
-    } else {
-      stack.pop()
-    }
-  }
-
-  return {
-    maze,
-    startPos: { row: 0, col: 0 },
-    goalPos: { row: gridSize - 1, col: gridSize - 1 },
-  }
-}
-
 /* Fewest steps from start to goal (BFS over open cells). The maze is a
    perfect maze, so this is the length of its one true route; -1 if unreachable. */
 function shortestPathLength(maze: number[], gridSize: number, start: Pos, goal: Pos): number {
@@ -166,6 +117,72 @@ function shortestPathLength(maze: number[], gridSize: number, start: Pos, goal: 
     }
   }
   return -1
+}
+
+function generateMaze(gridSize: number): { maze: number[]; startPos: Pos; goalPos: Pos } {
+  const cells = gridSize * gridSize
+  const maze = new Array(cells).fill(1)
+  const visited = new Set<string>()
+
+  const getIdx = (r: number, c: number) => r * gridSize + c
+  const inBounds = (r: number, c: number) => r >= 0 && r < gridSize && c >= 0 && c < gridSize
+  const isRoom = (r: number, c: number) => r % 2 === 0 && c % 2 === 0
+
+  const stack: Pos[] = [{ row: 0, col: 0 }]
+  maze[getIdx(0, 0)] = 0
+  visited.add('0-0')
+
+  while (stack.length > 0) {
+    const current = stack[stack.length - 1]
+    const neighbors: { dr: number; dc: number }[] = []
+
+    for (const [dr, dc] of [[-2, 0], [2, 0], [0, -2], [0, 2]] as const) {
+      const nr = current.row + dr
+      const nc = current.col + dc
+      const key = `${nr}-${nc}`
+      if (inBounds(nr, nc) && isRoom(nr, nc) && !visited.has(key)) {
+        neighbors.push({ dr, dc })
+      }
+    }
+
+    if (neighbors.length > 0) {
+      const { dr, dc } = neighbors[Math.floor(Math.random() * neighbors.length)]
+      const nr = current.row + dr
+      const nc = current.col + dc
+      maze[getIdx(current.row + dr / 2, current.col + dc / 2)] = 0
+      maze[getIdx(nr, nc)] = 0
+      visited.add(`${nr}-${nc}`)
+      stack.push({ row: nr, col: nc })
+    } else {
+      stack.pop()
+    }
+  }
+
+  // Goal must sit on a carved room (even,even). Odd grid sizes already land
+  // there; even sizes would otherwise put the flag inside a wall.
+  const goalPos: Pos = {
+    row: (gridSize - 1) % 2 === 0 ? gridSize - 1 : gridSize - 2,
+    col: (gridSize - 1) % 2 === 0 ? gridSize - 1 : gridSize - 2,
+  }
+  maze[getIdx(START.row, START.col)] = 0
+  maze[getIdx(goalPos.row, goalPos.col)] = 0
+
+  if (shortestPathLength(maze, gridSize, START, goalPos) < 0) {
+    let r = START.row
+    let c = START.col
+    while (c < goalPos.col) {
+      maze[getIdx(r, c)] = 0
+      c += 1
+      maze[getIdx(r, c)] = 0
+    }
+    while (r < goalPos.row) {
+      maze[getIdx(r, c)] = 0
+      r += 1
+      maze[getIdx(r, c)] = 0
+    }
+  }
+
+  return { maze, startPos: { ...START }, goalPos }
 }
 
 /* Only the shortest path counts as a correct solve. Any step beyond it is an
@@ -224,22 +241,31 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
   )
   const extraMoves = shortestMoves > 0 ? Math.max(0, moveCount - shortestMoves) : 0
 
+  const mazeReadyRef = useRef(false)
+  const [snapshotLoaded, setSnapshotLoaded] = useState(false)
   const writeToFirestore = useCallback(async (data: Record<string, unknown>) => {
     try {
       await updateDoc(doc(db, 'liveSessions', sessionId), {
         ...data,
         'timestamps.updatedAt': new Date().toISOString(),
       })
-    } catch {}
+    } catch (err) {
+      console.error('Virtual maze sync failed', err)
+    }
   }, [sessionId])
 
   useEffect(() => {
     const unsub = onSnapshot(doc(db, 'liveSessions', sessionId), (snap) => {
+      setSnapshotLoaded(true)
       if (!snap.exists()) return
       const data = snap.data()
       const s = data.moduleState || {}
 
-      if (Array.isArray(s.vmMaze)) setMaze(s.vmMaze)
+      if (Array.isArray(s.vmMaze) && s.vmMaze.length > 0) {
+        setMaze(s.vmMaze)
+        setMazeReady(true)
+        mazeReadyRef.current = true
+      }
       if (typeof s.vmGridSize === 'number') setGridSize(s.vmGridSize)
       if (typeof s.vmDifficulty === 'string') setDifficulty(s.vmDifficulty as Difficulty)
       if (typeof s.vmTheme === 'string') setThemeName(s.vmTheme as ThemeName)
@@ -251,17 +277,17 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
       if (typeof s.vmCompleted === 'boolean') setCompleted(s.vmCompleted)
       if (typeof s.vmCompletionTime === 'number') setCompletionTime(s.vmCompletionTime)
       if (typeof s.vmTimeUp === 'boolean') setTimeUp(s.vmTimeUp)
-      if (Array.isArray(s.vmVisited)) setVisited(s.vmVisited)
-      if (typeof s.vmStartPos?.row === 'number') {
-        // startPos doesn't change after generation, only set initially
+      if (typeof s.vmStartTime === 'number' || s.vmStartTime === null) {
+        setStartTime(s.vmStartTime)
+        if (s.vmStartTime === null) setElapsed(0)
       }
+      if (Array.isArray(s.vmVisited)) setVisited(s.vmVisited)
       if (typeof s.vmGoalPos?.row === 'number') {
         setGoalPos(s.vmGoalPos as Pos)
       }
       if (typeof s.vmPlayerPos?.row === 'number') {
         setPlayerPos(s.vmPlayerPos as Pos)
       }
-      if (s.vmMaze && s.vmMaze.length > 0) setMazeReady(true)
     })
     return () => unsub()
   }, [sessionId])
@@ -287,11 +313,14 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
       'moduleState.vmCompletionTime': 0,
       'moduleState.vmTimeUp': false,
       'moduleState.vmTimeRemaining': timerMode ? timeLimit : 0,
+      'moduleState.vmStartTime': null,
     }
 
     writeToFirestore(data)
     setMaze(newMaze)
     setGridSize(size)
+    setDifficulty(d)
+    setThemeName(t)
     setPlayerPos(startPos)
     setGoalPos(gp)
     setVisited([])
@@ -303,13 +332,19 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
     setStartTime(null)
     setElapsed(0)
     setBumpCell('')
+    setMazeReady(true)
+    mazeReadyRef.current = true
     if (timerMode) setTimeRemaining(timeLimit)
   }, [difficulty, themeName, timerMode, timeLimit, writeToFirestore])
 
+  // Build a board only once Firestore has confirmed there isn't one already,
+  // so a therapist rejoining mid-session never overwrites the live maze.
+  useEffect(() => {
+    if (isTherapist && snapshotLoaded && !mazeReadyRef.current) handleGenerateMaze()
+  }, [isTherapist, snapshotLoaded, handleGenerateMaze])
+
   const handleDifficultyChange = (d: Difficulty) => {
     if (!isTherapist) return
-    writeToFirestore({ 'moduleState.vmDifficulty': d })
-    setDifficulty(d)
     handleGenerateMaze(d)
   }
 
@@ -343,6 +378,7 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
       'moduleState.vmCompletionTime': 0,
       'moduleState.vmTimeUp': false,
       'moduleState.vmTimeRemaining': timerMode ? timeLimit : 0,
+      'moduleState.vmStartTime': null,
     })
   }
 
@@ -404,10 +440,8 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
     const newVisited = [...visited, posKey].slice(-100)
     const newPos: Pos = { row: target.row, col: target.col }
 
-    if (!startTime) {
-      const now = Date.now()
-      setStartTime(now)
-    }
+    const firstMoveAt = startTime ? null : Date.now()
+    if (firstMoveAt) setStartTime(firstMoveAt)
 
     const newMoves = moveCount + 1
     setVisited(newVisited)
@@ -454,6 +488,7 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
         'moduleState.vmPlayerPos': newPos,
         'moduleState.vmVisited': newVisited,
         'moduleState.vmMoves': newMoves,
+        ...(firstMoveAt ? { 'moduleState.vmStartTime': firstMoveAt } : {}),
       })
     }
   }, [canInteract, completed, mazeReady, timeUp, playerPos, gridSize, maze, wrongMoves, moveCount, shortestMoves, visited, goalPos, startTime, writeToFirestore, sessionId])
@@ -463,6 +498,8 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null
+      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return
       const dirMap: Record<string, Direction> = {
         ArrowUp: 'up',
         ArrowDown: 'down',
@@ -520,11 +557,14 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
       if (next <= 0) {
         clearInterval(timerRef.current)
         timerRef.current = undefined
+        setTimeRemaining(0)
+        setTimeUp(true)
         writeToFirestore({
           'moduleState.vmTimeRemaining': 0,
           'moduleState.vmTimeUp': true,
         })
       } else {
+        setTimeRemaining(next)
         writeToFirestore({ 'moduleState.vmTimeRemaining': next })
       }
     }, 1000)
@@ -673,8 +713,15 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
           className="vm-pill"
           onClick={() => {
             const next = !timerMode
+            const remaining = next ? timeLimit : 0
             setTimerMode(next)
-            writeToFirestore({ 'moduleState.vmTimerMode': next })
+            setTimeRemaining(remaining)
+            setTimeUp(false)
+            writeToFirestore({
+              'moduleState.vmTimerMode': next,
+              'moduleState.vmTimeRemaining': remaining,
+              'moduleState.vmTimeUp': false,
+            })
           }}
           style={pill(timerMode, UI.blue, UI.blueSoft)}
         >
@@ -687,8 +734,13 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
             className="vm-pill"
             onClick={() => {
               setTimeLimit(t)
-              writeToFirestore({ 'moduleState.vmTimeLimit': t })
               setTimeRemaining(t)
+              setTimeUp(false)
+              writeToFirestore({
+                'moduleState.vmTimeLimit': t,
+                'moduleState.vmTimeRemaining': t,
+                'moduleState.vmTimeUp': false,
+              })
             }}
             style={{ ...pill(timeLimit === t, UI.blue, UI.blueSoft), padding: '9px 12px' }}
           >
@@ -949,8 +1001,7 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
               className="vm-key"
               aria-label={d}
               disabled={!canInteract}
-              onMouseDown={() => movePlayer(d)}
-              onTouchStart={(e) => { e.preventDefault(); movePlayer(d) }}
+              onPointerDown={(e) => { e.preventDefault(); movePlayer(d) }}
               style={{
                 width: KEY,
                 height: KEY,
@@ -965,6 +1016,7 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
                 justifyContent: 'center',
                 padding: 0,
                 outline: 'none',
+                touchAction: 'manipulation',
                 transition: 'transform 0.1s ease, box-shadow 0.15s ease',
               }}
             >
@@ -1072,7 +1124,7 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 420, flex: 1 }}>
       <style>{`
         @keyframes vmBump {
           0%, 100% { transform: scale(1); }
@@ -1131,7 +1183,7 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
         <div
           style={{
             flex: 1,
-            minHeight: 0,
+            minHeight: 320,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',

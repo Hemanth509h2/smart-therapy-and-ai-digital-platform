@@ -13,7 +13,12 @@ npm run dev              # tsx watch, http://localhost:4000
 npm run build && npm start   # compiled: node dist/server.js
 npm run dev:worker       # the same app in the Cloudflare Workers runtime (wrangler dev)
 npm run typecheck
+npm test                 # build, then the offline checks (scripts/checks/email-templates)
+npm run test:rules       # Firestore rules against the emulator (needs Java 21)
 ```
+
+Node 22 (`engines`, `/.nvmrc`).
+For Docker, see `Dockerfile` and `../DOCKER_REPORT.md`.
 
 The same code runs on Node (Docker, Vercel, local) and on Cloudflare Workers:
 Prisma uses its engine without native binaries plus the `pg` driver
@@ -113,15 +118,19 @@ Each router declares its full path, so `GET /api/admin/users/:uid` lives in
   `URLSearchParams`). Headers: `req.get('x')`. Body: `req.body` (`{}` when
   the request has none). Route params: `req.params.id`.
 - `POST /api/payments/cashfree/webhook` receives its body as raw text (for
-  the signature check); every other route gets parsed JSON (limit 10 MB).
+  the signature check); every other route gets parsed JSON (limit 1 MB, `express.json` in
+  `src/app.ts`; larger bodies get a 413). The webhook's text body is also capped
+  at 1 MB.
 
 ## Differences from the Next.js backend
 
 - Scheduled jobs: on Vercel, `vercel.json` runs them (with
   `Authorization: Bearer $CRON_SECRET`); on Cloudflare Workers, the Cron
-  Triggers in `wrangler.jsonc`. Elsewhere (Docker), call
-  `GET /api/cleanup-transcripts` (daily 02:00) and `GET /api/cron/subscriptions`
-  (daily 02:30) from any scheduler with `x-cron-secret: $CRON_SECRET`.
+  Triggers in `wrangler.jsonc`. Under Docker Compose the `cron` service (in
+  `../docker-compose.yml`) calls `GET /api/cleanup-transcripts` (daily 02:00 UTC)
+  and `GET /api/cron/subscriptions` (daily 02:30 UTC) with
+  `x-cron-secret: $CRON_SECRET`; set the same `CRON_SECRET` in the root `.env`.
+  On any other host, call them from a scheduler the same way.
 - `.env` is loaded with dotenv (`.env` only, not `.env.local` /
   `.env.development`).
 - An unknown path answers `404 {"error":"Not found"}` as JSON, and a wrong

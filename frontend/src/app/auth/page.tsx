@@ -16,16 +16,31 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter }
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Heart, Sparkles, Video, ShieldCheck, Mail, Clock } from 'lucide-react';
+import { Heart, Sparkles, Video, ShieldCheck, Mail, Clock, Eye, EyeOff, Link2, Lock } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { SUPPORT_EMAIL, SUPPORT_HOURS } from '@/content/help';
 import { toast } from '@/components/practice/ui';
 import SetPasswordDialog from '@/components/auth/SetPasswordDialog';
+import { sendLoginCode, verifyLoginCode, type LoginCodeError } from '@/lib/loginOtp';
+import { SiteBanner } from '@/components/SiteBanner';
+import { PasswordChecklist } from '@/components/auth/NewPasswordFields';
+import { MAX_PASSWORD, passwordPolicyError } from '@/lib/passwordPolicy';
 
 function AuthForm() {
   const [isLogin, setIsLogin] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  // Sign-up only. Required: 18+ and the Privacy Policy + Terms. Optional:
+  // marketing emails. Carried to onboarding (rememberSignupConsent), which
+  // records them on the server with the account.
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  // Errors shown under the field they belong to (and announced), not as toasts.
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const setFieldError = (next: FieldErrors) => setErrors(next);
+  const clearError = (field: keyof FieldErrors) =>
+    setErrors((prev) => (prev[field] || prev.form ? { ...prev, [field]: undefined, form: undefined } : prev));
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -40,6 +55,23 @@ function AuthForm() {
   // True once the user actually signs in on this page (not when they arrive
   // already signed in): that sign-in gets a "New sign-in" alert email.
   const freshSignIn = useRef(false);
+  // Email-and-password sign-ins finish with a code emailed to the account
+  // (lib/loginOtp.ts). True while this page is signing in with a password, so
+  // the uid effect doesn't route before the code step.
+  const passwordSignIn = useRef(false);
+  const checkingCode = useRef(false);
+  const [codeStep, setCodeStep] = useState<{ sentTo: string | null; length: number } | null>(null);
+  const [code, setCode] = useState('');
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const [codeBusy, setCodeBusy] = useState(false);
+  const [resendAt, setResendAt] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!codeStep || resendAt <= Date.now()) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [codeStep, resendAt]);
+  const resendIn = Math.max(0, Math.ceil((resendAt - now) / 1000));
 
   // Single place that routes a signed-in user (email, Google, signup, or
   // arriving here already signed in). The role is loaded BEFORE navigating:
@@ -47,10 +79,84 @@ function AuthForm() {
   // rendered the therapist/client dashboard until the role arrived and its
   // guard bounced admins to /admin.
   useEffect(() => {
-    if (!uid || googleSignIn.current) return;
-    routeSignedIn();
+    if (!uid || googleSignIn.current || passwordSignIn.current) return;
+    continueAfterSignIn();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid]);
+
+  // Signed in: email the sign-in code if this session still needs one
+  // (email-and-password sign-ins), otherwise carry on. Also runs when someone
+  // arrives here already signed in, e.g. sent back by AuthProvider because a
+  // request answered OTP_REQUIRED.
+  const continueAfterSignIn = async () => {
+    if (checkingCode.current || redirecting.current) return;
+    checkingCode.current = true;
+    setCodeBusy(true);
+    setCodeError(null);
+    try {
+      const sent = await sendLoginCode();
+      if (!sent.required) {
+        setCodeStep(null);
+        routeSignedIn();
+        return;
+      }
+      setCode('');
+      setCodeStep({ sentTo: sent.sentTo, length: sent.length });
+      setNow(Date.now());
+      setResendAt(Date.now() + sent.resendIn * 1000);
+      setTimeout(() => document.getElementById('login-code')?.focus(), 0);
+    } catch (err) {
+      const e = err as LoginCodeError;
+      if (e.code === 'OTP_SIGN_IN_AGAIN') {
+        await signOut(auth).catch(() => {});
+        setCodeStep(null);
+        setFieldError({ form: e.message });
+        return;
+      }
+      // Stay on the code step so they can try sending again.
+      setCodeStep((prev) => prev ?? { sentTo: null, length: 6 });
+      setResendAt(0);
+      setCodeError(e.message);
+    } finally {
+      checkingCode.current = false;
+      setCodeBusy(false);
+    }
+  };
+
+  const submitCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!codeStep) return;
+    const digits = code.replace(/\D/g, '');
+    if (digits.length !== codeStep.length) {
+      setCodeError(`Enter the ${codeStep.length}-digit code from the email.`);
+      document.getElementById('login-code')?.focus();
+      return;
+    }
+    setCodeBusy(true);
+    setCodeError(null);
+    try {
+      await verifyLoginCode(digits);
+      setCodeStep(null);
+      routeSignedIn();
+    } catch (err) {
+      const e = err as LoginCodeError;
+      setCodeError(e.message);
+      if (e.code === 'OTP_EXPIRED') setCode('');
+      document.getElementById('login-code')?.focus();
+    } finally {
+      setCodeBusy(false);
+    }
+  };
+
+  // "Use a different account": drop the half-finished sign-in.
+  const cancelCodeStep = async () => {
+    await signOut(auth).catch(() => {});
+    setCodeStep(null);
+    setCode('');
+    setCodeError(null);
+    setPassword('');
+    freshSignIn.current = false;
+  };
 
   const routeSignedIn = () => {
     if (redirecting.current) return;
@@ -112,31 +218,55 @@ function AuthForm() {
     if (inviteToken) router.replace(`/join/${encodeURIComponent(inviteToken)}`);
   }, [inviteToken, router]);
 
-  // Firebase's own default minimum is 6; ask for 8 here. The real policy is
-  // the password policy set in the Firebase console (Authentication > Settings).
-  const MIN_PASSWORD = 8;
+  const TERMS_REQUIRED = 'Please confirm you are 18 or older and agree to the Privacy Policy and Terms & Conditions.';
+
+  // Onboarding pre-ticks its consent boxes from this; the server records
+  // consent only when the profile is created there.
+  const rememberSignupConsent = () => {
+    try {
+      sessionStorage.setItem('staad-signup-consent', JSON.stringify({ terms: termsAccepted, marketing: marketingOptIn }));
+    } catch {}
+  };
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isLogin && password.length < MIN_PASSWORD) {
-      toast(`Choose a password with at least ${MIN_PASSWORD} characters.`, 'error');
+    const pre: FieldErrors = {};
+    if (!isLogin) {
+      const weak = passwordPolicyError(password, { email });
+      if (weak) pre.password = weak;
+    }
+    if (!isLogin && !termsAccepted) pre.terms = TERMS_REQUIRED;
+    setFieldError(pre);
+    if (pre.password || pre.terms) {
+      document.getElementById(pre.password ? 'password' : 'terms')?.focus();
       return;
     }
     setLoading(true);
 
     // Redirect happens in the uid effect above once Firebase reports the user.
+    passwordSignIn.current = true;
     try {
       if (isLogin) {
         freshSignIn.current = true;
         await signInWithEmailAndPassword(auth, email, password);
       } else {
+        rememberSignupConsent();
         await createUserWithEmailAndPassword(auth, email, password);
       }
     } catch (err) {
+      passwordSignIn.current = false;
       freshSignIn.current = false;
-      toast(authErrorMessage(err, isLogin ? 'sign you in' : 'create your account'), 'error');
-    } finally {
+      setFieldError(authErrorFields(err, isLogin ? 'sign you in' : 'create your account'));
       setLoading(false);
+      return;
+    }
+    setLoading(false);
+    // Password accepted: now the emailed code (sign-up too, which also proves
+    // the address is theirs).
+    try {
+      await continueAfterSignIn();
+    } finally {
+      passwordSignIn.current = false;
     }
   };
 
@@ -147,9 +277,11 @@ function AuthForm() {
   const handleForgotPassword = async () => {
     const target = email.trim();
     if (!target) {
-      toast('Enter your email above, then choose "Forgot password?" again.', 'info');
+      setFieldError({ email: 'Enter your email here, then choose “Forgot password?” again.' });
+      document.getElementById('email')?.focus();
       return;
     }
+    setFieldError({});
     setLoading(true);
     try {
       const res = await apiFetch('/api/auth/password-reset', {
@@ -159,18 +291,25 @@ function AuthForm() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        toast(data.error || "We couldn't send the reset email. Please try again, or contact support.", 'error');
+        setFieldError({ form: data.error || "We couldn't send the reset email. Please try again, or contact support." });
         return;
       }
       toast(`If an account exists for ${target}, we’ve emailed a link to reset the password. It expires in about an hour.`, 'success');
     } catch {
-      toast('No internet connection. Check your connection and try again.', 'error');
+      setFieldError({ form: 'No internet connection. Check your connection and try again.' });
     } finally {
       setLoading(false);
     }
   };
 
   const handleGoogleAuth = async () => {
+    if (!isLogin && !termsAccepted) {
+      setFieldError({ terms: TERMS_REQUIRED });
+      document.getElementById('terms')?.focus();
+      return;
+    }
+    setFieldError({});
+    if (!isLogin) rememberSignupConsent();
     setLoading(true);
     const provider = new GoogleAuthProvider();
     googleSignIn.current = true;
@@ -188,7 +327,7 @@ function AuthForm() {
       freshSignIn.current = false;
       const code = (err as { code?: string })?.code;
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
-      toast(authErrorMessage(err, 'sign you in with Google'), 'error');
+      setFieldError({ form: authErrorMessage(err, 'sign you in with Google') });
     } finally {
       setLoading(false);
     }
@@ -223,6 +362,7 @@ function AuthForm() {
         {/* Brand hero */}
         <div className="relative flex flex-1 flex-col justify-center px-8 py-12 lg:px-16 xl:px-24">
           <div className="mx-auto w-full max-w-lg animate-fade-up">
+            <SiteBanner className="mb-6" />
             <div
               className="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wider"
               style={{ background: 'var(--sage-light)', color: 'var(--sage)', border: '1px solid var(--glass-border)' }}
@@ -236,14 +376,15 @@ function AuthForm() {
               style={{ height: 132, width: 'auto', display: 'block' }}
             />
             <p className="mt-4 max-w-md text-lg font-medium" style={{ color: 'var(--ink-muted)' }}>
-              A calm, emotionally safe, and interactive space for neurodivergent learners and their therapists.
+              For therapists: run calm, emotionally safe, interactive online sessions with your clients, including
+              neurodivergent children and adults.
             </p>
 
             <div className="mt-10 space-y-3">
               {[
                 { icon: Video, title: 'Live, collaborative sessions', desc: 'Real-time video with shared interactive modules.' },
                 { icon: Heart, title: 'Calming, playful tools', desc: 'Gentle activities designed to ease anxiety.' },
-                { icon: ShieldCheck, title: 'Private & consent-first', desc: 'AI insights only with explicit consent.' },
+                { icon: ShieldCheck, title: 'Private & consent-first', desc: 'AI transcription, captions and insights run only after both you and your client agree in the session.' },
               ].map(({ icon: Icon, title, desc }, i) => (
                 <div
                   key={title}
@@ -263,6 +404,23 @@ function AuthForm() {
                 </div>
               ))}
             </div>
+
+            {/* Only claims the product enforces in code: invite-only guest
+                access with waiting-room admission (GuestAdmissionGate), the
+                link expiring when the session ends (410 from /api/invites),
+                and WebRTC media, which is always encrypted in transit. */}
+            <ul className="mt-4 space-y-2 text-sm" style={{ color: 'var(--ink)' }}>
+              {[
+                { icon: Link2, text: 'Clients don’t need an account: they join from a private invite link, and you admit them from the waiting room.' },
+                { icon: Lock, text: 'An invite link stops working as soon as you end that session.' },
+                { icon: ShieldCheck, text: 'Video and audio are encrypted in transit.' },
+              ].map(({ icon: Icon, text }) => (
+                <li key={text} className="flex items-start gap-2.5">
+                  <Icon className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--sage)' }} aria-hidden />
+                  <span>{text}</span>
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
 
@@ -278,38 +436,152 @@ function AuthForm() {
             />
           </CardTitle>
           <CardDescription className="font-medium" style={{ color: 'var(--ink-muted)' }}>
-            {isLogin ? 'Welcome back to your calming space' : 'Begin your journey with dynamic therapy tools'}
+            {codeStep ? 'Check your email' : isLogin ? 'Therapist sign in' : 'Create your therapist account'}
           </CardDescription>
+          {!codeStep && (
+            <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+              Are you a client? Use the invite link your therapist sent you.
+            </p>
+          )}
         </CardHeader>
         <CardContent className="space-y-4">
-          <form onSubmit={handleAuth} className="space-y-4">
+          {codeStep ? (
+          <form onSubmit={submitCode} className="space-y-4" noValidate>
+            <div
+              className="flex items-start gap-3 rounded-xl border p-3.5 text-sm"
+              style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
+            >
+              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" style={{ color: 'var(--sage)' }} aria-hidden />
+              <p>
+                {codeStep.sentTo ? (
+                  <>We emailed a {codeStep.length}-digit sign-in code to <strong>{codeStep.sentTo}</strong>. Enter it below to finish signing in.</>
+                ) : (
+                  <>To finish signing in, we need to email you a sign-in code.</>
+                )}
+              </p>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="login-code" className="font-medium" style={{ color: 'var(--ink-muted)' }}>Sign-in code</Label>
+              <Input
+                id="login-code"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]*"
+                maxLength={codeStep.length}
+                value={code}
+                onChange={(e) => {
+                  setCode(e.target.value.replace(/\D/g, '').slice(0, codeStep.length));
+                  setCodeError(null);
+                }}
+                placeholder={'0'.repeat(codeStep.length)}
+                aria-invalid={codeError ? true : undefined}
+                aria-describedby={codeError ? 'login-code-error' : 'login-code-hint'}
+                className="rounded-xl border text-center text-lg tracking-[0.5em] focus-visible:ring-[var(--sage)]/40"
+                style={{ background: 'var(--glass-bg)', borderColor: codeError ? '#dc2626' : 'var(--glass-border)', color: 'var(--ink)' }}
+              />
+              {codeError ? (
+                <p id="login-code-error" role="alert" className="text-sm font-medium" style={{ color: '#dc2626' }}>
+                  {codeError}
+                </p>
+              ) : (
+                <p id="login-code-hint" className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+                  The code expires in 10 minutes. Can’t find it? Check your spam folder.
+                </p>
+              )}
+            </div>
+            <Button
+              type="submit"
+              disabled={codeBusy || !codeStep.sentTo}
+              className="w-full transition-all rounded-xl py-5 font-semibold"
+              style={{ background: 'var(--sage)', color: '#fff', border: 'none' }}
+            >
+              {codeBusy ? 'Please wait...' : 'Verify and sign in'}
+            </Button>
+            <div className="flex items-center justify-between text-xs">
+              <button
+                type="button"
+                onClick={() => continueAfterSignIn()}
+                disabled={codeBusy || resendIn > 0}
+                className="font-semibold hover:underline disabled:no-underline disabled:opacity-60"
+                style={{ color: 'var(--sage)' }}
+              >
+                {resendIn > 0 ? `Send a new code in ${resendIn}s` : codeStep.sentTo ? 'Send a new code' : 'Send code'}
+              </button>
+              <button
+                type="button"
+                onClick={cancelCodeStep}
+                disabled={codeBusy}
+                className="font-semibold hover:underline"
+                style={{ color: 'var(--ink-muted)' }}
+              >
+                Use a different account
+              </button>
+            </div>
+          </form>
+          ) : (
+          <>
+          <form onSubmit={handleAuth} className="space-y-4" noValidate>
             <div className="space-y-1">
               <Label htmlFor="email" className="font-medium" style={{ color: 'var(--ink-muted)' }}>Email</Label>
               <Input 
                 id="email" 
                 type="email" 
                 value={email} 
-                onChange={(e) => setEmail(e.target.value)} 
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  clearError('email');
+                }}
                 required 
+                autoComplete="email"
                 placeholder="you@domain.com"
+                aria-invalid={errors.email ? true : undefined}
+                aria-describedby={errors.email ? 'email-error' : undefined}
                 className="rounded-xl border focus-visible:ring-[var(--sage)]/40"
-                style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
+                style={{ background: 'var(--glass-bg)', borderColor: errors.email ? '#dc2626' : 'var(--glass-border)', color: 'var(--ink)' }}
               />
+              {errors.email && (
+                <p id="email-error" role="alert" className="text-sm font-medium" style={{ color: '#dc2626' }}>
+                  {errors.email}
+                </p>
+              )}
             </div>
             <div className="space-y-1">
               <Label htmlFor="password" className="font-medium" style={{ color: 'var(--ink-muted)' }}>Password</Label>
-              <Input 
-                id="password" 
-                type="password" 
-                value={password} 
-                onChange={(e) => setPassword(e.target.value)} 
-                required 
-                minLength={isLogin ? undefined : MIN_PASSWORD}
-                autoComplete={isLogin ? 'current-password' : 'new-password'}
-                aria-describedby={isLogin ? undefined : 'password-hint'}
-                className="rounded-xl border focus-visible:ring-[var(--sage)]/40"
-                style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
-              />
+              <div className="relative">
+                <Input 
+                  id="password" 
+                  type={showPassword ? 'text' : 'password'} 
+                  value={password} 
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    clearError('password');
+                  }}
+                  required 
+                  maxLength={isLogin ? undefined : MAX_PASSWORD}
+                  autoComplete={isLogin ? 'current-password' : 'new-password'}
+                  aria-invalid={errors.password ? true : undefined}
+                  aria-describedby={[errors.password ? 'password-error' : '', isLogin ? '' : 'password-hint'].filter(Boolean).join(' ') || undefined}
+                  className="rounded-xl border pr-11 focus-visible:ring-[var(--sage)]/40"
+                  style={{ background: 'var(--glass-bg)', borderColor: errors.password ? '#dc2626' : 'var(--glass-border)', color: 'var(--ink)' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  aria-controls="password"
+                  className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-xl"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
+                </button>
+              </div>
+              {errors.password && (
+                <p id="password-error" role="alert" className="text-sm font-medium" style={{ color: '#dc2626' }}>
+                  {errors.password}
+                </p>
+              )}
               {isLogin ? (
                 <div className="flex justify-end">
                   <button
@@ -323,11 +595,68 @@ function AuthForm() {
                   </button>
                 </div>
               ) : (
-                <p id="password-hint" className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-                  At least {MIN_PASSWORD} characters.
-                </p>
+                <div className="pt-1">
+                  <PasswordChecklist id="password-hint" password={password} context={{ email }} />
+                </div>
               )}
             </div>
+
+            {!isLogin && (
+              <div
+                className="rounded-xl border p-3.5 space-y-3 text-xs leading-relaxed"
+                style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
+              >
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    id="terms"
+                    type="checkbox"
+                    checked={termsAccepted}
+                    onChange={(e) => {
+                      setTermsAccepted(e.target.checked);
+                      clearError('terms');
+                    }}
+                    aria-invalid={errors.terms ? true : undefined}
+                    aria-describedby={errors.terms ? 'terms-error' : undefined}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded-[3px] border border-white/40 bg-white accent-[var(--sage)] cursor-pointer"
+                  />
+                  <span>
+                    I am 18 or older, and I have read and agree to the{' '}
+                    <a href="/privacy" target="_blank" rel="noopener" className="underline underline-offset-2 font-medium hover:opacity-80" style={{ color: 'var(--sage-mid)' }}>
+                      Privacy Policy
+                    </a>{' '}
+                    and{' '}
+                    <a href="/terms" target="_blank" rel="noopener" className="underline underline-offset-2 font-medium hover:opacity-80" style={{ color: 'var(--sage-mid)' }}>
+                      Terms &amp; Conditions
+                    </a>
+                    . <span style={{ color: 'var(--ink-muted)' }}>(Required)</span>
+                  </span>
+                </label>
+                {errors.terms && (
+                  <p id="terms-error" role="alert" className="text-sm font-medium" style={{ color: '#dc2626' }}>
+                    {errors.terms}
+                  </p>
+                )}
+
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={marketingOptIn}
+                    onChange={(e) => setMarketingOptIn(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded-[3px] border border-white/40 bg-white accent-[var(--sage)] cursor-pointer"
+                  />
+                  <span>
+                    Email me product updates and news from STAAD.{' '}
+                    <span style={{ color: 'var(--ink-muted)' }}>(Optional — you can unsubscribe any time.)</span>
+                  </span>
+                </label>
+              </div>
+            )}
+
+            {errors.form && (
+              <p id="form-error" role="alert" className="text-sm font-medium" style={{ color: '#dc2626' }}>
+                {errors.form}
+              </p>
+            )}
 
             <Button 
               type="submit" 
@@ -372,15 +701,21 @@ function AuthForm() {
             </svg>
             Google Auth
           </Button>
+          </>
+          )}
         </CardContent>
         <CardFooter className="flex-col gap-3 pt-2 pb-6">
-          <button 
-            onClick={() => setIsLogin(!isLogin)} 
+          {!codeStep && <button 
+            type="button"
+            onClick={() => {
+              setIsLogin(!isLogin);
+              setErrors({});
+            }} 
             className="text-sm font-semibold transition-all rounded-lg px-3 py-1.5"
             style={{ color: 'var(--sage)' }}
           >
             {isLogin ? "Don't have an account? Sign up" : 'Already have an account? Login'}
-          </button>
+          </button>}
           <div
             className="w-full space-y-1.5 border-t pt-4 text-center text-xs"
             style={{ borderColor: 'var(--glass-border)', color: 'var(--ink-muted)' }}
@@ -427,6 +762,32 @@ export default function AuthPage() {
   );
 }
 
+// Sign-up passwords follow lib/passwordPolicy.ts. Firebase itself only
+// enforces the password policy set in the Firebase console
+// (Authentication > Settings > Password policy).
+
+type FieldErrors = { email?: string; password?: string; terms?: string; form?: string };
+
+// Which field a Firebase auth error belongs under.
+function authErrorFields(err: unknown, action: string): FieldErrors {
+  const code = (err as { code?: string })?.code || '';
+  const message = authErrorMessage(err, action);
+  switch (code) {
+    case 'auth/invalid-email':
+    case 'auth/email-already-in-use':
+      return { email: message };
+    case 'auth/weak-password':
+    case 'auth/password-does-not-meet-requirements':
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+    case 'auth/invalid-login-credentials':
+      return { password: message };
+    default:
+      return { form: message };
+  }
+}
+
 // Firebase errors read like "Firebase: Error (auth/invalid-credential)."; show a sentence instead.
 function authErrorMessage(err: unknown, action: string) {
   const code = (err as { code?: string })?.code || '';
@@ -441,7 +802,8 @@ function authErrorMessage(err: unknown, action: string) {
     case 'auth/email-already-in-use':
       return 'An account with this email already exists. Sign in instead.';
     case 'auth/weak-password':
-      return 'Choose a stronger password (at least 6 characters).';
+    case 'auth/password-does-not-meet-requirements':
+      return 'That password is too weak. Make it longer and mix uppercase and lowercase letters, numbers and symbols.';
     case 'auth/too-many-requests':
       return 'Too many sign-in attempts. Wait a few minutes and try again.';
     case 'auth/user-disabled':

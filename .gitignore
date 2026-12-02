@@ -6,6 +6,7 @@ docx/
 # Next.js
 .next/
 out/
+graphify-out
 
 # Build output
 build/

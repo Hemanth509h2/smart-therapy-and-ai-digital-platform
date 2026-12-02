@@ -7,6 +7,7 @@ import { adminAuth } from '@/lib/core/firebaseAdmin';
 import { errorResponse } from '@/lib/http/apiError';
 import type { Role } from '@prisma/client';
 import { handle, send } from '@/lib/http/reply';
+import { passwordPolicyError } from '@/lib/auth/passwordPolicy';
 
 export const router = Router();
 
@@ -89,6 +90,11 @@ router.post('/admin/admins', handle(async (req, res) => {
     if (adminRole !== undefined && !ADMIN_ROLES.includes(adminRole)) {
       return res.status(400).json({ error: 'Choose a valid admin role.' });
     }
+    if (password !== undefined && password !== null && password !== '') {
+      if (typeof password !== 'string') return res.status(400).json({ error: 'Enter a valid password.' });
+      const weak = passwordPolicyError(password, { email, names: [firstName, lastName] });
+      if (weak) return res.status(400).json({ error: weak });
+    }
 
     const firebaseAdminAuth = adminAuth();
 
@@ -101,8 +107,8 @@ router.post('/admin/admins', handle(async (req, res) => {
         await firebaseAdminAuth.updateUser(uid, { password });
       }
     } catch {
-      if (!password || String(password).length < 6) {
-        return res.status(400).json({ error: 'Enter a password of at least 6 characters for the new admin.' });
+      if (!password) {
+        return res.status(400).json({ error: 'Enter a password for the new admin.' });
       }
       const created = await firebaseAdminAuth.createUser({ email, password });
       uid = created.uid;
@@ -256,12 +262,27 @@ router.delete('/admin/admins/:uid', handle(async (req, res) => {
     }
 
     const newRole: Role = target.therapist ? 'THERAPIST' : 'CLIENT';
+
+    // The ADMIN custom claim is what Firestore rules trust, so it goes first
+    // and must succeed: replace it with the new role and revoke the refresh
+    // tokens, so the next token refresh carries no ADMIN claim (an ID token
+    // already issued stays valid until it expires, at most an hour). If this
+    // fails nothing else is changed.
+    try {
+      const record = await adminAuth().getUser(target.id);
+      await adminAuth().setCustomUserClaims(target.id, { ...(record.customClaims ?? {}), role: newRole });
+      await adminAuth().revokeRefreshTokens(target.id);
+    } catch (e: any) {
+      if (e?.code !== 'auth/user-not-found') {
+        console.error('Failed to clear the admin claim for', target.id, e?.message);
+        return res.status(502).json({ error: "We couldn't remove this admin's sign-in access, so nothing was changed. Please try again." });
+      }
+    }
+
     // Not atomic across the two databases: drop the ADMIN role first, since an
     // ADMIN with no profile row counts as SUPER_ADMIN.
     await prisma.user.update({ where: { id: target.id }, data: { role: newRole } });
     await appDb.profileAdmin.deleteMany({ where: { userId: target.id } });
-
-    await setRoleClaim(target.id, newRole);
 
     await audit(req, auth, 'admin.remove', { type: 'User', id: target.id }, {
       before: { role: 'ADMIN', adminRole: target.adminRole, email: target.email },

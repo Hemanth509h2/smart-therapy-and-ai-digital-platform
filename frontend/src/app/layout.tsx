@@ -3,33 +3,26 @@ import type { Metadata } from 'next';
 import AuthProvider from '@/components/AuthProvider';
 import { PageRefreshProvider } from '@/lib/pageRefresh';
 import ThemeProvider from '@/components/ThemeProvider';
-import { Toaster } from '@/components/practice/ui';
+import LazyToaster from '@/components/LazyToaster';
+import { SITE_DESCRIPTION, SITE_TITLE, siteUrl } from '@/lib/site';
 import { CookieConsent, ConsentedAnalytics } from '@/components/CookieConsent';
 import './fonts';
 import './globals.css';
 import './staad-design.css';
 import './staad-extras.css';
 
-const TITLE = 'STAAD — Collaborative Therapy Platform';
-const DESCRIPTION = 'A calm, emotionally safe, and interactive space for neurodivergent learners.';
+const TITLE = SITE_TITLE;
+const DESCRIPTION = SITE_DESCRIPTION;
 
-// The public address, so link previews get absolute image URLs (WhatsApp and
-// others ignore relative ones). NEXT_PUBLIC_SITE_URL wins; on Vercel the
-// production domain is used; local builds fall back to localhost.
-function siteUrl(): URL {
-  const explicit = process.env.NEXT_PUBLIC_SITE_URL;
-  if (explicit) return new URL(explicit);
-  const vercel = process.env.VERCEL_PROJECT_PRODUCTION_URL;
-  if (vercel) return new URL(`https://${vercel}`);
-  return new URL('http://localhost:3000');
-}
-
+// metadataBase (see lib/site.ts) gives link previews absolute image URLs.
 // Open Graph and Twitter tags make a shared link (WhatsApp, Slack, LinkedIn,
 // X, iMessage) show a preview card with a title, description and image
 // instead of a bare URL. The image comes from opengraph-image.tsx.
 export const metadata: Metadata = {
   metadataBase: siteUrl(),
-  title: TITLE,
+  // Pages and segment layouts set a short title ("Privacy Policy"); the
+  // template turns it into "Privacy Policy — STAAD".
+  title: { default: TITLE, template: '%s — STAAD' },
   description: DESCRIPTION,
   applicationName: 'STAAD',
   openGraph: {
@@ -59,7 +52,7 @@ export default function RootLayout({
             {/* The sidebar's Refresh button remounts the page from here. */}
             <PageRefreshProvider>{children}</PageRefreshProvider>
           </AuthProvider>
-          <Toaster />
+          <LazyToaster />
           <CookieConsent />
         </ThemeProvider>
         {/* Vercel Web Analytics (page views, visitors), only after the visitor

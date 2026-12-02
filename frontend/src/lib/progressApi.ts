@@ -86,14 +86,6 @@ export const createMetric = (payload: {
     body: JSON.stringify(payload),
   }, 'save the measurement').then((d) => d.metric as ProgressMetric);
 
-const updateMetric = (
-  id: string,
-  payload: Partial<Pick<ProgressMetric, 'value' | 'unit' | 'notes' | 'metricType' | 'recordedAt'>>
-) =>
-  progressFetch(`/api/progress/metrics/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  }, 'update the measurement').then((d) => d.metric as ProgressMetric);
 
 export const fetchClientNotes = (clientId: string) =>
   progressFetch(`/api/progress/notes?clientId=${encodeURIComponent(clientId)}`, {}, 'load the notes').then(
@@ -111,15 +103,3 @@ export const fetchClientReports = (clientId: string) =>
     (d) => d.reports as ProgressReport[]
   );
 
-const createReport = (payload: {
-  clientId: string;
-  title?: string;
-  periodStart: string;
-  periodEnd: string;
-  summary: string;
-  status?: 'DRAFT' | 'FINAL';
-}) =>
-  progressFetch('/api/progress/reports', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  }, 'create the report').then((d) => d.report as ProgressReport);

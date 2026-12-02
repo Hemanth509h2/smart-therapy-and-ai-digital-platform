@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Activity, Clock, Eye, Gauge, Gift, Mail, Sparkles, Trash2, UserX, UserCheck, Users } from 'lucide-react';

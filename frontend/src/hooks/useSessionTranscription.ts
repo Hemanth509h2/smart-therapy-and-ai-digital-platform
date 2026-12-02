@@ -1,11 +1,10 @@
 'use client'
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { Track, RoomEvent, RemoteParticipant, RemoteTrack } from 'livekit-client'
-import { doc, updateDoc, arrayUnion, serverTimestamp } from 'firebase/firestore'
-import { db } from '@/lib/firestore'
 import { useSessionRoom } from '@/components/StaadVideo'
 import type { TranscriptChunk } from '@/lib/rag/types'
 import { apiFetch } from '@/lib/api';
+import { queueTranscriptLine } from '@/lib/sessionLogs';
 import { apiErrorMessage, caughtErrorMessage } from '@/lib/apiError';
 import {
   STT_SAMPLE_RATE,
@@ -100,20 +99,14 @@ export function useSessionTranscription({
         sessionMinute: Math.floor((Date.now() - startTimeRef.current) / 60000),
         isFinal: true,
       }
-      try {
-        await updateDoc(doc(db, 'sessions', sessionId), {
-          transcript: arrayUnion({
-            text: chunk.text,
-            speaker: chunk.speaker,
-            timestamp: chunk.timestamp,
-            sessionMinute: chunk.sessionMinute,
-          }),
-          transcriptLastUpdated: serverTimestamp(),
-        })
-        setState((s) => ({ ...s, chunkCount: s.chunkCount + 1 }))
-      } catch (e) {
-        console.warn('[Transcription] Firestore write failed:', e)
-      }
+      // Saved encrypted by the server, in batches (lib/sessionLogs.ts).
+      queueTranscriptLine(sessionId, {
+        text: chunk.text,
+        speaker: chunk.speaker,
+        timestamp: chunk.timestamp,
+        sessionMinute: chunk.sessionMinute,
+      })
+      setState((s) => ({ ...s, chunkCount: s.chunkCount + 1 }))
     },
     [sessionId]
   )

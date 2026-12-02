@@ -11,6 +11,7 @@ import { useTheme } from '@/components/ThemeProvider';
 import { initials, fullName } from '@/lib/practice';
 import { adminNavFor } from '@/lib/adminNav';
 import TermsUpdateGate from '@/components/TermsUpdateGate';
+import { SiteBanner } from '@/components/SiteBanner';
 import LogoutConfirm from '@/components/LogoutConfirm';
 import { ADMIN_ROLE_LABELS, adminRoleOf } from '@/lib/adminRoles';
 import { usePageRefresh } from '@/lib/pageRefresh';
@@ -30,7 +31,6 @@ import {
   IconThemeB,
 } from './icons';
 
-type Role = 'THERAPIST' | 'CLIENT' | 'ADMIN' | null;
 
 interface NavItem {
   href: string;
@@ -203,7 +203,10 @@ export function StaadShell({ children, className }: { children: React.ReactNode;
       </nav>
 
       <main className="main">
-        <div className="wrap">{children}</div>
+        <div className="wrap">
+          <SiteBanner className="mb-5" />
+          {children}
+        </div>
       </main>
 
       {/* Therapists without an accepted, current Privacy Policy + Terms. */}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { CalendarClock, CalendarPlus, CalendarX, FileText, Play, User } from 'lucide-react';
 import { CancelSessionDialog, NotesDrawer, RescheduleDialog } from './dialogs';

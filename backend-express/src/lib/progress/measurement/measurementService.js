@@ -26,12 +26,17 @@
 // 4. history
 //    A chronological list of ProgressMetric entries, used by the frontend
 //    line chart. Empty array if no metrics have been logged yet.
+//
+// Everything is scoped to ONE therapist: a client can have sessions and
+// metrics with more than one professional (e.g. after a referral), and one
+// therapist must never see another's. `therapistId` is required.
 
-export async function getClientMetrics(prisma, clientId) {
+export async function getClientMetrics(prisma, clientId, therapistId) {
+  if (!therapistId) throw new Error('getClientMetrics: therapistId is required');
   const now = new Date();
 
   const sessions = await prisma.session.findMany({
-    where: { clientId },
+    where: { clientId, therapistId },
     orderBy: { scheduledAt: 'asc' },
   });
 
@@ -53,7 +58,7 @@ export async function getClientMetrics(prisma, clientId) {
   let history = [];
   try {
     const metrics = await prisma.progressMetric.findMany({
-      where: { clientId },
+      where: { clientId, therapistId },
       orderBy: { recordedAt: 'asc' },
     });
     if (metrics.length > 0) {

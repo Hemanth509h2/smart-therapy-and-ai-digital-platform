@@ -67,6 +67,17 @@ service cloud.firestore {
       return hasRole('THERAPIST') || hasRole('ADMIN');
     }
 
+    // The session's OWN therapist (or the owner of a private preview room).
+    // `liveSessions/{id}.therapistUid` is written by the server only, like
+    // allowedUids. Rooms provisioned before that field existed fall back to
+    // the role claim of a member until they are re-provisioned or backfilled
+    // (scripts/maintenance/move-clinical-fields.mjs).
+    function isSessionTherapist(sid) {
+      return isSessionMember(sid)
+        && isProfessional()
+        && liveSessionData(sid).get('therapistUid', request.auth.uid) == request.auth.uid;
+    }
+
     // Top-level fields this write changes.
     function changedKeys() {
       return request.resource.data.diff(resource.data).affectedKeys();
@@ -80,6 +91,11 @@ service cloud.firestore {
         || (request.resource.data.get(field, []) is list
             && request.resource.data.get(field, []).hasAll(resource.data.get(field, [])));
     }
+
+    // transcript[] and captions[] (the session's spoken words) are written by
+    // the server only, encrypted at rest: the therapist's browser sends them to
+    // POST /api/sessions/:id/logs (backend-express/src/routes/session-logs.ts)
+    // and reads them back decrypted with GET. No browser may write them here.
 
     // aiConsent: each side may set only its OWN flag, to a boolean. The server
     // gates transcription and AI calls on both flags, so one participant must
@@ -148,7 +164,9 @@ service cloud.firestore {
     //               their own participants entry (session page), timestamps
     //   therapist   activeModuleId, whiteboard, therapistControl, status:'ended'
     //               (session page; all gated on isTherapist there)
-    // allowedUids and everything else are server-only (session-provisioning.ts).
+    // allowedUids, therapistUid and everything else are server-only
+    // (session-provisioning.ts). When the session ends the server cuts
+    // allowedUids down to the therapist, ending the client's and guests' access.
     //
     // Provisioned server-side. A client that could create this document could
     // mint its own `allowedUids` and thereby grant itself access to any
@@ -172,8 +190,11 @@ service cloud.firestore {
     }
 
     // ── sessions/{sessionId} ────────────────────────────────────────────────
-    // The durable session record: aiConsent, transcript[], aiInsight,
-    // moduleEvents[], therapistNotes[].
+    // The durable session record: aiConsent, transcript[] and captions[]
+    // (server-written, encrypted), moduleEvents[], whiteboard state. Readable by every member, the client
+    // and admitted guests included, so it must hold nothing professional-only:
+    // the therapist's notes, call plan, the copilot's insight and risk events
+    // live in the `private/clinical` subdocument below.
     //
     // Authorised off the SAME allowedUids as the live room, so the two can
     // never disagree. Also provisioned server-side; the client only updates.
@@ -184,33 +205,43 @@ service cloud.firestore {
       allow delete: if false;
 
       // Field-level limits. Written from the browser (see frontend/src):
-      //   both sides  captions, transcript (useSessionTranscription, CaptionOverlay),
-      //               moduleEvents (lib/sessionEvents), whiteboard* (StaadWhiteboard),
+      //   both sides  moduleEvents (lib/sessionEvents), whiteboard* (StaadWhiteboard),
       //               their own aiConsent flag (session page)
-      //   therapist   therapistNotes (NotesPanel, AINotesPanel/Popup), callPlan
-      //               (CallPlanTab)
-      // aiInsight, reportStats, sessionId, preview and the rest are written by the
-      // server only (Admin SDK). Logs only grow from the browser.
+      // transcript[], captions[] and transcriptLastUpdated are written by the
+      // server only, encrypted (see above), as are reportStats, sessionId,
+      // preview and the rest (Admin SDK).
       allow update: if isSessionMember(sessionId)
-        && changedKeys().hasOnly(
-             isProfessional()
-               ? ['aiConsent', 'captions', 'transcript', 'transcriptLastUpdated',
-                  'moduleEvents', 'moduleEventsLastUpdated',
-                  'whiteboardElements', 'whiteboardUpdatedBy', 'whiteboardUpdatedAt',
-                  'therapistNotes', 'therapistNotesLastUpdated', 'callPlan']
-               : ['aiConsent', 'captions', 'transcript', 'transcriptLastUpdated',
-                  'moduleEvents', 'moduleEventsLastUpdated',
-                  'whiteboardElements', 'whiteboardUpdatedBy', 'whiteboardUpdatedAt'])
+        && changedKeys().hasOnly(['aiConsent',
+                                  'moduleEvents', 'moduleEventsLastUpdated',
+                                  'whiteboardElements', 'whiteboardUpdatedBy', 'whiteboardUpdatedAt'])
         && ownConsentOnly()
-        && appendOnly('captions')
-        && appendOnly('transcript')
-        && appendOnly('moduleEvents')
-        && appendOnly('therapistNotes');
+        && appendOnly('moduleEvents');
+
+      // ── private/clinical: professional-only session data ─────────────────
+      // therapistNotes[] (AINotesPanel/Popup), callPlan (CallPlanTab), written
+      // by the session's therapist; aiInsight, copilotEvents[] (risk levels and
+      // details), reportStats and reportJob written by the server only. Only
+      // the session's own therapist may read it: never the client or a guest.
+      match /private/{docId} {
+        allow get: if docId == 'clinical' && isSessionTherapist(sessionId);
+        allow list: if false;
+        // setDoc(..., { merge: true }) creates it on the first note or plan.
+        allow create: if docId == 'clinical' && isSessionTherapist(sessionId)
+          && request.resource.data.keys().hasOnly(
+               ['therapistNotes', 'therapistNotesLastUpdated', 'callPlan'])
+          && request.resource.data.get('therapistNotes', []) is list
+          && request.resource.data.get('callPlan', {}) is map;
+        allow update: if docId == 'clinical' && isSessionTherapist(sessionId)
+          && changedKeys().hasOnly(['therapistNotes', 'therapistNotesLastUpdated', 'callPlan'])
+          && appendOnly('therapistNotes')
+          && (!('callPlan' in changedKeys()) || request.resource.data.callPlan is map);
+        allow delete: if false;
+      }
 
       // ── rawSessionLog: the session diary ─────────────────────────────────
-      // Append-only time series of attention scores (and, once the deferred
-      // dual-write lands, transcript entries). Immutable by design: this is
-      // clinical observation data, so history must not be rewritten after the
+      // Append-only time series of attention scores. Transcript text is never
+      // written here: the server stores it encrypted (see above). Immutable by
+      // design: this is clinical observation data, so history must not be rewritten after the
       // fact. Deletion is a server-side retention concern, not a client one.
       match /rawSessionLog/{entryId} {
         allow get, list: if isSessionMember(sessionId);
@@ -218,17 +249,10 @@ service cloud.firestore {
         allow create: if isSessionMember(sessionId)
           && request.resource.data.keys().hasOnly(['timestamp', 'type', 'value'])
           && request.resource.data.keys().hasAll(['timestamp', 'type', 'value'])
-          && request.resource.data.type in ['attention', 'transcript']
-          && (
-               (request.resource.data.type == 'attention'
-                 && request.resource.data.value is int
-                 && request.resource.data.value >= 0
-                 && request.resource.data.value <= 100)
-               ||
-               (request.resource.data.type == 'transcript'
-                 && request.resource.data.value is string
-                 && request.resource.data.value.size() <= 10000)
-             );
+          && request.resource.data.type == 'attention'
+          && request.resource.data.value is int
+          && request.resource.data.value >= 0
+          && request.resource.data.value <= 100;
 
         allow update, delete: if false;
       }

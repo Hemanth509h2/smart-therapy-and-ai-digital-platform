@@ -7,6 +7,8 @@ import { background, isWorkers } from '@/lib/core/runtime';
 import { can, type AdminPermission } from '@/lib/admin/adminRoles';
 import { logPath, queryParams, reply } from '@/lib/http/reply';
 import { markAuthenticated } from '@/lib/http/accessLog';
+import { hit } from '@/lib/http/rateLimit';
+import { isVerified, needsOtp, signInOf } from '@/lib/auth/loginOtp';
 
 /**
  * Verifies the Firebase ID token sent by the client in the
@@ -23,15 +25,51 @@ import { markAuthenticated } from '@/lib/http/accessLog';
  *   const { uid } = auth;
  *
  * Suspended accounts (User.status = SUSPENDED) are rejected with 403.
+ * Email-and-password sign-ins not yet confirmed with the emailed code are
+ * rejected with 401 OTP_REQUIRED (lib/auth/loginOtp.ts). Each signed-in user
+ * is also held to PER_USER_PER_MIN requests a minute.
  */
 export async function requireAuth(request: Request) {
   const auth = await verifyIdentity(request);
   if (!auth.ok) return auth;
   // Recorded in the security access log once the response is sent.
   markAuthenticated(request, auth.uid);
+  const throttled = userThrottle(auth.uid);
+  if (throttled) return { ok: false as const, response: throttled };
+  const otp = await otpBlock(auth.uid, auth.decoded);
+  if (otp) return { ok: false as const, response: otp };
   const blocked = await accountBlock(auth.uid);
   if (blocked) return { ok: false as const, response: blocked };
   return auth;
+}
+
+// Per signed-in user, all routes together. In-memory, so per server instance:
+// a brake on runaway pages, scripts and stolen tokens, not a precise quota.
+// Expensive routes have their own, tighter shared limits.
+const PER_USER_PER_MIN = 300;
+const USER_BURST = { name: 'user-burst', limit: PER_USER_PER_MIN, windowMs: 60_000 };
+
+function userThrottle(uid: string) {
+  const r = hit(USER_BURST, uid);
+  if (!r.limited) return null;
+  return reply(
+    { error: 'Too many requests in a short time. Wait a moment and try again.', code: 'RATE_LIMITED', retryAfter: r.retryAfterSeconds },
+    429,
+  );
+}
+
+/** 401 OTP_REQUIRED for an email-and-password sign-in that hasn't entered its emailed code. */
+async function otpBlock(uid: string, decoded: any) {
+  const signIn = signInOf(uid, decoded);
+  if (!needsOtp(signIn)) return null;
+  try {
+    if (await isVerified(signIn)) return null;
+  } catch (err: any) {
+    // Fail closed: a password alone must never be enough.
+    console.warn(`[auth] sign-in code check failed for ${uid}: ${err?.message}`);
+    return reply({ error: "We couldn't confirm your sign-in just now. Please try again in a moment.", code: 'OTP_CHECK_FAILED' }, 503);
+  }
+  return reply({ error: 'Enter the sign-in code we emailed you to continue.', code: 'OTP_REQUIRED' }, 401);
 }
 
 // Account status is checked on every authenticated request, so cache it
@@ -90,6 +128,15 @@ export function authBypassActive(): boolean {
     return false;
   }
   return true;
+}
+
+/**
+ * Who is calling, from the ID token alone: no sign-in-code, suspension or
+ * rate-limit checks. Only for the sign-in-code routes themselves, which must
+ * work before the code is entered. Everything else uses requireAuth.
+ */
+export async function identifyCaller(request: Request) {
+  return verifyIdentity(request);
 }
 
 async function verifyIdentity(request: Request) {
@@ -160,18 +207,11 @@ async function verifyIdentity(request: Request) {
  * requireAuth + DB role check: only users whose User row has role 'ADMIN'
  * may proceed. Use for every /api/admin/* handler, passing the permission
  * the handler needs (see lib/adminRoles.ts); omit it only for endpoints every
- * admin role may use. Admin APIs are also rate limited per admin.
+ * admin role may use. Admin APIs are rate limited per admin by requireAuth.
  */
 export async function requireAdmin(request: Request, permission?: AdminPermission) {
   const auth = await requireAuth(request);
   if (!auth.ok) return auth;
-
-  if (rateLimited(auth.uid)) {
-    return {
-      ok: false as const,
-      response: reply({ error: 'Too many requests in a short time. Wait a moment and try again.' }, 429),
-    };
-  }
 
   const user = await prisma.user.findUnique({ where: { id: auth.uid }, select: { role: true } });
   if (user?.role !== 'ADMIN') {
@@ -195,22 +235,6 @@ export async function requireAdmin(request: Request, permission?: AdminPermissio
 }
 
 export type AdminAuth = Extract<Awaited<ReturnType<typeof requireAdmin>>, { ok: true }>;
-
-// Fixed one-minute window per admin. In-memory, so per server instance — a
-// brake on runaway scripts and stolen tokens, not a precise quota.
-const RATE_LIMIT_PER_MIN = 300;
-const rateWindows = new Map<string, { start: number; count: number }>();
-
-function rateLimited(uid: string) {
-  const now = Date.now();
-  const w = rateWindows.get(uid);
-  if (!w || now - w.start > 60_000) {
-    rateWindows.set(uid, { start: now, count: 1 });
-    return false;
-  }
-  w.count++;
-  return w.count > RATE_LIMIT_PER_MIN;
-}
 
 /**
  * Step-up check for destructive admin actions (removing admins, suspending

@@ -7,7 +7,6 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { auth } from '@/lib/firebase';
 import { DsDialog, Drawer, Field, Spinner, toast } from './ui';
 import {
-  DAY_NAMES,
   DEFAULT_DURATION,
   clientEmail,
   createSession,
@@ -16,14 +15,12 @@ import {
   fromInputs,
   fullName,
   loadAvailability,
-  saveAvailability,
   sessionClientId,
   sessionRoomUrl,
   toDateInput,
   toTimeInput,
   updateSchedule,
   withinAvailability,
-  type Availability,
   type PracticeClient,
   type PracticeSession,
 } from '@/lib/practice';
@@ -264,7 +261,10 @@ export function StartSessionDialog({
     if (!profile?.id || !clientId) return void toast('Choose a client.', 'warning');
     setStarting(true);
     try {
-      const id = existing?.id ?? (await createSession(profile.id, clientId, new Date())).session.id;
+      let id = existing?.id;
+      if (!id) {
+        id = (await createSession(profile.id, clientId, new Date())).session.id;
+      }
       // Get (or create) the patient join link for this session.
       const res = await apiFetch(`/api/sessions/${id}/guest-link`, { method: 'POST' });
       if (!res.ok) throw new Error(await apiErrorMessage(res, 'create the session link'));
@@ -676,17 +676,7 @@ export function AddClientDialog({
     }
   };
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(link);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast('Could not copy — select the link and copy it manually.', 'error');
-    }
-  };
 
-  const message = `You're invited to a STAAD therapy session. Sign up here: ${link}`;
 
   return (
     <DsDialog
@@ -967,72 +957,6 @@ export function CancelSessionDialog({
 
 /* ─────────────────────────── Availability ─────────────────────────── */
 
-function AvailabilityDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { profile } = useAuthStore();
-  const [av, setAv] = useState<Availability>(() => loadAvailability());
-
-  useEffect(() => {
-    if (open) {
-      setAv(loadAvailability(profile?.id));
-    }
-  }, [open, profile?.id]);
-
-  const toggleDay = (d: number) =>
-    setAv((a) => ({ ...a, days: a.days.includes(d) ? a.days.filter((x) => x !== d) : [...a.days, d] }));
-
-  const save = () => {
-    if (av.start >= av.end) return void toast('End time must be after start time.', 'warning');
-    saveAvailability(profile?.id, av);
-    toast('Your working hours were saved.');
-    onOpenChange(false);
-  };
-
-  return (
-    <DsDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Manage availability"
-      description="Set your working hours. Bookings outside them are flagged. Saved in this browser."
-      footer={
-        <>
-          <button className="ds-btn ds-btn-ghost" onClick={() => onOpenChange(false)}>
-            Cancel
-          </button>
-          <button className="ds-btn ds-btn-clay" onClick={save}>
-            Save hours
-          </button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        <div>
-          <p className="ds-label">Working days</p>
-          <div className="flex flex-wrap gap-2">
-            {[1, 2, 3, 4, 5, 6, 0].map((d) => (
-              <button
-                key={d}
-                type="button"
-                className={`ds-pill-tab ${av.days.includes(d) ? 'is-active' : ''}`}
-                aria-pressed={av.days.includes(d)}
-                onClick={() => toggleDay(d)}
-              >
-                {DAY_NAMES[d]}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Start" htmlFor="av-start">
-            <input id="av-start" type="time" className="ds-input" value={av.start} onChange={(e) => setAv({ ...av, start: e.target.value })} />
-          </Field>
-          <Field label="End" htmlFor="av-end">
-            <input id="av-end" type="time" className="ds-input" value={av.end} onChange={(e) => setAv({ ...av, end: e.target.value })} />
-          </Field>
-        </div>
-      </div>
-    </DsDialog>
-  );
-}
 
 /* ─────────────────────────── Session notes drawer ─────────────────────────── */
 
