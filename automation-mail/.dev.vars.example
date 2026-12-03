@@ -1,0 +1,3 @@
+# Local values for `wrangler dev` (copy to .dev.vars; never commit .dev.vars).
+AUTOMATION_API_KEY=
+WEBHOOK_SECRET=

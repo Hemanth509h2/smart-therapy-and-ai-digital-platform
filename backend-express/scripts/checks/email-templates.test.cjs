@@ -79,6 +79,9 @@ const builders = {
   alertJob: () => a.jobFailedAlert({ job: EVIL, error: EVIL, at: when, ...leak }),
   clientScheduledLink: () => t.clientSessionEmail({ change: 'scheduled', therapistName: EVIL, when, joinUrl: 'https://app.staad.in/join/abc"><script>', ...leak }),
   clientEvilLink: () => t.clientSessionEmail({ change: 'rescheduled', therapistName: EVIL, when, previous: earlier, joinUrl: 'javascript:alert(1)', ...leak }),
+  dailySchedule: () => t.dailyScheduleEmail({ firstName: EVIL, date: when, sessions: [{ time: EVIL, clientName: EVIL }, { time: '10:00 am', clientName: '' }], ...leak }),
+  reminder: () => t.sessionReminderEmail({ therapistName: EVIL, when, inLabel: 'in about 1 hour', ...leak }),
+  reminderLink: () => t.sessionReminderEmail({ therapistName: EVIL, when, inLabel: EVIL, joinUrl: 'javascript:alert(1)', ...leak }),
   therapistLinkSent: () => t.therapistSessionEmail({ change: 'scheduled', firstName: EVIL, clientFirstName: EVIL, when, clientLinkSent: true, ...leak }),
 };
 

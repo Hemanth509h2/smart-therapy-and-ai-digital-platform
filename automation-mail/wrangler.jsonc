@@ -1,0 +1,51 @@
+// staad-mail-automation: the email twin of ../automation (WhatsApp).
+// Setup and secrets: README.md.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "staad-mail-automation",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-30",
+  // global_fetch_strictly_public: a plain fetch() to another Worker on this
+  // account's workers.dev goes out over the internet (otherwise error 1042).
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "observability": { "enabled": true },
+
+  "vars": {
+    // The backend's public address. Calls go through the BACKEND service
+    // binding below when it is set; this URL is still used to build them.
+    "BACKEND_URL": "https://smart-backend.consoles.workers.dev"
+  },
+  // Secrets set with `wrangler secret put` stay; dashboard-only vars too.
+  "keep_vars": true,
+
+  // The backend Worker (backend-express/wrangler.jsonc). Remove this block if
+  // the backend runs somewhere else (Docker, Vercel): BACKEND_URL is used then.
+  "services": [{ "binding": "BACKEND", "service": "smart-backend" }],
+
+  // One cron trigger (UTC) starts both scheduled workflows: see scheduled()
+  // in src/index.ts. The daily schedule starts on the 01:30 tick.
+  "triggers": { "crons": ["*/15 * * * *"] },
+
+  // Run history: the Free plan keeps runs at most 3 days. Step output is the
+  // backend's answer (sent / skipped and why): no names or addresses.
+  "workflows": [
+    {
+      "name": "staad-mail-daily-schedule",
+      "binding": "DAILY_SCHEDULE",
+      "class_name": "DailyScheduleWorkflow",
+      "default_retention": { "success_retention": "3 days", "error_retention": "3 days" }
+    },
+    {
+      "name": "staad-mail-session-reminders",
+      "binding": "REMINDERS",
+      "class_name": "RemindersWorkflow",
+      "default_retention": { "success_retention": "3 days", "error_retention": "3 days" }
+    },
+    {
+      "name": "staad-mail-session-link",
+      "binding": "SESSION_LINK",
+      "class_name": "SessionLinkWorkflow",
+      "default_retention": { "success_retention": "3 days", "error_retention": "3 days" }
+    }
+  ]
+}

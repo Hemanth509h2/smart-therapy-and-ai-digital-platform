@@ -407,6 +407,45 @@ export function therapistSessionEmail(p: {
   };
 }
 
+// ── Automation (automation-mail Worker) ───────────────────────────────────────
+
+/** The morning list of a therapist's sessions for one day (client names and times only). */
+export function dailyScheduleEmail(p: {
+  firstName?: string | null; date: Date; sessions: Array<{ time: string; clientName: string }>;
+}): EmailContent {
+  const day = formatDateIST(p.date);
+  return {
+    tag: 'automation.daily_schedule',
+    audience: 'session',
+    subject: `Your sessions today: ${plural(p.sessions.length, 'session')}, ${day}`,
+    greeting: hi(p.firstName),
+    paragraphs: [`Here is your STAAD schedule for ${day}.`],
+    details: p.sessions.map((s, i) => [`${i + 1}. ${s.time}`, s.clientName.trim() || 'Client']),
+    button: { label: 'Open sessions', url: emailLink('/sessions') },
+    footnote: 'Sent every morning on days you have sessions.',
+  };
+}
+
+/** Reminder to a client before a session, with the join link when there is one. */
+export function sessionReminderEmail(p: { therapistName: string; when: Date; inLabel: string; joinUrl?: string | null }): EmailContent {
+  const therapist = p.therapistName.trim() || 'your therapist';
+  return {
+    tag: 'automation.session_reminder',
+    audience: 'session',
+    subject: `Reminder: session ${p.inLabel}, ${formatDateTimeIST(p.when)}`,
+    greeting: 'Hello,',
+    paragraphs: [
+      `This is a reminder that your online session with ${therapist} starts ${p.inLabel}.`,
+      p.joinUrl
+        ? 'Use the button below to join at the session time. You will not need an account or password. Keep this link private: it is only for you.'
+        : CLIENT_LINK_NOTE,
+    ],
+    details: [['With', therapist], ['When', formatDateTimeIST(p.when)]],
+    ...(p.joinUrl ? { button: { label: 'Join the session', url: p.joinUrl } } : {}),
+    footnote: 'You are receiving this because your therapist entered this email address for session updates. If this reached you by mistake, please let us know.',
+  };
+}
+
 export function reportReadyEmail(p: { firstName?: string | null; sessionDate: Date }): EmailContent {
   return {
     tag: 'sessions.report_ready',

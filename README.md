@@ -36,6 +36,7 @@ Monorepo with three deployables that talk **only over HTTP/WebSocket**:
 │   └── tests/                # pytest suite
 ├── cron/       # Docker only: calls the backend's daily jobs (Vercel uses vercel.json)
 ├── n8n/        # n8n automation workflows (not part of docker-compose.yml)
+├── automation-mail/  # Cloudflare Worker: schedule, reminder and join-link emails
 └── ...
 ```
 
