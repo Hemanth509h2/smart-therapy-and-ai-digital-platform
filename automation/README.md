@@ -9,7 +9,6 @@ same messages, so n8n is no longer needed once this is deployed.
 |---|---|---|
 | 01 daily doctor schedule | `DailyScheduleWorkflow` | every day at 07:00 India time (`30 1 * * *` UTC) |
 | 02 session reminders | `RemindersWorkflow` | every 15 minutes (sessions 60-75 min and 24 h-24 h 15 min away) |
-| 03 send session link | `SessionLinkWorkflow` | `POST /send-session-link` with `{"sessionId": "..."}` |
 | 04 doctor chatbot | `DoctorChatbotWorkflow` | each WhatsApp text message (`POST /whatsapp`) |
 
 How it differs from n8n:
@@ -47,7 +46,7 @@ npx wrangler secret put WHATSAPP_PHONE_NUMBER_ID  # the sending number's id from
 npx wrangler secret put WHATSAPP_VERIFY_TOKEN     # any random string, also typed into Meta's webhook settings
 npx wrangler secret put WHATSAPP_APP_SECRET       # Meta app > App settings > Basic > App secret
 npx wrangler secret put ANTHROPIC_API_KEY
-npx wrangler secret put WEBHOOK_SECRET            # e.g. `openssl rand -hex 32`; callers of /send-session-link send it
+npx wrangler secret put WEBHOOK_SECRET            # e.g. `openssl rand -hex 32`; callers of /run/* send it
 
 npx wrangler deploy
 ```
@@ -71,16 +70,13 @@ Then, in the Meta developer console, go to WhatsApp > Configuration > Webhook:
 Turn off the n8n workflows (and any n8n container) once this is live, or
 every message goes out twice.
 
-The schedules use the Workflows `schedules` setting, which `/run/*` does not
-exercise. About 15 minutes after the first deploy, check a reminders run
+The schedules are Worker cron triggers (`triggers.crons`) that start the two
+workflows; a Workflow's own schedules setting needs a paid plan. Runs are kept
+3 days, the Free plan's limit. About 15 minutes after the first deploy, check a reminders run
 happened: `npx wrangler workflows instances list staad-session-reminders`.
 
-The join link in workflow 03 is built by the backend from its `APP_URL` (or
-from the first `ALLOWED_ORIGINS` entry when `APP_URL` is unset). Set `APP_URL`
-on the backend Worker so links point at the right site.
-
 WhatsApp only allows free-form text to someone who messaged the number in the
-last 24 hours. The schedule, reminders and join links are business-initiated,
+last 24 hours. The schedule and reminders are business-initiated,
 so to reach everyone they need approved message templates. Until then, Meta
 refuses those sends with error 131047. The step logs the refusal and the
 workflow carries on with the next message. The same limit applied to n8n.
@@ -90,7 +86,6 @@ workflow carries on with the next message. The same limit applied to n8n.
 | Route | What |
 |---|---|
 | `GET /` | `{"status":"ok"}` |
-| `POST /send-session-link` | header `x-staad-webhook-secret`; body `{"sessionId"}`; 202 with the run id. Also answers at n8n's path `/webhook/staad-send-session-link`, so callers only change the host. |
 | `GET /whatsapp` | Meta's webhook verification |
 | `POST /whatsapp` | Meta's message events; requests without a valid `X-Hub-Signature-256` get 403 |
 | `POST /run/daily-schedule`, `POST /run/reminders` | run 01 / 02 now (header `x-staad-webhook-secret`), for testing |

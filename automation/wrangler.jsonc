@@ -24,29 +24,25 @@
   // the backend runs somewhere else (Docker, Vercel): BACKEND_URL is used then.
   "services": [{ "binding": "BACKEND", "service": "smart-backend" }],
 
+  // Cron triggers (UTC) start the scheduled workflows: see scheduled() in
+  // src/index.ts. (A Workflow's own schedules setting needs a paid plan.)
+  "triggers": { "crons": ["30 1 * * *", "*/15 * * * *"] },
+
+  // Run history: the Free plan keeps runs at most 3 days.
   "workflows": [
     {
-      // n8n 01: 07:00 India time = 01:30 UTC (cron runs in UTC).
+      // n8n 01: started by the 01:30 UTC cron above (07:00 India time).
       "name": "staad-daily-schedule",
       "binding": "DAILY_SCHEDULE",
       "class_name": "DailyScheduleWorkflow",
-      "schedules": "30 1 * * *",
-      "default_retention": { "success_retention": "7 days", "error_retention": "14 days" }
+      "default_retention": { "success_retention": "3 days", "error_retention": "3 days" }
     },
     {
-      // n8n 02: every 15 minutes.
+      // n8n 02: started by the every-15-minutes cron above.
       "name": "staad-session-reminders",
       "binding": "REMINDERS",
       "class_name": "RemindersWorkflow",
-      "schedules": "*/15 * * * *",
-      "default_retention": { "success_retention": "2 days", "error_retention": "7 days" }
-    },
-    {
-      // n8n 03: POST /send-session-link.
-      "name": "staad-session-link",
-      "binding": "SESSION_LINK",
-      "class_name": "SessionLinkWorkflow",
-      "default_retention": { "success_retention": "7 days", "error_retention": "14 days" }
+      "default_retention": { "success_retention": "3 days", "error_retention": "3 days" }
     },
     {
       // n8n 04: WhatsApp webhook POST /whatsapp. Instances get a 1-day

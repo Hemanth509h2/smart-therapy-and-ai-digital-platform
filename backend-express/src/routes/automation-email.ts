@@ -9,7 +9,7 @@ import { mailConfigured } from '@/lib/core/mail';
 import { emailLink } from '@/lib/email/format';
 import { sendServiceEmail } from '@/lib/email/notify';
 import { clientEmails, therapistContact } from '@/lib/email/recipients';
-import { dailyScheduleEmail, sessionLinkEmail, sessionReminderEmail } from '@/lib/email/templates';
+import { dailyScheduleEmail, sessionReminderEmail } from '@/lib/email/templates';
 import type { EmailContent } from '@/lib/email/layout';
 import { getOrCreateGuestInvite } from '@/lib/sessions/guest-invite';
 
@@ -179,38 +179,5 @@ router.post('/automation/email/reminders/:sessionId', handle(async (req, res) =>
     return r === 'sent' ? res.json({ sent: true }) : skipped(res, 'already sent');
   } catch (error: any) {
     return send(res, errorResponse(error, 'automation email reminder'));
-  }
-}));
-
-// ---- 03: send session link -----------------------------------------------------
-
-// POST /api/automation/email/sessions/:sessionId/join-link?runId=...
-// Emails the client their join link. runId (the Workflow run) is the once-key:
-// a retry of the same run doesn't send it again, a new run does.
-router.post('/automation/email/sessions/:sessionId/join-link', handle(async (req, res) => {
-  try {
-    const denied = rejectUnlessAutomation(req);
-    if (denied) return send(res, denied);
-    const runId = queryParams(req).get('runId') ?? '';
-    if (!runId || runId.length > 200) return res.status(400).json({ error: 'Give the runId.' });
-
-    const session = await prisma.session.findUnique({ where: { id: req.params.sessionId }, include: { client: true } });
-    if (!session) return res.status(404).json({ error: 'This session no longer exists. It may have been deleted.' });
-    if (session.status === 'CANCELLED' || session.status === 'COMPLETED') {
-      return res.status(409).json({ error: `This session is ${session.status.toLowerCase()}, so it has no join link.` });
-    }
-    if (!mailConfigured()) return skipped(res, 'email is not set up on the server');
-    const recipients = await clientEmails(session.client);
-    if (!recipients.length) return skipped(res, 'client has no email');
-
-    const invite = await getOrCreateGuestInvite(session);
-    const joinUrl = emailLink(`/join/${invite.token}`);
-    if (!joinUrl) return skipped(res, 'APP_URL is not set, so there is no link to send');
-    const therapist = await therapistContact(session.therapistId).catch(() => null);
-    const content = sessionLinkEmail({ therapistName: therapist?.fullName ?? '', when: session.scheduledAt, joinUrl });
-    const r = await sendOnce(`link:${session.id}:${runId}`, 'Session', recipients, content);
-    return r === 'sent' ? res.json({ sent: true }) : skipped(res, 'already sent');
-  } catch (error: any) {
-    return send(res, errorResponse(error, 'automation email join link'));
   }
 }));

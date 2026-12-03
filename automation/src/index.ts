@@ -1,14 +1,11 @@
 // staad-automation: the n8n workflows in ../n8n, rebuilt as Cloudflare Workflows.
 //
-//   01 daily doctor schedule  DailyScheduleWorkflow   schedule in wrangler.jsonc (07:00 India time)
-//   02 session reminders      RemindersWorkflow       schedule in wrangler.jsonc (every 15 minutes)
-//   03 send session link      SessionLinkWorkflow     POST /send-session-link {"sessionId"}
+//   01 daily doctor schedule  DailyScheduleWorkflow   cron 30 1 * * * (07:00 India time)
+//   02 session reminders      RemindersWorkflow       cron */15 * * * *
 //   04 doctor chatbot         DoctorChatbotWorkflow   WhatsApp webhook GET/POST /whatsapp
 //
 // HTTP routes:
 //   GET  /                         {"status":"ok"}
-//   POST /send-session-link        header x-staad-webhook-secret; also at
-//                                  /webhook/staad-send-session-link (n8n's path)
 //   GET  /whatsapp                 Meta's webhook verification
 //   POST /whatsapp                 Meta's message events (signed with the app secret)
 //   POST /run/daily-schedule       run 01 now   } header x-staad-webhook-secret,
@@ -20,7 +17,6 @@ export { ChatMemory } from './chat-memory';
 export { DailyScheduleWorkflow } from './workflows/daily-schedule';
 export { DoctorChatbotWorkflow } from './workflows/doctor-chatbot';
 export { RemindersWorkflow } from './workflows/reminders';
-export { SessionLinkWorkflow } from './workflows/session-link';
 
 // Chatbot instances hold client details in their step history: keep them a
 // short time. A WhatsApp message older than this is not answered (Meta
@@ -30,20 +26,6 @@ const MAX_MESSAGE_AGE_S = 60 * 60;
 
 function hasSecret(request: Request, env: Env): boolean {
   return safeEqual(request.headers.get('x-staad-webhook-secret'), env.WEBHOOK_SECRET);
-}
-
-async function sendSessionLink(request: Request, env: Env): Promise<Response> {
-  if (!hasSecret(request, env)) return json({ error: 'Forbidden' }, 403);
-  let body: any;
-  try {
-    body = await request.json();
-  } catch {
-    return json({ error: 'Send JSON: {"sessionId": "..."}' }, 400);
-  }
-  const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
-  if (!sessionId || sessionId.length > 200) return json({ error: 'Give the sessionId.' }, 400);
-  const instance = await env.SESSION_LINK.create({ params: { sessionId } });
-  return json({ ok: true, id: instance.id }, 202);
 }
 
 async function runNow(env: Env, workflow: Workflow): Promise<Response> {
@@ -105,16 +87,36 @@ async function whatsAppEvent(request: Request, env: Env): Promise<Response> {
   return new Response('ok');
 }
 
+// Cron (wrangler.jsonc "triggers") -> the workflow it starts. The instance id
+// is the scheduled minute, so a repeated cron event starts it only once.
+const CRONS: Record<string, { name: string; binding: (env: Env) => Workflow }> = {
+  '30 1 * * *': { name: 'daily', binding: (env) => env.DAILY_SCHEDULE },
+  '*/15 * * * *': { name: 'reminders', binding: (env) => env.REMINDERS },
+};
+
+async function startScheduled(controller: ScheduledController, env: Env) {
+  const job = CRONS[controller.cron];
+  if (!job) return console.warn(`[cron] no workflow for "${controller.cron}"`);
+  const id = `${job.name}-${new Date(controller.scheduledTime).toISOString().slice(0, 16).replace(/[^0-9]/g, '')}`;
+  try {
+    await job.binding(env).create({ id });
+  } catch (err) {
+    if (!isAlreadyExists(err)) throw err;
+  }
+}
+
 export default {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(startScheduled(controller, env));
+  },
+
+
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const route = `${request.method} ${url.pathname.replace(/\/+$/, '') || '/'}`;
     switch (route) {
       case 'GET /':
         return json({ status: 'ok' });
-      case 'POST /send-session-link':
-      case 'POST /webhook/staad-send-session-link':
-        return sendSessionLink(request, env);
       case 'GET /whatsapp':
         return verifyWhatsApp(url, env);
       case 'POST /whatsapp':

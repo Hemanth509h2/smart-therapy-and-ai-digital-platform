@@ -1,14 +1,14 @@
 # STAAD mail automation (Cloudflare Workflows)
 
 The email twin of `../automation`. That Worker sends WhatsApp messages and
-stays as it is; this one, `staad-mail-automation`, sends the same three
-notifications as emails. Both can run side by side.
+stays as it is; this one, `staad-mail-automation`, sends the schedule and
+the reminders as emails. Both can run side by side.
 
 | WhatsApp (`../automation`) | Email (this Worker) | To | Starts |
 |---|---|---|---|
 | 01 daily doctor schedule | `DailyScheduleWorkflow` | each therapist with sessions today | every day at 07:00 India time |
 | 02 session reminders | `RemindersWorkflow` | the client, with their join link | about 1 hour and about 24 hours before a session (checked every 15 minutes) |
-| 03 send session link | `SessionLinkWorkflow` | the client | `POST /send-session-link` with `{"sessionId": "..."}` |
+| 03 send session link | (removed) | | removed from both Workers |
 | 04 doctor chatbot | (none) | | WhatsApp only |
 
 How it works:
@@ -21,10 +21,9 @@ How it works:
   file: the email the therapist entered and their own login email.
   Placeholder addresses are never used. Someone with no email is skipped.
 - Each email is sent at most once: the backend records a key per email in
-  the audit log (`automation.email`). Keys are therapist + day, session + window,
-  or session + run. A step that retries after the email went out is skipped.
-- A cancelled, completed or past session gets no reminder. A link for a
-  deleted, cancelled or completed session fails the run without sending.
+  the audit log (`automation.email`). Keys are therapist + day and
+  session + window. A step that retries after the email went out is skipped.
+- A cancelled, completed or past session gets no reminder.
 - Run history holds ids and "sent / skipped (reason)" only, never names or
   addresses.
 
@@ -35,7 +34,7 @@ cd automation-mail
 npm install
 
 npx wrangler secret put AUTOMATION_API_KEY   # same value as the backend's AUTOMATION_API_KEY
-npx wrangler secret put WEBHOOK_SECRET       # e.g. `openssl rand -hex 32`; callers of /send-session-link send it
+npx wrangler secret put WEBHOOK_SECRET       # e.g. `openssl rand -hex 32`; callers of /run/* send it
 
 npx wrangler deploy
 ```
@@ -45,7 +44,8 @@ On the backend:
 - Set the SMTP values (see `backend-express/.env.example`) and choose the
   sessions sender on Admin > Mail.
 - Set `APP_URL` so join links point at the right site. Without it,
-  reminders go out without a link and session-link emails are skipped.
+  reminders go out without a link. (When `APP_URL` is unset, the first
+  `ALLOWED_ORIGINS` entry is used.)
 
 In `wrangler.jsonc`, `BACKEND_URL` and the `services` block work the same way
 as in `../automation`.
@@ -68,7 +68,6 @@ About 15 minutes after the first deploy, check that a reminders run happened:
 | Route | What |
 |---|---|
 | `GET /` | `{"status":"ok"}` |
-| `POST /send-session-link` | header `x-staad-webhook-secret`; body `{"sessionId"}`; 202 with the run id |
 | `POST /run/daily-schedule`, `POST /run/reminders` | run 01 / 02 now (header `x-staad-webhook-secret`), for testing |
 
 ## Local development

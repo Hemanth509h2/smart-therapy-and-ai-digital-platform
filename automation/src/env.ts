@@ -2,13 +2,11 @@
 // Secrets are set with `npx wrangler secret put <NAME>`; see README.md.
 import type { ChatMemory } from './chat-memory';
 import type { ChatbotParams } from './workflows/doctor-chatbot';
-import type { SessionLinkParams } from './workflows/session-link';
 
 export interface Env {
   // Workflows
   DAILY_SCHEDULE: Workflow;
   REMINDERS: Workflow;
-  SESSION_LINK: Workflow<SessionLinkParams>;
   DOCTOR_CHATBOT: Workflow<ChatbotParams>;
   // Last few chatbot messages per doctor (Durable Object, strongly consistent)
   CHAT_MEMORY: DurableObjectNamespace<ChatMemory>;
@@ -31,5 +29,5 @@ export interface Env {
   WHATSAPP_VERIFY_TOKEN: string; // any string; the same one goes into Meta's webhook settings
   WHATSAPP_APP_SECRET: string; // Meta app secret, checks X-Hub-Signature-256
   ANTHROPIC_API_KEY: string;
-  WEBHOOK_SECRET: string; // callers of /send-session-link send it as x-staad-webhook-secret
+  WEBHOOK_SECRET: string; // callers of /run/* send it as x-staad-webhook-secret
 }

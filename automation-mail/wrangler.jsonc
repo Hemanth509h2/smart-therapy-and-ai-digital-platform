@@ -40,12 +40,6 @@
       "binding": "REMINDERS",
       "class_name": "RemindersWorkflow",
       "default_retention": { "success_retention": "3 days", "error_retention": "3 days" }
-    },
-    {
-      "name": "staad-mail-session-link",
-      "binding": "SESSION_LINK",
-      "class_name": "SessionLinkWorkflow",
-      "default_retention": { "success_retention": "3 days", "error_retention": "3 days" }
     }
   ]
 }

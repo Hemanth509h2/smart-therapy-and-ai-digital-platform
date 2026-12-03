@@ -4,11 +4,9 @@
 //
 //   01 daily schedule email   DailyScheduleWorkflow   cron tick at 01:30 UTC (07:00 India time)
 //   02 session reminder email RemindersWorkflow       every 15 minutes
-//   03 session link email     SessionLinkWorkflow     POST /send-session-link {"sessionId"}
 //
 // HTTP routes:
 //   GET  /                         {"status":"ok"}
-//   POST /send-session-link        header x-staad-webhook-secret
 //   POST /run/daily-schedule       run 01 now   } header x-staad-webhook-secret,
 //   POST /run/reminders            run 02 now   } for testing
 import type { Env } from './env';
@@ -16,24 +14,9 @@ import { isAlreadyExists, json, safeEqual } from './lib/util';
 
 export { DailyScheduleWorkflow } from './workflows/daily-schedule';
 export { RemindersWorkflow } from './workflows/reminders';
-export { SessionLinkWorkflow } from './workflows/session-link';
 
 function hasSecret(request: Request, env: Env): boolean {
   return safeEqual(request.headers.get('x-staad-webhook-secret'), env.WEBHOOK_SECRET);
-}
-
-async function sendSessionLink(request: Request, env: Env): Promise<Response> {
-  if (!hasSecret(request, env)) return json({ error: 'Forbidden' }, 403);
-  let body: any;
-  try {
-    body = await request.json();
-  } catch {
-    return json({ error: 'Send JSON: {"sessionId": "..."}' }, 400);
-  }
-  const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
-  if (!sessionId || sessionId.length > 200) return json({ error: 'Give the sessionId.' }, 400);
-  const instance = await env.SESSION_LINK.create({ params: { sessionId } });
-  return json({ ok: true, id: instance.id }, 202);
 }
 
 async function runNow(env: Env, workflow: Workflow): Promise<Response> {
@@ -73,8 +56,6 @@ export default {
     switch (route) {
       case 'GET /':
         return json({ status: 'ok' });
-      case 'POST /send-session-link':
-        return sendSessionLink(request, env);
       case 'POST /run/daily-schedule':
         return hasSecret(request, env) ? runNow(env, env.DAILY_SCHEDULE) : json({ error: 'Forbidden' }, 403);
       case 'POST /run/reminders':
