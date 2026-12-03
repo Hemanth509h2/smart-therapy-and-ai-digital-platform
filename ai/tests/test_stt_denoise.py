@@ -28,7 +28,7 @@ BROWSER_QUERY = {"input_audio_codec": "pcm_s16le", "sample_rate": "16000"}
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
     for k in ("STT_NOISE_SUPPRESSION", "STT_TOKEN_SECRET", "SARVAM_API_KEY", "SARVAM_WS_URL", "NODE_ENV",
-              "STT_DENOISE_MAX_DELAY_MS"):
+              "STT_DENOISE_MAX_DELAY_MS", "STT_SPEECH_GATE"):
         monkeypatch.delenv(k, raising=False)
     # Without STT_TOKEN_SECRET the relay refuses every connection unless a
     # developer opts in (stt.proxy.no_auth_allowed); these tests run tokenless.
@@ -138,8 +138,9 @@ def test_output_keeps_pace_with_input():
         total_in += len(chunk) // 2
         total_out += len(d.process(chunk)) // 2
     d.close()
-    # Output trails by less than one RNNoise frame (160 samples at 16 kHz).
-    assert 0 <= total_in - total_out < 160
+    # Output trails by less than one RNNoise frame (160 samples at 16 kHz) plus
+    # the speech gate's look-ahead (GATE_LOOKAHEAD frames of 160 samples).
+    assert 0 <= total_in - total_out < 160 * (1 + denoise.GATE_LOOKAHEAD)
 
 
 def test_silence_stays_silent():
@@ -147,6 +148,84 @@ def test_silence_stays_silent():
     out = d.process(bytes(2 * RATE))
     d.close()
     assert rms(out) < 1
+
+
+# --- speech gate ----------------------------------------------------------------
+
+FS = denoise.FRAME_SIZE
+
+
+def gate_run(vads, level=1000.0):
+    """Feeds constant-level frames with the given speech scores through a gate,
+    in uneven batches; returns each output frame's mean level."""
+    g = denoise.SpeechGate()
+    frames = np.full((len(vads), FS), level)
+    out, i = [], 0
+    for size in [1, 3, 2, 5] * len(vads):
+        if i >= len(vads):
+            break
+        out.append(g.process(frames[i:i + size], vads[i:i + size]))
+        i += size
+    flat = np.concatenate(out)
+    return flat.reshape(-1, FS).mean(axis=1) / level
+
+
+def test_gate_turns_non_speech_down():
+    levels = gate_run([0.0] * 40)
+    floor = 10 ** (denoise.GATE_FLOOR_DB / 20)
+    assert np.allclose(levels, floor)
+
+
+def test_gate_opens_before_speech_starts():
+    """Look-ahead: the frames just before speech are already at full level, so
+    the start of the first syllable is not cut."""
+    vads = [0.0] * 20 + [0.9] * 10 + [0.0] * 60
+    levels = gate_run(vads)
+    start = 20 - denoise.GATE_LOOKAHEAD
+    assert levels[start - 1] < 0.2  # still closed
+    assert np.all(levels[start + 1:30] > 0.99)  # fully open through the speech
+
+
+def test_gate_holds_open_through_short_pauses():
+    gap = denoise.GATE_HOLD_FRAMES - 5
+    vads = [0.9] * 10 + [0.0] * gap + [0.9] * 10 + [0.0] * 5
+    levels = gate_run(vads)
+    assert np.all(levels[2:10 + gap + 10 - denoise.GATE_LOOKAHEAD] > 0.99)
+
+
+def test_gate_closes_smoothly_after_speech():
+    vads = [0.9] * 10 + [0.0] * 80
+    levels = gate_run(vads)
+    tail = levels[10 + denoise.GATE_HOLD_FRAMES - denoise.GATE_LOOKAHEAD:]
+    steps = np.abs(np.diff(tail))
+    assert tail[-1] < 0.11 and steps.max() < 0.25  # down to the floor, no jump
+
+
+def test_gate_ramps_within_a_frame():
+    """No step inside the output: a gain change is spread over a frame."""
+    g = denoise.SpeechGate()
+    out = g.process(np.full((30, FS), 1000.0), [0.0] * 10 + [0.9] * 20)
+    assert np.abs(np.diff(out)).max() < 1000 * 1.0 / FS * 2
+
+
+def test_gate_can_be_switched_off(monkeypatch):
+    monkeypatch.setenv("STT_SPEECH_GATE", "false")
+    d = denoise.StreamDenoiser()
+    assert d._gate is None
+    d.close()
+    monkeypatch.delenv("STT_SPEECH_GATE")
+    d = denoise.StreamDenoiser()
+    assert d._gate is not None
+    d.close()
+
+
+def test_gate_cuts_leftover_noise_further():
+    noise = pcm(white_noise(3))
+    plain, gated = denoise.StreamDenoiser(gate=False), denoise.StreamDenoiser(gate=True)
+    a, b = plain.process(noise), gated.process(noise)
+    plain.close(), gated.close()
+    extra_db = 20 * np.log10(max(rms(a[RATE:]), 1e-9) / max(rms(b[RATE:]), 1e-9))
+    assert extra_db > 10, f"gate only took off {extra_db:.1f} dB"
 
 
 def test_closed_denoiser_refuses_work():
@@ -416,3 +495,12 @@ def test_worker_count_reads_cgroup_v1_and_never_drops_below_one():
     assert denoise.worker_count({}, read=fake_files(files), usable_cpus=lambda: 8) == 1
     unlimited = {"/sys/fs/cgroup/memory/memory.limit_in_bytes": str(2 ** 63 - 4096)}
     assert denoise.worker_count({}, read=fake_files(unlimited), usable_cpus=lambda: 8) == 8
+
+
+def test_health_reports_speech_gate(monkeypatch):
+    assert json.loads(server.health_body())["speechGate"] is True
+    monkeypatch.setenv("STT_SPEECH_GATE", "false")
+    assert json.loads(server.health_body())["speechGate"] is False
+    monkeypatch.delenv("STT_SPEECH_GATE")
+    monkeypatch.setenv("STT_NOISE_SUPPRESSION", "off")  # the gate needs RNNoise's scores
+    assert json.loads(server.health_body())["speechGate"] is False

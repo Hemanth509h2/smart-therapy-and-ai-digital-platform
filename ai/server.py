@@ -227,6 +227,7 @@ def health_body(env=os.environ):
         "authConfigured": bool(env.get("STT_TOKEN_SECRET")),
         "sarvamConfigured": bool(env.get("SARVAM_API_KEY")),
         "noiseSuppression": stt.denoise.is_active(env),
+        "speechGate": stt.denoise.is_active(env) and stt.denoise.speech_gate_enabled(env),
         "assistantConfigured": openrouter.is_configured(env),
         "callPlanConfigured": call_plan.is_configured(env),
         "studyMaterialSearch": rag.is_configured(rag.HIPAA_DB, env) and rag.can_embed(env),

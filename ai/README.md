@@ -20,6 +20,10 @@ and all app data; it sends this service only what each AI task needs.
   fails, switches to the original audio rather than slowing transcription.
   Turn it off with `STT_NOISE_SUPPRESSION=false`; `/health` reports
   `noiseSuppression`.
+  On top of that, frames RNNoise scores as non-speech are turned down a further
+  20 dB (with 20 ms look-ahead and a 250 ms hold, so speech is untouched), so
+  leftover noise between words doesn't reach Sarvam's sensitive voice detection
+  as phantom lines. Off with `STT_SPEECH_GATE=false`; `/health` reports `speechGate`.
 - `call_plan/`: the call-plan AI agent behind the "Call Plan" tab of the AI Notes
   popup (WebSocket `/call-plan`). The therapist uploads or pastes the client's
   previous notes; the agent reads them, searches the STAAD module reports

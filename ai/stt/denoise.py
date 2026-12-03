@@ -19,6 +19,15 @@ on the server's event loop and not in threads: the per-frame Python work holds
 the GIL, which stalled every connection when tried with threads. Each stream
 stays on one worker, so its audio is processed in order.
 
+Speech gate. RNNoise also scores each frame for speech (0..1). Between words
+and while nobody talks, the noise RNNoise leaves behind (keyboard clicks, a
+fan's hiss, a TV) is quiet but not silent, and Sarvam's sensitive voice
+detection (high_vad_sensitivity) turns it into phantom lines. So frames
+without speech are turned down a further GATE_FLOOR_DB, and back up the moment
+speech starts. It looks GATE_LOOKAHEAD frames (20 ms) ahead so the first
+syllable is never cut, and holds open for GATE_HOLD_FRAMES (250 ms) so pauses
+inside a sentence are kept as they are. Off with STT_SPEECH_GATE=false.
+
 Noise suppression is on unless STT_NOISE_SUPPRESSION is false/0/off/no. If the
 library is missing, a worker fails, or a stream falls behind (see proxy.py),
 audio passes through unchanged: transcription must never break because of it.
@@ -48,6 +57,13 @@ FRAME_SIZE = 480  # RNNoise frame: 10 ms at 48 kHz
 STREAM_RATE = 16000
 RATIO = RNNOISE_RATE // STREAM_RATE  # 3
 OFF_VALUES = {"false", "0", "off", "no"}
+
+# Speech gate (see the module docstring).
+GATE_OPEN_VAD = 0.5  # RNNoise speech probability that opens the gate
+GATE_LOOKAHEAD = 2  # frames (10 ms each) of look-ahead; adds 20 ms of delay
+GATE_HOLD_FRAMES = 25  # stays open 250 ms after the last speech frame
+GATE_FLOOR_DB = -20.0  # extra attenuation of non-speech frames
+GATE_RELEASE_FRAMES = 5  # closes over 50 ms; opens within one frame
 
 _LIB_NAMES = {"Windows": "rnnoise.dll", "Linux": "librnnoise.so", "Darwin": "librnnoise.dylib"}
 _lib = None
@@ -123,12 +139,47 @@ class _StreamingFir:
         return np.convolve(buf, self.taps, mode="valid")
 
 
+def speech_gate_enabled(env=os.environ):
+    return env.get("STT_SPEECH_GATE", "").strip().lower() not in OFF_VALUES
+
+
+class SpeechGate:
+    """Turns non-speech frames down, given RNNoise's speech probability for each.
+    Streaming: frames go in as RNNoise produces them and come out GATE_LOOKAHEAD
+    frames later, so the decision for a frame can see the frames after it.
+    Gain changes are ramped across a frame so they never click."""
+
+    def __init__(self, floor_db=GATE_FLOOR_DB):
+        self.floor = 10 ** (floor_db / 20)
+        self.gain = self.floor  # closed until the first speech
+        self.hold = 0
+        self._frames = []  # (samples, vad) waiting for their look-ahead
+        self._step = (1 - self.floor) / GATE_RELEASE_FRAMES
+
+    def process(self, frames, vads):
+        """frames: (n, FRAME_SIZE) float array; vads: n probabilities.
+        Returns the frames that are ready, gated, as one flat float array."""
+        self._frames.extend(zip(frames, vads))
+        out = []
+        while len(self._frames) > GATE_LOOKAHEAD:
+            samples, _ = self._frames[0]
+            ahead = max(v for _, v in self._frames[:GATE_LOOKAHEAD + 1])
+            self._frames.pop(0)
+            self.hold = GATE_HOLD_FRAMES if ahead >= GATE_OPEN_VAD else max(0, self.hold - 1)
+            target = 1.0 if self.hold > 0 else self.floor
+            new_gain = target if target >= self.gain else max(target, self.gain - self._step)
+            ramp = np.linspace(self.gain, new_gain, FRAME_SIZE, endpoint=False) if new_gain != self.gain else self.gain
+            out.append(samples * ramp)
+            self.gain = new_gain
+        return np.concatenate(out) if out else np.zeros(0)
+
+
 class StreamDenoiser:
     """Denoises one 16 kHz pcm_s16le stream; one per connection. Calls must come
     in stream order, but may run on any thread: a lock keeps close() from
     freeing the RNNoise state while a frame is being processed."""
 
-    def __init__(self):
+    def __init__(self, gate=None):
         lib = _load_library()
         if lib is None:
             raise OSError("RNNoise unavailable")
@@ -142,6 +193,9 @@ class StreamDenoiser:
         self._pending = np.zeros(0, dtype=np.float32)  # 48 kHz samples waiting for a full frame
         self._odd_byte = b""
         self.samples_in = 0  # 16 kHz samples received so far
+        if gate is None:
+            gate = speech_gate_enabled()
+        self._gate = SpeechGate() if gate else None
 
     def process(self, pcm):
         """16 kHz pcm_s16le bytes in, denoised 16 kHz pcm_s16le bytes out. Output
@@ -169,13 +223,19 @@ class StreamDenoiser:
             return b""
         # RNNoise works in place on float samples in int16 range, frame by frame.
         frames = np.ascontiguousarray(audio48[:n_frames * FRAME_SIZE], dtype=np.float32)
+        vads = []
         for i in range(n_frames):
             ptr = frames[i * FRAME_SIZE:(i + 1) * FRAME_SIZE].ctypes.data_as(ctypes.POINTER(ctypes.c_float))
-            self._lib.rnnoise_process_frame(self._state, ptr, ptr)
+            vads.append(self._lib.rnnoise_process_frame(self._state, ptr, ptr))
 
+        audio = frames.astype(np.float64)
+        if self._gate is not None:
+            audio = self._gate.process(audio.reshape(n_frames, FRAME_SIZE), vads)
+            if audio.size == 0:
+                return b""
         # Frames are a multiple of 3 samples long, so decimating each batch on
         # its own keeps the same phase as decimating the whole stream.
-        out = self._down(frames.astype(np.float64))[::RATIO]
+        out = self._down(audio)[::RATIO]
         return np.clip(np.rint(out), -32768, 32767).astype("<i2").tobytes()
 
     def close(self):
