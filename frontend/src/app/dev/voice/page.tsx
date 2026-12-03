@@ -56,6 +56,7 @@ const PRONUNCIATION_SAMPLES: { text: string; language: VoiceLanguage; note: stri
 const ZONOS_SAMPLES: { text: string; language: VoiceLanguage }[] = [
   { text: 'Well done! Now drag the red apple into the basket.', language: 'en-IN' },
   { text: 'Say: "I am having the thought that I am not good enough."', language: 'en-IN' },
+  { text: 'You scored 12 out of 15. 7 + 5 = 12.', language: 'en-IN' },
   { text: 'शाबाश! अब लाल सेब को टोकरी में रखो।', language: 'hi-IN' },
   { text: 'చాలా బాగుంది! ఇప్పుడు ఎర్ర ఆపిల్‌ను బుట్టలో పెట్టు.', language: 'te-IN' },
 ]

@@ -27,11 +27,13 @@
 // - There is no Indian-English voice. 'en-IN' uses a British voice by default.
 //   The experimental 'hindi-accent' option has the Hindi voice read English.
 // - The browser build does no text normalisation, so lines go through
-//   staadVoice's normaliseForSpeech() first, as they do for the Web Speech path.
+//   staadVoice's normaliseForSpeech() first, as they do for the Web Speech path,
+//   and English numbers are spelled out here (it skips English digits).
 // - Audio plays on THIS device only. Nothing is published to the LiveKit room.
 
 import { useSyncExternalStore } from 'react'
 import { createPcmAssembler } from './pcmChunks'
+import { spellNumbersEn } from './numberWords'
 import type { VoiceLanguage } from './staadVoice'
 
 /* ---------------------------------------------------------------------------
@@ -429,7 +431,8 @@ async function generate(line: QueuedLine): Promise<void> {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        text: line.text,
+        // English digits are skipped by this build: spell them out (numberWords.ts).
+        text: line.language === 'en-IN' ? spellNumbersEn(line.text) : line.text,
         language: voice.language,
         speaker_embedding_id: voice.id,
         stream: true,
