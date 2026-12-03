@@ -3,9 +3,12 @@
 // Therapist-only EN / हिं / తె switch for module voice output.
 // Same interaction and styling family as the EN/हिं/Both text toggle already used
 // by the Skill Development modules; this one drives SPEECH, not on-screen text.
+// The trailing "HD" button (Zonos3Toggle) is separate: it switches THIS device
+// to the on-device ZONOS3 voice and is not shared with the other participant.
 
 import { VOICE_LANGUAGES, setVoiceLanguage } from '@/lib/voice/useVoiceLanguage'
 import { staadCancel, type VoiceLanguage } from '@/lib/voice/staadVoice'
+import Zonos3Toggle from './Zonos3Toggle'
 
 const DEVANAGARI = "'Noto Sans Devanagari', 'DM Sans', sans-serif"
 const TELUGU = "'Noto Sans Telugu', 'DM Sans', sans-serif"
@@ -50,6 +53,8 @@ export default function VoiceLanguageToggle({
           </button>
         ))}
       </div>
+      {/* This device only: the on-device ZONOS3 voice (not synced). */}
+      <Zonos3Toggle />
     </div>
   )
 }

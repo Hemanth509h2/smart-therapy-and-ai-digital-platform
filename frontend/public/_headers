@@ -8,6 +8,8 @@
 #   then served stale for up to 30 more days while revalidating.
 # /mediapipe: wasm runtime and model whose names don't change between
 #   @mediapipe/tasks-vision versions -> 1 day, plus 7 days stale-while-revalidate.
+# /zonos3: the vendored ZONOS3 engine (scripts/build-zonos3-engine.sh), fixed
+#   names across rebuilds -> same as /mediapipe.
 
 /_next/static/*
   Cache-Control: public, max-age=31536000, immutable
@@ -19,4 +21,7 @@
   Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
 
 /mediapipe/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/zonos3/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800

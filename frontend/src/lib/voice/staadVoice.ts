@@ -27,6 +27,15 @@
 // line in a Hindi session is read by the English voice, not a Hindi one), and,
 // when no Telugu voice is installed, transliterates Telugu script to Devanagari
 // for the Hindi fallback voice — which otherwise cannot read it at all.
+//
+// ON-DEVICE NEURAL VOICE (EXPERIMENTAL)
+// When the user has opted in on this device and ZONOS3-Mini has loaded
+// (see ./zonos3.ts), staadSpeak() sends the normalised line there instead of to
+// speechSynthesis: real Hindi and Telugu voices, generated locally on WebGPU.
+// Any line ZONOS3 cannot produce falls back to the Web Speech path below, and
+// staadCancel() stops both, so modules need no changes.
+
+import { cancelZonos3, isZonos3Active, speakZonos3 } from './zonos3'
 
 export type VoiceLanguage = 'en-IN' | 'hi-IN' | 'te-IN'
 type SpeechType = 'instruction' | 'praise' | 'feedback'
@@ -576,7 +585,9 @@ function dispatch(options: SpeakOptions) {
  * to the voice matching its script, so modules can pass display strings as-is.
  */
 export function staadSpeak(options: SpeakOptions): void {
-  if (!supported() || !options.text) return
+  if (!options.text) return
+  const neural = isZonos3Active()
+  if (!neural && !supported()) return
   const language = languageForScript(options.text, options.language)
   const text = normaliseForSpeech(options.text, language)
   if (!text) {
@@ -585,6 +596,17 @@ export function staadSpeak(options: SpeakOptions): void {
     return
   }
   const prepared: SpeakOptions = { ...options, text, language }
+
+  if (neural) {
+    speakZonos3({
+      text,
+      language,
+      onEnd: options.onEnd,
+      // Generation failed before any audio: say it with the browser voice.
+      fallback: () => (supported() ? dispatch(prepared) : options.onEnd?.()),
+    })
+    return
+  }
 
   const wait = cancelledAt + CANCEL_SETTLE_MS - Date.now()
   if (wait > 0) {
@@ -597,6 +619,7 @@ export function staadSpeak(options: SpeakOptions): void {
 
 /** Stop anything currently being spoken (and drop anything queued here). */
 export function staadCancel(): void {
+  cancelZonos3()
   pending = []
   settleQueue = []
   if (settleTimer) { clearTimeout(settleTimer); settleTimer = null }

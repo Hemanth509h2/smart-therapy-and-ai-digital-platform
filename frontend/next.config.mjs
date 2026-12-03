@@ -56,6 +56,11 @@ function socketTwin(origin) {
 const apiOrigin = originOf(process.env.NEXT_PUBLIC_API_URL);
 const sttOrigin = originOf(process.env.NEXT_PUBLIC_STT_RELAY_URL);
 const livekitOrigin = originOf(process.env.NEXT_PUBLIC_LIVEKIT_URL);
+// On-device ZONOS3 voice (lib/voice/zonos3.ts): its engine worker fetches the
+// model weights itself. Self-hosted weights come from this origin; otherwise
+// Hugging Face, which redirects the large shards to its CDN (*.cdn.hf.co,
+// region-dependent) and older files to *.huggingface.co.
+const zonos3ModelsOrigin = originOf(process.env.NEXT_PUBLIC_ZONOS3_MODELS_URL);
 const firebaseAuthDomain = process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
   ? `https://${process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN}`
   : null;
@@ -96,6 +101,11 @@ const csp = {
     'https://esm.sh',
     'https://cdn.jsdelivr.net',
     'https://va.vercel-scripts.com',
+    // ZONOS3 model weights (see zonos3ModelsOrigin above)
+    zonos3ModelsOrigin,
+    'https://huggingface.co',
+    'https://*.huggingface.co',
+    'https://*.hf.co',
     ...(isDev ? ['ws://localhost:*', 'ws://127.0.0.1:*'] : []), // dev reload
   ],
   'frame-src': [firebaseAuthDomain, 'https://*.firebaseapp.com', 'https://*.cashfree.com'],
@@ -152,6 +162,8 @@ const cacheHeaders = [
   { source: '/assets/:path*', headers: [{ key: 'Cache-Control', value: longCache }] },
   { source: '/assests/:path*', headers: [{ key: 'Cache-Control', value: longCache }] },
   { source: '/mediapipe/:path*', headers: [{ key: 'Cache-Control', value: mediapipeCache }] },
+  // The vendored ZONOS3 engine keeps fixed names across rebuilds, like MediaPipe.
+  { source: '/zonos3/:path*', headers: [{ key: 'Cache-Control', value: mediapipeCache }] },
 ];
 
 /** @type {import('next').NextConfig} */
