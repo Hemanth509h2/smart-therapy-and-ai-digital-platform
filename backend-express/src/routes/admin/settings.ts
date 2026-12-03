@@ -33,7 +33,7 @@ router.get('/admin/settings', handle(async (req, res) => {
       };
     });
 
-    return res.json({ settings, integrations: integrationStatus() });
+    return res.json({ settings, integrations: await integrationStatus() });
   } catch (error: any) {
     return send(res, errorResponse(error, 'Admin settings GET error', "We couldn't load the settings. Please try again."));
   }
@@ -90,7 +90,7 @@ router.patch('/admin/settings', handle(async (req, res) => {
   }
 }));
 
-function integrationStatus() {
+async function integrationStatus() {
   const env = process.env;
   const cashfreeEnv = (env.CASHFREE_ENV || '').toLowerCase();
   return {
@@ -98,7 +98,7 @@ function integrationStatus() {
       configured: !!(env.CASHFREE_APP_ID && env.CASHFREE_SECRET_KEY),
       mode: cashfreeEnv === 'production' || cashfreeEnv === 'prod' ? 'production' : cashfreeEnv ? 'sandbox' : null,
     },
-    smtp: { configured: mailConfigured(), from: defaultMailFrom() },
+    smtp: { configured: mailConfigured(), from: await defaultMailFrom() },
     livekit: { configured: !!(env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET) },
     transcription: { configured: !!env.STT_TOKEN_SECRET },
     cron: { configured: !!env.CRON_SECRET },

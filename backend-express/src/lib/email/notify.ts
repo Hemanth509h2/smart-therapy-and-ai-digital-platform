@@ -1,4 +1,5 @@
 import { mailConfigured, sendMail, type MailKind } from '@/lib/core/mail';
+import { addressList, isEmailAddress, mailOverrides, mailValue, type AlertArea } from '@/lib/core/mailSettings';
 import { getSetting, SETTING_DEFAULTS } from '@/lib/core/settings';
 import { logError } from '@/lib/http/apiError';
 import { hit } from '@/lib/http/rateLimit';
@@ -19,12 +20,7 @@ import { renderEmail, type EmailContent } from './layout';
  * still sending after the wait are kept alive with background().
  */
 
-const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]{2,}$/;
-
-/** A plausible single email address (no display names, no lists). */
-export function isEmailAddress(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 254 && EMAIL_RE.test(value.trim());
-}
+export { isEmailAddress };
 
 async function supportEmail(): Promise<string> {
   try {
@@ -74,17 +70,18 @@ export async function deliver(promises: Promise<void> | Array<Promise<void> | nu
 
 // ── Admin alerts ──────────────────────────────────────────────────────────────
 
-export type AlertArea = 'billing' | 'support' | 'safety' | 'system';
+export type { AlertArea };
 
-function addressList(value: string | undefined): string[] {
-  return (value ?? '').split(',').map((s) => s.trim()).filter(isEmailAddress);
-}
-
-/** Who gets alerts for an area: ADMIN_ALERT_EMAILS_<AREA> → ADMIN_ALERT_EMAILS → support email setting. */
+/**
+ * Who gets alerts for an area: the area's list → the general list → the
+ * support email setting. Each list is the one saved on Admin > Mail, else its
+ * .env variable (ADMIN_ALERT_EMAILS_<AREA>, ADMIN_ALERT_EMAILS).
+ */
 export async function alertRecipients(area: AlertArea): Promise<string[]> {
-  const specific = addressList(process.env[`ADMIN_ALERT_EMAILS_${area.toUpperCase()}`]);
+  const o = await mailOverrides();
+  const specific = addressList(mailValue(o, `alerts.emails.${area}`));
   if (specific.length) return specific;
-  const general = addressList(process.env.ADMIN_ALERT_EMAILS);
+  const general = addressList(mailValue(o, 'alerts.emails'));
   if (general.length) return general;
   const fallback = await supportEmail();
   return isEmailAddress(fallback) ? [fallback.trim()] : [];

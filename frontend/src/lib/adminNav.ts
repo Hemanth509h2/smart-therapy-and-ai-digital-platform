@@ -10,6 +10,7 @@ import {
   Inbox,
   Layers,
   LayoutDashboard,
+  Mail,
   MessageSquare,
   Receipt,
   ScrollText,
@@ -48,6 +49,7 @@ const ADMIN_NAV: AdminNavItem[] = [
   { href: '/admin/audit', label: 'Audit log', icon: ScrollText, permission: 'audit.read' },
   { href: '/admin/health', label: 'System health', icon: HeartPulse, permission: 'settings' },
   { href: '/admin/settings', label: 'Settings', icon: Settings, permission: 'settings' },
+  { href: '/admin/mail', label: 'Mail', icon: Mail, permission: 'settings' },
   { href: '/admin/admins', label: 'Admins', icon: Shield, permission: 'admins.manage' },
   { href: '/admin/profile', label: 'My profile', icon: UserCog },
 ];
