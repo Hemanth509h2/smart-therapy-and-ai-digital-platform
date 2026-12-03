@@ -69,11 +69,13 @@ RUN npm run build \
       -o -name '.eslintrc*' -o -name '.prettierrc*' -o -name '.editorconfig' \
       -o -name '.npmignore' -o -name '.travis.yml' \) -delete \
  && find node_modules -type d \( -name '__tests__' -o -name '.github' \) -prune -exec rm -rf {} + \
- # Prisma: the server uses the native query engine (libquery_engine-*.so.node).
- # The WebAssembly engines are only for edge runtimes and driver adapters.
+ # Prisma: both schemas use engineType = "client" (pg driver adapter, so the
+ # same client runs on Workers). Every query goes through the WebAssembly query
+ # COMPILER, which the generated clients load from their own folder
+ # (query_compiler_bg.js + query_compiler_bg.wasm): keep those, or every
+ # database call fails with a 500. Only the WebAssembly query ENGINE is unused.
  && rm -f node_modules/@prisma/client/runtime/query_engine_bg.* \
-          node_modules/@prisma/client/runtime/query_compiler_bg.* \
- && find node_modules/.prisma -type f \( -name '*.wasm' -o -name 'query_engine_bg.js' -o -name 'query_compiler_bg.js' \) -delete \
+ && find node_modules/.prisma -type f -name 'query_engine_bg.*' -delete \
  && rm -rf /root/.npm
 
 
