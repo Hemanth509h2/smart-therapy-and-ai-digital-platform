@@ -83,14 +83,16 @@ function TranscriptionBridge({
   sessionId,
   enabled,
   userRole,
+  translateTo,
   onState,
 }: {
   sessionId: string;
   enabled: boolean;
   userRole: 'therapist' | 'client';
+  translateTo?: { therapist: string | null; client: string | null };
   onState: (s: { isRecording: boolean; chunkCount: number }) => void;
 }) {
-  const { isRecording, chunkCount } = useSessionTranscription({ sessionId, enabled, userRole });
+  const { isRecording, chunkCount } = useSessionTranscription({ sessionId, enabled, userRole, translateTo });
   useEffect(() => {
     onState({ isRecording, chunkCount });
   }, [isRecording, chunkCount, onState]);
@@ -957,6 +959,25 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
     () => ({ ...translationSettings, enabled: translationActive }),
     [translationSettings, translationActive]
   );
+  // Live translation of the in-browser captions: each speaker's lines go into
+  // the language the OTHER participant speaks (ai/stt/translate.py). Null =
+  // English captions, as before.
+  const sttTranslateTo = useMemo(
+    () =>
+      translationActive
+        ? { therapist: translationSettings.client, client: translationSettings.therapist }
+        : { therapist: null, client: null },
+    [translationActive, translationSettings.client, translationSettings.therapist]
+  );
+  // Spoken translation on THIS device, set by the therapist in the Captions
+  // popup: the language this participant reads, or null. Off when both speak
+  // the same language (there is nothing to translate, only a repeat).
+  const speakTranslationsIn =
+    translationActive &&
+    translationSettings.therapist !== translationSettings.client &&
+    (isTherapist ? translationSettings.speakToTherapist : translationSettings.speakToClient)
+      ? (isTherapist ? translationSettings.therapist : translationSettings.client)
+      : null;
   const [attention, setAttention] = useState<AttentionState>({
     status: 'idle',
     score: null,
@@ -1150,6 +1171,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
         // screens. Hidden captions are still stored for the Captions popup.
         visible={captionsOnVideo}
         viewerRole={userRole}
+        speakLanguage={speakTranslationsIn}
       />
       {/* Applies caption-language changes to the room without reconnecting. */}
       {isTherapist && <TranslationSync sessionId={sessionId} settings={effectiveTranslation} />}
@@ -1161,6 +1183,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
         sessionId={sessionId}
         enabled={transcriptionEnabled}
         userRole={userRole}
+        translateTo={sttTranslateTo}
         onState={setTranscription}
       />
       {/* Observes the CLIENT's incoming camera track only, in the therapist's

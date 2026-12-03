@@ -4,6 +4,10 @@ Sarvam's streaming endpoint takes the API key as an HTTP header, which browsers
 cannot set on a WebSocket. The browser connects here without a key; the key is
 read from the environment and attached to the upstream connection only.
 Nothing in this file logs the key, headers, query strings, or transcript text.
+
+Live translation: with `translate_to=<code>` in the query (never forwarded to
+Sarvam), or after a {"staad": {"translate_to": ...}} message from the browser,
+each finished transcript also carries the line in that language (translate.py).
 """
 
 import asyncio
@@ -21,7 +25,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.protocol import State
 
-from stt import denoise
+from stt import denoise, translate
 
 log = logging.getLogger("stt-proxy")
 
@@ -122,7 +126,12 @@ async def handle_proxy_connection(client, query, env=os.environ):
 
     queue = []  # browser audio that arrives before Sarvam is ready
     # RNNoise cleans the audio before Sarvam hears it (None = pass through).
-    state = {"upstream": None, "denoiser": denoise.denoiser_for(query, env)}
+    state = {
+        "upstream": None,
+        "denoiser": denoise.denoiser_for(query, env),
+        # Language the other participant reads; None = English captions only.
+        "target": translate.target_code(query.get("translate_to")),
+    }
 
     max_delay = denoise.max_delay_seconds(env)
     # How far denoising has fallen behind real time. The browser sends audio in
@@ -157,7 +166,12 @@ async def handle_proxy_connection(client, query, env=os.environ):
     async def pump_client():
         try:
             async for msg in client:
-                text = await clean(_as_text(msg))
+                text = _as_text(msg)
+                is_control, target = translate.control_target(text)
+                if is_control:  # ours, not audio: never forwarded to Sarvam
+                    state["target"] = target
+                    continue
+                text = await clean(text)
                 if text is None:  # audio still buffered in the denoiser
                     continue
                 upstream = state["upstream"]
@@ -198,8 +212,11 @@ async def handle_proxy_connection(client, query, env=os.environ):
         async def pump_upstream():
             try:
                 async for msg in upstream:
+                    text = _as_text(msg)
+                    if state["target"]:
+                        text = await translate.add_translation(text, state["target"], api_key, env)
                     if client.state is State.OPEN:
-                        await client.send(_as_text(msg))
+                        await client.send(text)
             except ConnectionClosed:
                 pass
 

@@ -62,7 +62,7 @@ function withSlash(u: string): string {
   return u.endsWith('/') ? u : `${u}/`
 }
 
-interface ZonosVoice {
+export interface ZonosVoice {
   /** speaker_embedding_id of a ZONOS3 default voice (web/voices/voices.json). */
   id: string
   /** ZONOS3 language code (model/src/zonos3/registries/languages.json). */
@@ -89,6 +89,28 @@ const INDIC_VOICES: Record<Exclude<VoiceLanguage, 'en-IN'>, ZonosVoice> = {
 
 export function zonosVoiceFor(language: VoiceLanguage, english: EnglishVoice): ZonosVoice {
   return language === 'en-IN' ? ENGLISH_VOICES[english] : INDIC_VOICES[language]
+}
+
+/* Live translation reads lines in any of the 12 caption languages
+   (lib/translationLanguages.ts). ZONOS3 takes every one of them as a language
+   code, but ships default speakers only for Hindi and Telugu among them, so
+   the other languages borrow one: the Hindi speaker for Indo-Aryan languages,
+   the Telugu speaker for the Dravidian ones. Odia is "or" here (Sarvam spells
+   it "od-IN"). */
+const HINDI_SPEAKER = INDIC_VOICES['hi-IN'].id
+const TELUGU_SPEAKER = INDIC_VOICES['te-IN'].id
+const TRANSLATION_SPEAKERS: Record<string, string> = {
+  hi: HINDI_SPEAKER, mr: HINDI_SPEAKER, bn: HINDI_SPEAKER, gu: HINDI_SPEAKER,
+  pa: HINDI_SPEAKER, or: HINDI_SPEAKER, ur: HINDI_SPEAKER,
+  te: TELUGU_SPEAKER, ta: TELUGU_SPEAKER, kn: TELUGU_SPEAKER, ml: TELUGU_SPEAKER,
+}
+
+/** ZONOS3 voice for a two-letter caption language ('en', 'hi', 'ta', ...), or
+ *  null for a language it is not set up to read. */
+export function zonosVoiceForCaption(code: string, english: EnglishVoice = state.englishVoice): ZonosVoice | null {
+  if (code === 'en') return ENGLISH_VOICES[english]
+  const id = TRANSLATION_SPEAKERS[code]
+  return id ? { id, language: code, label: code } : null
 }
 
 /* ---------------------------------------------------------------------------
@@ -343,7 +365,10 @@ function schedule(pcm: Float32Array<ArrayBuffer>): AudioBufferSourceNode {
 export interface Zonos3Line {
   /** Already normalised by staadVoice. */
   text: string
-  language: VoiceLanguage
+  /** Module speech: one of staadVoice's languages. */
+  language?: VoiceLanguage
+  /** Or an explicit voice (live translation, zonosVoiceForCaption). Wins over `language`. */
+  voice?: ZonosVoice
   /** Fired once: finished, failed after audio started, or cancelled. */
   onEnd?: () => void
   /** Speak this line another way (the Web Speech path) when generation fails
@@ -421,7 +446,7 @@ async function generate(line: QueuedLine): Promise<void> {
     return
   }
 
-  const voice = zonosVoiceFor(line.language, state.englishVoice)
+  const voice = line.voice ?? zonosVoiceFor(line.language ?? 'en-IN', state.englishVoice)
   const abort = new AbortController()
   currentAbort = abort
   let last: AudioBufferSourceNode | null = null
@@ -432,7 +457,7 @@ async function generate(line: QueuedLine): Promise<void> {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         // English digits are skipped by this build: spell them out (numberWords.ts).
-        text: line.language === 'en-IN' ? spellNumbersEn(line.text) : line.text,
+        text: voice.language.startsWith('en') ? spellNumbersEn(line.text) : line.text,
         language: voice.language,
         speaker_embedding_id: voice.id,
         stream: true,

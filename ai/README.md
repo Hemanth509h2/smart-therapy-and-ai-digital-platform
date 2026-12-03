@@ -24,6 +24,12 @@ and all app data; it sends this service only what each AI task needs.
   20 dB (with 20 ms look-ahead and a 250 ms hold, so speech is untouched), so
   leftover noise between words doesn't reach Sarvam's sensitive voice detection
   as phantom lines. Off with `STT_SPEECH_GATE=false`; `/health` reports `speechGate`.
+  `stt/translate.py` does live translation: transcripts come back in English
+  (Sarvam's translate mode), and when the browser sets `translate_to=<code>`
+  (or sends `{"staad": {"translate_to": ...}}` mid-call) each finished line is
+  also translated into that language with Sarvam's text API
+  (`sarvam-translate:v1`, same `SARVAM_API_KEY`) and returned as
+  `staad_translation`. A failed translation keeps the English line.
 - `call_plan/`: the call-plan AI agent behind the "Call Plan" tab of the AI Notes
   popup (WebSocket `/call-plan`). The therapist uploads or pastes the client's
   previous notes; the agent reads them, searches the STAAD module reports

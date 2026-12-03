@@ -11,6 +11,7 @@ import {
   STT_STREAM_PARAMS,
   buildAudioMessage,
   buildCaptionAttributes,
+  buildTranslateControl,
   parseSarvamMessage,
 } from '@/lib/stt/sarvam'
 
@@ -20,6 +21,12 @@ interface UseSessionTranscriptionOptions {
   sessionId: string
   enabled: boolean
   userRole: 'therapist' | 'client'
+  /**
+   * Live translation: the language each speaker's lines are translated into
+   * (what the OTHER participant reads). null = English captions only. Changes
+   * apply to open streams at once, without reconnecting them.
+   */
+  translateTo?: { therapist: string | null; client: string | null }
 }
 
 interface TranscriptionState {
@@ -46,7 +53,7 @@ interface Pipe {
 // key and checks the signed token minted by the backend's /api/stt-token.
 const STT_RELAY_URL = process.env.NEXT_PUBLIC_STT_RELAY_URL || 'http://localhost:4100'
 
-function buildProxyUrl(sessionId: string, speaker: string, token: string): string {
+function buildProxyUrl(sessionId: string, speaker: string, token: string, translateTo: string | null): string {
   const url = new URL('/sarvam-stream', STT_RELAY_URL)
   // Ensure wss:// or ws://
   url.protocol = url.protocol.replace('http', 'ws')
@@ -55,6 +62,8 @@ function buildProxyUrl(sessionId: string, speaker: string, token: string): strin
   url.searchParams.set('sid', sessionId)
   url.searchParams.set('speaker', speaker)
   if (token) url.searchParams.set('token', token)
+  // Read by the relay only, never forwarded to Sarvam (ai/stt/translate.py).
+  if (translateTo && translateTo !== 'en') url.searchParams.set('translate_to', translateTo)
   
   return url.toString()
 }
@@ -72,7 +81,12 @@ export function useSessionTranscription({
   sessionId,
   enabled,
   userRole,
+  translateTo,
 }: UseSessionTranscriptionOptions) {
+  const translateRef = useRef(translateTo)
+  translateRef.current = translateTo
+  const targetFor = (speaker: TranscriptChunk['speaker']): string | null =>
+    (speaker === 'therapist' ? translateRef.current?.therapist : translateRef.current?.client) ?? null
   const { room } = useSessionRoom()
   const pipesRef = useRef<Map<string, Pipe>>(new Map())
   const startTimeRef = useRef<number>(0)
@@ -112,11 +126,19 @@ export function useSessionTranscription({
   )
 
   const publishCaption = useCallback(
-    async (text: string, speaker: TranscriptChunk['speaker'], segmentId: string) => {
-      const clean = text.trim()
-      if (!clean || !room) return
+    async (
+      text: string,
+      speaker: TranscriptChunk['speaker'],
+      segmentId: string,
+      translation?: { text: string; language: string }
+    ) => {
+      const english = text.trim()
+      if (!english || !room) return
 
-      const attributes = buildCaptionAttributes(speaker, clean, segmentId)
+      // With live translation the caption is the translated line, and the
+      // English one rides along as the original (the "show original" toggle).
+      const clean = translation?.text || english
+      const attributes = buildCaptionAttributes(speaker, english, segmentId, translation?.language ?? 'en')
 
       // Text streams are not looped back to the sender in every LiveKit client
       // path, so update this browser directly and also publish for the peer.
@@ -226,7 +248,7 @@ export function useSessionTranscription({
       }
       pendingRef.current.delete(key)
 
-      const ws = new WebSocket(buildProxyUrl(sessionId, speaker, token))
+      const ws = new WebSocket(buildProxyUrl(sessionId, speaker, token, targetFor(speaker)))
       const ctx = new AudioContext({ sampleRate: STT_SAMPLE_RATE })
       const source = ctx.createMediaStreamSource(new MediaStream([track]))
       const processor = ctx.createScriptProcessor(4096, 1, 1)
@@ -249,6 +271,8 @@ export function useSessionTranscription({
       ws.onopen = () => {
         clearTimeout(connectTimer)
         pipe.openedAt = Date.now()
+        // The target may have changed while this socket was connecting.
+        try { ws.send(buildTranslateControl(targetFor(speaker))) } catch {}
         if (ctx.state === 'suspended') ctx.resume().catch(() => {})
         source.connect(processor)
         processor.connect(ctx.destination)
@@ -270,7 +294,8 @@ export function useSessionTranscription({
         const segmentId = `${speaker}-${Date.now()}-${Math.random().toString(36).slice(2)}`
         console.log(`[Transcription] Caption received (${speaker}, ${msg.text.length} chars)`)
         // Caption first: a Firestore failure must never suppress the UI.
-        publishCaption(msg.text, speaker, segmentId)
+        publishCaption(msg.text, speaker, segmentId, msg.translation)
+        // The transcript record stays English, translated or not.
         writeChunk(msg.text, speaker)
       }
 
@@ -395,6 +420,21 @@ export function useSessionTranscription({
   useEffect(() => {
     return () => stopTranscription()
   }, [stopTranscription])
+
+  // A language change mid-call reaches the open streams as a control message
+  // to the relay. Pipes opened later read the current value in buildProxyUrl.
+  const therapistTarget = translateTo?.therapist ?? null
+  const clientTarget = translateTo?.client ?? null
+  useEffect(() => {
+    for (const pipe of Array.from(pipesRef.current.values())) {
+      if (pipe.ws.readyState !== WebSocket.OPEN) continue
+      try {
+        pipe.ws.send(buildTranslateControl(pipe.speaker === 'therapist' ? therapistTarget : clientTarget))
+      } catch {
+        /* closing; the reopened pipe picks the target up from its URL */
+      }
+    }
+  }, [therapistTarget, clientTarget])
 
   return {
     ...state,

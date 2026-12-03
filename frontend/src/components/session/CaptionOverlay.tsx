@@ -12,10 +12,17 @@
 // This renders the translation and keeps the original available underneath, so
 // a therapist can check what was actually said when a translation reads oddly.
 //
+// With `speakLanguage`, the other participant's translated lines are also read
+// aloud on this device (lib/voice/translationSpeech.ts), and this device's
+// microphone is silenced while a line plays so the played audio is not
+// transcribed and translated back.
+//
 // Must be mounted INSIDE <StaadVideo> — it reads the LiveKit room from context.
 
 import { useEffect, useRef, useState } from 'react'
+import { Track } from 'livekit-client'
 import { useSessionRoom } from '@/components/StaadVideo'
+import { clearTranslationSpeech, onTranslationSpeaking, speakTranslation } from '@/lib/voice/translationSpeech'
 import { languageLabel } from '@/lib/translationLanguages'
 import { shouldShowCaption } from '@/lib/stt/sarvam'
 import { saveCaption } from '@/lib/captionLog'
@@ -25,6 +32,9 @@ const TRANSCRIPTION_TOPIC = 'lk.transcription'
 const CAPTION_TTL_MS = 12_000
 /** The latest line plus the one before it, subtitle style. */
 const MAX_VISIBLE = 2
+/** Captions from the in-browser Sarvam pipeline (lib/stt/sarvam.ts). Only these
+ *  are spoken, so an external agent publishing the same line is never read twice. */
+const SPOKEN_SOURCE = 'sarvam-browser'
 
 interface Caption {
   segmentId: string
@@ -47,6 +57,7 @@ export default function CaptionOverlay({
   store = false,
   visible = true,
   viewerRole,
+  speakLanguage = null,
 }: {
   enabled: boolean
   sessionId?: string
@@ -56,6 +67,13 @@ export default function CaptionOverlay({
   visible?: boolean
   /** Lets the viewer's own lines read "You". */
   viewerRole?: 'therapist' | 'client'
+  /**
+   * Read the OTHER participant's lines aloud on this device when they arrive in
+   * this language (the one this viewer understands); null = never. A line in any
+   * other language (a translation that failed and fell back to English) stays
+   * caption-only, so nobody hears a repeat of what was just said live.
+   */
+  speakLanguage?: string | null
 }) {
   const { room } = useSessionRoom()
   const [captions, setCaptions] = useState<Caption[]>([])
@@ -66,6 +84,9 @@ export default function CaptionOverlay({
   enabledRef.current = enabled
   const storeRef = useRef({ store, sessionId })
   storeRef.current = { store, sessionId }
+  const speakRef = useRef({ speakLanguage, viewerRole })
+  speakRef.current = { speakLanguage, viewerRole }
+  const spokenRef = useRef<Set<string>>(new Set())
 
   const addCaption = (payload: CaptionPayload) => {
     const text = payload.text.trim()
@@ -90,6 +111,20 @@ export default function CaptionOverlay({
         original: caption.original,
         at: caption.at,
       })
+    }
+
+    const { speakLanguage: speakLang, viewerRole: viewer } = speakRef.current
+    if (
+      speakLang &&
+      viewer &&
+      caption.speaker.toLowerCase() !== viewer &&
+      attrs['staad.source'] === SPOKEN_SOURCE &&
+      caption.targetLang === speakLang &&
+      !spokenRef.current.has(caption.segmentId)
+    ) {
+      spokenRef.current.add(caption.segmentId)
+      if (spokenRef.current.size > 200) spokenRef.current.clear()
+      speakTranslation(caption.text, caption.targetLang)
     }
 
     setCaptions((prev) => {
@@ -142,6 +177,37 @@ export default function CaptionOverlay({
     }
   }, [room])
 
+  // Turning speech off drops the lines still waiting.
+  useEffect(() => {
+    if (!speakLanguage) clearTranslationSpeech()
+  }, [speakLanguage])
+  useEffect(() => () => clearTranslationSpeech(), [])
+
+  // Silence this device's mic while a translated line plays. Uses the track's
+  // `enabled` flag (sends silence, no "muted" signal to the room) and leaves a
+  // mic the user muted themselves alone.
+  useEffect(() => {
+    if (!room) return
+    let ducked: MediaStreamTrack | null = null
+    const restore = () => {
+      const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone)
+      if (ducked && !pub?.isMuted) ducked.enabled = true
+      ducked = null
+    }
+    const off = onTranslationSpeaking((speaking) => {
+      if (!speaking) return restore()
+      const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone)
+      const track = pub?.track?.mediaStreamTrack
+      if (!track || pub?.isMuted || !track.enabled) return
+      track.enabled = false
+      ducked = track
+    })
+    return () => {
+      off()
+      restore()
+    }
+  }, [room])
+
   // Expire old captions.
   useEffect(() => {
     if (captions.length === 0) return
@@ -161,9 +227,12 @@ export default function CaptionOverlay({
     if (role === 'client') return 'Client'
     return speaker
   }
+  // With live translation your own line is published in the OTHER person's
+  // language; you read the English line Sarvam heard instead.
+  const ownLine = (c: Caption) => !!viewerRole && c.speaker.toLowerCase() === viewerRole && !!c.original
   // Sarvam's browser captions carry the same text as "original"; only offer the
   // toggle when a caption really has a different source-language line.
-  const hasOriginals = captions.some((c) => c.original && c.original !== c.text)
+  const hasOriginals = captions.some((c) => !ownLine(c) && c.original && c.original !== c.text)
 
   return (
     <div
@@ -223,8 +292,8 @@ export default function CaptionOverlay({
               >
                 {who}
               </span>
-              {caption.text}
-              {showOriginal && caption.original && caption.original !== caption.text && (
+              {ownLine(caption) ? caption.original : caption.text}
+              {showOriginal && !ownLine(caption) && caption.original && caption.original !== caption.text && (
                 <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.6)', fontStyle: 'italic', marginTop: 2 }}>
                   {caption.original}
                   {caption.sourceLang && ` (${languageLabel(caption.sourceLang)})`}
