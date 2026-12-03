@@ -95,6 +95,7 @@ COPY --from=build /opt/venv /opt/venv
 #   internal.py       the endpoint the backend calls for insights and reports
 #   openrouter.py     OpenRouter chat, shared by the AI features
 #   rag.py            Postgres + NVIDIA embeddings, shared by the searches
+#   env_unquote.py    strips quotes pasted into env values; loaded first
 #   stt/              the speech-to-text relay
 #   call_plan/        the call-plan AI agent
 #   copilot/          AI insights ("Analyse") and the safety scan
@@ -102,7 +103,7 @@ COPY --from=build /opt/venv /opt/venv
 #   staad_ai/         the STAAD retrieval and context pipeline (its datasets,
 #                     benchmark results and docs are left out by .dockerignore)
 # scripts/ (filling the search tables) is run by hand, not in the image.
-COPY server.py worker.py gunicorn.conf.py internal.py openrouter.py rag.py ./
+COPY server.py worker.py gunicorn.conf.py internal.py openrouter.py rag.py env_unquote.py ./
 COPY stt ./stt
 COPY call_plan ./call_plan
 COPY copilot ./copilot
