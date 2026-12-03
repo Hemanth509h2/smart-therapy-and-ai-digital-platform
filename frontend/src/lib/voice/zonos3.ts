@@ -361,6 +361,19 @@ let pumping = false
 let epoch = 0
 let currentAbort: AbortController | null = null
 
+/** Hand a line to the Web Speech path once the audio already scheduled here has
+ *  played, so the browser voice does not talk over the previous line. */
+function fallBack(line: QueuedLine) {
+  unfinished.delete(line)
+  line.ended = true
+  const wait = audioCtx ? Math.max(0, (cursor - audioCtx.currentTime) * 1000) : 0
+  const myEpoch = epoch
+  setTimeout(() => {
+    if (myEpoch === epoch) line.fallback()
+    else line.onEnd?.() // cancelled while waiting: report it ended, say nothing
+  }, wait)
+}
+
 function finish(line: QueuedLine) {
   if (line.ended) return
   line.ended = true
@@ -402,9 +415,7 @@ async function generate(line: QueuedLine): Promise<void> {
   const myEpoch = epoch
   const mod = engine
   if (!mod) {
-    unfinished.delete(line)
-    line.ended = true
-    line.fallback()
+    fallBack(line)
     return
   }
 
@@ -444,9 +455,7 @@ async function generate(line: QueuedLine): Promise<void> {
     console.warn('[zonos3] line failed, using the browser voice', err)
     if (!last) {
       // Nothing was heard: hand the whole line to the Web Speech path.
-      unfinished.delete(line)
-      line.ended = true
-      line.fallback()
+      fallBack(line)
       return
     }
     // Part of it played; end it where it stopped rather than repeat it.
