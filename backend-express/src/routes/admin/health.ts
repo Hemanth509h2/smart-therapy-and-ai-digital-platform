@@ -55,11 +55,21 @@ async function timed<T>(fn: () => Promise<T>) {
 const isTimeout = (e: any) => e?.name === 'TimeoutError' || e?.name === 'AbortError' || /timed? ?out/i.test(e?.message || '');
 
 async function checkDb(): Promise<Check> {
-  return checkDatabase({ id: 'db', label: 'Database (HIPAA)' }, prisma, Prisma.dmmf.datamodel.models);
+  return checkDatabase({ id: 'db', label: 'Database (HIPAA)' }, prisma, schemaModels(() => Prisma.dmmf.datamodel.models));
 }
 
 async function checkAppDb(): Promise<Check> {
-  return checkDatabase({ id: 'app-db', label: 'Database (app)' }, appDb, AppPrisma.dmmf.datamodel.models);
+  return checkDatabase({ id: 'app-db', label: 'Database (app)' }, appDb, schemaModels(() => AppPrisma.dmmf.datamodel.models));
+}
+
+// Prisma's edge build (Cloudflare Workers) throws on any read of Prisma.dmmf,
+// so the schema comparison only runs where the full client is loaded (Node).
+function schemaModels(read: () => Models): Models | null {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
 }
 
 type RawClient = { $queryRaw<T>(query: TemplateStringsArray, ...values: unknown[]): Promise<T> };
@@ -67,7 +77,7 @@ type Models = ReadonlyArray<{ name: string; dbName: string | null; fields: Reado
 
 // Connects, then compares the live tables/columns with the Prisma schema, so a
 // migration that was never applied shows here instead of as a failing page.
-async function checkDatabase(base: { id: string; label: string }, db: RawClient, models: Models): Promise<Check> {
+async function checkDatabase(base: { id: string; label: string }, db: RawClient, models: Models | null): Promise<Check> {
   try {
     const { value: rows, ms } = await timed(() =>
       Promise.race([
@@ -75,6 +85,10 @@ async function checkDatabase(base: { id: string; label: string }, db: RawClient,
         new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 5000)),
       ])
     );
+    if (!models) {
+      const slow = ms > 1000;
+      return { ...base, status: slow ? 'warn' : 'ok', latencyMs: ms, message: `${slow ? 'Connected, but responding slowly' : 'Connected'}. The schema check isn't available on this host.` };
+    }
     const tables = new Set(rows.map((r) => r.t));
     const columns = new Set(rows.map((r) => `${r.t}.${r.c}`));
     const missing: string[] = [];
