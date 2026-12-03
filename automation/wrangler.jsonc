@@ -1,0 +1,64 @@
+// staad-automation: the n8n workflows (../n8n) as Cloudflare Workflows.
+// Setup and secrets: README.md.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "staad-automation",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-30",
+  // global_fetch_strictly_public: a plain fetch() to another Worker on this
+  // account's workers.dev goes out over the internet (otherwise error 1042).
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "observability": { "enabled": true },
+
+  "vars": {
+    // The backend's public address. Calls go through the BACKEND service
+    // binding below when it is set; this URL is still used to build them.
+    "BACKEND_URL": "https://smart-backend.consoles.workers.dev",
+    "WHATSAPP_API_VERSION": "v23.0",
+    "CLAUDE_MODEL": "claude-sonnet-5-5"
+  },
+  // Secrets set with `wrangler secret put` stay; dashboard-only vars too.
+  "keep_vars": true,
+
+  // The backend Worker (backend-express/wrangler.jsonc). Remove this block if
+  // the backend runs somewhere else (Docker, Vercel): BACKEND_URL is used then.
+  "services": [{ "binding": "BACKEND", "service": "smart-backend" }],
+
+  "workflows": [
+    {
+      // n8n 01: 07:00 India time = 01:30 UTC (cron runs in UTC).
+      "name": "staad-daily-schedule",
+      "binding": "DAILY_SCHEDULE",
+      "class_name": "DailyScheduleWorkflow",
+      "schedules": "30 1 * * *",
+      "default_retention": { "success_retention": "7 days", "error_retention": "14 days" }
+    },
+    {
+      // n8n 02: every 15 minutes.
+      "name": "staad-session-reminders",
+      "binding": "REMINDERS",
+      "class_name": "RemindersWorkflow",
+      "schedules": "*/15 * * * *",
+      "default_retention": { "success_retention": "2 days", "error_retention": "7 days" }
+    },
+    {
+      // n8n 03: POST /send-session-link.
+      "name": "staad-session-link",
+      "binding": "SESSION_LINK",
+      "class_name": "SessionLinkWorkflow",
+      "default_retention": { "success_retention": "7 days", "error_retention": "14 days" }
+    },
+    {
+      // n8n 04: WhatsApp webhook POST /whatsapp. Instances get a 1-day
+      // retention when created (src/index.ts): they hold client details.
+      "name": "staad-doctor-chatbot",
+      "binding": "DOCTOR_CHATBOT",
+      "class_name": "DoctorChatbotWorkflow"
+    }
+  ],
+
+  "durable_objects": {
+    "bindings": [{ "name": "CHAT_MEMORY", "class_name": "ChatMemory" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChatMemory"] }]
+}

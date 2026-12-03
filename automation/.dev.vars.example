@@ -1,0 +1,11 @@
+# Local values for `wrangler dev` (copy to .dev.vars; never commit .dev.vars).
+AUTOMATION_API_KEY=
+WHATSAPP_TOKEN=
+WHATSAPP_PHONE_NUMBER_ID=
+WHATSAPP_VERIFY_TOKEN=
+WHATSAPP_APP_SECRET=
+ANTHROPIC_API_KEY=
+WEBHOOK_SECRET=
+# Test-only overrides (fake servers); leave unset in production
+# WHATSAPP_API_URL=http://127.0.0.1:9911
+# ANTHROPIC_BASE_URL=http://127.0.0.1:9911
