@@ -109,6 +109,16 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+// Production logs must not include raw database messages, which can contain
+// query data. Keep only a safe category / provider error code for diagnosis.
+function sharedStoreFailureReason(err: unknown): string {
+  const e = (err ?? {}) as { message?: unknown; code?: unknown; meta?: { code?: unknown } };
+  if (e.message === 'rate limit store timed out') return 'timeout after 1500ms';
+  const code = e.meta?.code ?? e.code;
+  if (typeof code === 'string' || typeof code === 'number') return `database error code ${code}`;
+  return err instanceof Error ? err.name : 'unknown error';
+}
+
 /**
  * Counts one hit across all instances. Falls back to this instance's
  * in-memory count when the database can't answer in time.
@@ -128,7 +138,9 @@ export async function hitShared(opts: LimitOptions, key: string, now = Date.now(
   } catch (e) {
     if (now - lastDbErrorLog > 60_000) {
       lastDbErrorLog = now;
-      console.error('[rate-limit] shared store unavailable, using per-instance limits:', safeErrorSummary(e));
+      console.warn('[rate-limit] shared store unavailable; using per-instance limits', {
+        reason: sharedStoreFailureReason(e),
+      });
     }
     return local;
   }
