@@ -91,8 +91,8 @@ export function BannerView({ banner, onDismiss, className }: { banner: Omit<Site
   );
 }
 
-// One fetch shared by every page for a minute, so moving between pages
-// doesn't ask the server again each time.
+// Share the banner response across page shells, and let the browser honor the
+// API's one-minute Cache-Control header when a page bundle mounts again.
 let cache: { at: number; banner: SiteBannerData | null } | null = null;
 let inflight: Promise<SiteBannerData | null> | null = null;
 const TTL_MS = 60_000;
@@ -101,7 +101,7 @@ export const BANNER_CHANGED_EVENT = 'staad:site-banner-changed';
 function loadBanner(force = false): Promise<SiteBannerData | null> {
   if (!force && cache && Date.now() - cache.at < TTL_MS) return Promise.resolve(cache.banner);
   if (!force && inflight) return inflight;
-  inflight = apiFetch('/api/banner', { cache: 'no-store' })
+  inflight = apiFetch('/api/banner', { cache: force ? 'reload' : 'default' })
     .then((r) => (r.ok ? r.json() : { banner: null }))
     .then((d) => {
       const banner = (d?.banner ?? null) as SiteBannerData | null;
@@ -147,18 +147,6 @@ export function SiteBanner({ className }: { className?: string }) {
       window.removeEventListener(BANNER_CHANGED_EVENT, onChange);
     };
   }, []);
-
-  // Hide it the moment its end time passes, even if the page stays open.
-  useEffect(() => {
-    if (!banner?.endsAt) return;
-    const ms = new Date(banner.endsAt).getTime() - Date.now();
-    if (ms <= 0) {
-      setBanner(null);
-      return;
-    }
-    const t = setTimeout(() => setBanner(null), Math.min(ms, 2_147_000_000));
-    return () => clearTimeout(t);
-  }, [banner]);
 
   if (!banner || dismissed) return null;
   const dismiss = () => {

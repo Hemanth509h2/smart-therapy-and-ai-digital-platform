@@ -10,8 +10,8 @@ export const router = Router();
 
 /**
  * The website banner: one notice (system alert, announcement or info) shown
- * at the top of every signed-in page and on the sign-in page, until an admin
- * removes it or its end time passes. Stored as one row of the Setting table
+ * at the top of every signed-in page and on the sign-in page until an admin
+ * removes it. Stored as one row of the Setting table
  * (key "site.banner"), so it needs no table of its own.
  *
  * Every publish gets a new id, so a banner people dismissed earlier shows
@@ -30,7 +30,7 @@ export interface Banner {
   linkLabel: string | null;
   linkUrl: string | null;
   dismissible: boolean;
-  endsAt: string | null; // ISO time; null = until removed
+  endsAt: string | null; // Legacy field; banners now stay live until removed.
   updatedAt: string;
 }
 
@@ -55,7 +55,7 @@ async function readBanner(): Promise<Banner | null> {
   return b && typeof b === 'object' && typeof b.message === 'string' ? b : null;
 }
 
-const isLive = (b: Banner | null) => !!b && (!b.endsAt || new Date(b.endsAt).getTime() > Date.now());
+const isLive = (b: Banner | null) => !!b;
 
 // GET /api/banner — the live banner for the website, or null. Public: the
 // sign-in page shows it too, and it holds nothing private.
@@ -83,7 +83,7 @@ router.get('/admin/banner', handle(async (req, res) => {
   }
 }));
 
-// PUT /api/admin/banner { tone, title?, message, linkLabel?, linkUrl?, dismissible?, endsAt? } — publish or replace it.
+// PUT /api/admin/banner { tone, title?, message, linkLabel?, linkUrl?, dismissible? } — publish or replace it.
 router.put('/admin/banner', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'support');
@@ -96,14 +96,6 @@ router.put('/admin/banner', handle(async (req, res) => {
     if (!message) return res.status(400).json({ error: 'Write the banner message.' });
     const linkUrl = cleanLink(body.linkUrl);
     if (linkUrl === undefined) return res.status(400).json({ error: 'The link must start with https:// or with / for a page on STAAD.' });
-    let endsAt: string | null = null;
-    if (body.endsAt) {
-      const t = new Date(String(body.endsAt));
-      if (Number.isNaN(t.getTime())) return res.status(400).json({ error: 'The end time is not a valid date.' });
-      if (t.getTime() <= Date.now()) return res.status(400).json({ error: 'The end time has already passed. Pick a later time, or leave it empty.' });
-      endsAt = t.toISOString();
-    }
-
     const before = await readBanner();
     const banner: Banner = {
       id: randomUUID(),
@@ -113,7 +105,7 @@ router.put('/admin/banner', handle(async (req, res) => {
       linkLabel: linkUrl ? str(body.linkLabel, 40) || 'Learn more' : null,
       linkUrl,
       dismissible: body.dismissible !== false,
-      endsAt,
+      endsAt: null,
       updatedAt: new Date().toISOString(),
     };
     await appDb.setting.upsert({

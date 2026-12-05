@@ -11,16 +11,6 @@ import { BANNER_TONES, BannerView, refreshSiteBanner, type BannerTone, type Site
 type Stored = SiteBannerData & { updatedAt: string };
 type State = { banner: Stored | null; live: boolean };
 
-const fmt = (iso: string) => new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
-
-/** "2026-12-07T14:30" for a datetime-local input, in the viewer's time zone. */
-function toLocalInput(iso: string | null) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
 /** Card on Admin → Messages: what the website banner shows now, with Edit / Remove. */
 export function BannerCard() {
   const [state, setState] = useState<State | null>(null);
@@ -81,7 +71,7 @@ export function BannerCard() {
         <div className="flex-1 space-y-2">
           <BannerView banner={b} />
           <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-            {BANNER_TONES[b.tone].label} · {b.endsAt ? `${live ? 'Ends' : 'Ended'} ${fmt(b.endsAt)}` : 'Shows until you remove it'} · {b.dismissible ? 'People can close it' : "People can't close it"}
+            {BANNER_TONES[b.tone].label} · Shows until you remove it · {b.dismissible ? 'People can close it' : "People can't close it"}
           </p>
         </div>
       ) : (
@@ -126,8 +116,6 @@ function BannerModal({ open, current, onClose, onSaved }: { open: boolean; curre
   const [message, setMessage] = useState('');
   const [linkLabel, setLinkLabel] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
-  const [hasEnd, setHasEnd] = useState(false);
-  const [endsAt, setEndsAt] = useState('');
   const [dismissible, setDismissible] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -139,14 +127,11 @@ function BannerModal({ open, current, onClose, onSaved }: { open: boolean; curre
     setMessage(current?.message ?? '');
     setLinkLabel(current?.linkLabel ?? '');
     setLinkUrl(current?.linkUrl ?? '');
-    setHasEnd(!!current?.endsAt);
-    setEndsAt(toLocalInput(current?.endsAt ?? null));
     setDismissible(current?.dismissible ?? true);
   }, [open, current]);
 
   const linkBad = !!linkUrl.trim() && !/^(https?:\/\/|\/(?!\/))/i.test(linkUrl.trim());
-  const endBad = hasEnd && (!endsAt || new Date(endsAt).getTime() <= Date.now());
-  const missing = !message.trim() ? 'Write the banner message' : linkBad ? 'Fix the link' : endBad ? 'Pick an end time in the future' : null;
+  const missing = !message.trim() ? 'Write the banner message' : linkBad ? 'Fix the link' : null;
 
   const publish = async () => {
     setSaving(true);
@@ -160,7 +145,6 @@ function BannerModal({ open, current, onClose, onSaved }: { open: boolean; curre
           linkLabel,
           linkUrl,
           dismissible,
-          endsAt: hasEnd && endsAt ? new Date(endsAt).toISOString() : null,
         },
         action: 'publish the banner',
       });
@@ -180,7 +164,7 @@ function BannerModal({ open, current, onClose, onSaved }: { open: boolean; curre
       onClose={() => !saving && onClose()}
       wide
       title={current ? 'Edit website banner' : 'Website banner'}
-      description="Shown at the top of every page of the website and on the sign-in page, until you take it down or it ends."
+      description="Shown at the top of every page of the website and on the sign-in page until you take it down."
       footer={
         <div className="flex w-full flex-wrap items-center justify-end gap-2">
           {missing && <span className="mr-auto text-xs" style={{ color: 'var(--ink-muted)' }}>{missing}</span>}
@@ -244,24 +228,6 @@ function BannerModal({ open, current, onClose, onSaved }: { open: boolean; curre
         </div>
 
         <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
-          <div className="space-y-1.5">
-            <p className="text-sm font-semibold" style={{ color: 'var(--ink-muted)' }}>Show until</p>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Show until"
-                value={hasEnd ? 'time' : 'removed'}
-                onChange={(e) => setHasEnd(e.target.value === 'time')}
-                className="rounded-xl px-3 py-2.5 text-sm focus-visible:outline-none"
-                style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', color: 'var(--ink)' }}
-              >
-                <option value="removed">I take it down</option>
-                <option value="time">A date and time</option>
-              </select>
-              {hasEnd && (
-                <Input type="datetime-local" aria-label="End time" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} min={toLocalInput(new Date().toISOString())} style={{ width: 'auto' }} />
-              )}
-            </div>
-          </div>
           <div className="pb-2.5">
             <Checkbox checked={dismissible} onChange={setDismissible} label="Let people close it" />
           </div>
@@ -283,7 +249,7 @@ function BannerModal({ open, current, onClose, onSaved }: { open: boolean; curre
             />
           </div>
           <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-            {dismissible ? 'People who close it won\'t see it again until you publish a change.' : 'Stays on every page until it ends or you take it down.'}
+            {dismissible ? 'People who close it won\'t see it again until you publish a change.' : 'Stays on every page until you take it down.'}
           </p>
         </div>
       </div>
