@@ -23,6 +23,7 @@ import { hitShared, rejectIfLimited } from '@/lib/http/rateLimit';
 import { clientEmails, therapistContact } from '@/lib/email/recipients';
 import type { ProfileClient, Session } from '@prisma/client';
 import { emailLink } from '@/lib/email/format';
+import { currentRequestId } from '@/lib/http/requestId';
 
 /**
  * Session emails: the therapist's confirmation, and the same news to the
@@ -553,18 +554,33 @@ router.post('/sessions/:sessionId/feedback', handle(async (req, res) => {
 type Params = { params: { sessionId: string } };
 
 router.post('/sessions/:sessionId/lobby', handle(async (req, res) => {
+  // Enable temporarily with LOBBY_TIMING=true in the Worker environment when
+  // investigating CPU-limit failures. Checkpoints intentionally omit user and
+  // session data; their last emitted stage narrows down where execution stops.
+  const timingEnabled = process.env.LOBBY_TIMING === 'true';
+  const startedAt = Date.now();
+  let timingStage = 'auth';
+  const checkpoint = (stage: string) => {
+    timingStage = stage;
+    if (timingEnabled) {
+      console.log(`[lobby timing] rid=${currentRequestId() ?? 'unknown'} stage=${stage} elapsedMs=${Date.now() - startedAt}`);
+    }
+  };
   try {
     const auth = await requireAuth(req);
+    checkpoint('auth-complete');
     if (!auth.ok) return send(res, auth.response);
 
     const session = await prisma.session.findUnique({
       where: { id: req.params.sessionId },
       select: { status: true, therapistId: true },
     });
+    checkpoint('session-read');
     if (!session) return res.status(404).json({ error: 'This session no longer exists. It may have been deleted.' });
 
     // Only a uid that came through this session's invite link has an entry.
     const entry = await getLobbyEntry(req.params.sessionId, auth.uid);
+    checkpoint('lobby-entry-read');
     if (!entry) return res.status(403).json({ error: "You haven't been invited to this session. Open the invite link your therapist sent you." });
 
     if (session.status === 'COMPLETED' || session.status === 'CANCELLED') {
@@ -573,16 +589,21 @@ router.post('/sessions/:sessionId/lobby', handle(async (req, res) => {
     // Admitted guests keep polling too (to learn if they were removed), which
     // is what keeps them listed under "In the call" for the therapist.
     if (entry.status === 'waiting' || entry.status === 'admitted') await touchLobbyEntry(req.params.sessionId, entry);
+    checkpoint('lobby-touch-complete');
 
     const therapist = await appDb.profileTherapist.findUnique({
       where: { id: session.therapistId },
       select: { firstName: true, lastName: true },
     });
+    checkpoint('therapist-read');
     return res.json({
       status: entry.status,
       therapistName: therapist ? `${therapist.firstName} ${therapist.lastName}`.trim() : '',
     });
   } catch (error) {
+    if (timingEnabled) {
+      console.error(`[lobby timing] rid=${currentRequestId() ?? 'unknown'} failedAt=${timingStage} elapsedMs=${Date.now() - startedAt}`);
+    }
     return send(res, errorResponse(error, '[lobby knock]'));
   }
 }));
