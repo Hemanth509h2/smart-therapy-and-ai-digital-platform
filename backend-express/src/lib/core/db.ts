@@ -62,6 +62,17 @@ function poolConfig(db: Db): pg.PoolConfig {
   if (!url) throw new Error(`${URL_ENV[db]} is not set`);
   const parsed = new URL(url);
   const connectTimeoutSec = Number(parsed.searchParams.get('connect_timeout')) || 30;
+  // pg-connection-string currently treats these modes as verify-full, but
+  // warns that pg v9 will switch to standard libpq semantics. Preserve today's
+  // certificate-verifying behavior explicitly unless the operator opted into
+  // libpq compatibility.
+  const sslmode = parsed.searchParams.get('sslmode')?.toLowerCase();
+  if (
+    parsed.searchParams.get('uselibpqcompat')?.toLowerCase() !== 'true' &&
+    ['prefer', 'require', 'verify-ca'].includes(sslmode ?? '')
+  ) {
+    parsed.searchParams.set('sslmode', 'verify-full');
+  }
   for (const key of ['connect_timeout', 'pool_timeout', 'connection_limit', 'pgbouncer', 'schema']) {
     parsed.searchParams.delete(key);
   }
