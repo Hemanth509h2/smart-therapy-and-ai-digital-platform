@@ -93,6 +93,22 @@ export function loginAlertEmail(p: {
   };
 }
 
+/** The code a new email-and-password account enters to confirm its email (lib/auth/signupCode.ts). */
+export function signupCodeEmail(p: { code: string; minutes: number }): EmailContent {
+  return {
+    tag: 'account.signup_code',
+    audience: 'account',
+    subject: 'Confirm your email for STAAD',
+    greeting: hi(null),
+    paragraphs: [
+      'Thanks for signing up to STAAD. To confirm this is your email address, enter this code on the sign-up page:',
+      p.code,
+      `The code expires in ${p.minutes} minutes. Never share it: STAAD will never ask you for it.`,
+    ],
+    footnote: "If you didn't sign up for STAAD, you can ignore this email: no account will be created without this code.",
+  };
+}
+
 export function accountDeletedEmail(p: { firstName?: string | null; at: Date }): EmailContent {
   return {
     tag: 'account.deleted',

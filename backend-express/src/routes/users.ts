@@ -14,6 +14,7 @@ import { exportAccount } from '@/lib/core/exportAccount';
 import { alertAdmins, deliver, notify } from '@/lib/email/notify';
 import { accountDeletedEmail, dataExportEmail, termsAcceptedEmail, unsubscribedEmail, welcomeEmail } from '@/lib/email/templates';
 import { accountDeletedAlert, newTherapistAlert } from '@/lib/email/alerts';
+import { needsEmailCode } from '@/lib/auth/signupCode';
 
 export const router = Router();
 
@@ -55,6 +56,11 @@ router.post('/users/profile', handle(async (req, res) => {
     const existing = await prisma.user.findUnique({ where: { id: uid }, select: { id: true } });
     if (existing) {
       return res.status(409).json({ error: 'This account already has a profile. Refresh the page to go to your dashboard.' });
+    }
+    // A new email-and-password account confirms its email with a code first
+    // (routes/signup-code.ts).
+    if (needsEmailCode(auth.decoded)) {
+      return res.status(403).json({ error: 'Confirm your email address with the code we sent you before creating your account.', code: 'EMAIL_NOT_VERIFIED' });
     }
 
     const roleEnum = role === 'THERAPIST' ? 'THERAPIST' : 'CLIENT';

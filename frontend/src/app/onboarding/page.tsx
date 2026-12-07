@@ -129,6 +129,16 @@ function OnboardingForm() {
         }),
       });
 
+      if (response.status === 403) {
+        // A new email-and-password account must confirm its email first:
+        // /auth asks for the emailed code, then sends them back here.
+        const body = await response.clone().json().catch(() => null);
+        if (body?.code === 'EMAIL_NOT_VERIFIED') {
+          toast(body.error, 'info');
+          router.replace('/auth?verify=1');
+          return;
+        }
+      }
       if (!response.ok) {
         const message = await apiErrorMessage(response, 'save your profile details');
         // 409 = phone number already registered; 400 = invalid number.
