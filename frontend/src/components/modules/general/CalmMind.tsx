@@ -1,11 +1,12 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
+import dynamic from 'next/dynamic'
 import { doc, onSnapshot, updateDoc } from 'firebase/firestore'
 import {
   Leaf as LeafIcon, MessageCircle, Eye, Sparkles, Waves, Cloud, Heart,
   Lightbulb, HelpCircle, Pause, Play, ArrowRight, Wind, RotateCcw, Volume2,
-  Sailboat, Balloon, VolumeX, type LucideIcon,
+  Sailboat, Balloon, VolumeX, Box, type LucideIcon,
 } from 'lucide-react'
 import { db } from '@/lib/firestore'
 import { logModuleEvent } from '@/lib/sessionEvents'
@@ -14,6 +15,10 @@ import { useVoiceLanguage } from '@/lib/voice/useVoiceLanguage'
 import VoiceLanguageToggle from '@/components/modules/VoiceLanguageToggle'
 import { CalmAmbience, readSoundOn, saveSoundOn } from './calmMindSound'
 import { useIsModulePreview } from '@/components/session/modulePreviewContext'
+
+/* The realistic 3D scenery (three.js) is a separate chunk, loaded only when it
+   will actually be shown; the flat scene below stays as the fallback. */
+const CalmWorld3D = dynamic(() => import('./CalmWorld3D'), { ssr: false, loading: () => null })
 
 /* ---------------------------------------------------------------------------
    Art assets. The Background folder name is clean but the file name carries a
@@ -48,9 +53,11 @@ const MAX_CHARS = 120
    Places. The same three-step exercise runs in each; only the scenery, the
    thing that carries the thought and the wording change. The therapist picks
    one and it is synced (moduleState.drScene), so both screens show the same
-   place. Only the river has painted artwork; the others are drawn here.
+   place. Each place is a real 3D world (CalmWorld3D) where the browser can
+   draw one; the flat scenery here (painted art for the river, drawn for the
+   rest) is the fallback.
 --------------------------------------------------------------------------- */
-type SceneId = 'river' | 'sky' | 'ocean' | 'meadow'
+type SceneId = 'river' | 'forest' | 'lake' | 'ocean' | 'mountains' | 'sky' | 'meadow'
 type Carrier = 'leaf' | 'cloud' | 'boat' | 'balloon'
 
 interface Scene {
@@ -106,24 +113,48 @@ const SCENES: Scene[] = [
     },
   },
   {
-    id: 'sky', label: 'Sky', emoji: '☁️', carrier: 'cloud', CarrierIcon: Cloud,
-    water: false, motion: 'horizon', lanes: [28, 72],
+    id: 'forest', label: 'Forest', emoji: '🌲', carrier: 'leaf', CarrierIcon: LeafIcon,
+    water: true, motion: 'horizon', lanes: [41, 59],
     background: {
-      backgroundColor: '#bfe3fb',
-      backgroundImage: 'linear-gradient(180deg, #7cc4f2 0%, #a9d9f7 45%, #dff1fc 78%, #fff6e3 100%)',
+      backgroundColor: '#9fc3ad',
+      backgroundImage: 'linear-gradient(180deg, #c3dccd 0%, #d9eadf 38%, #6f9a7c 44%, #4b7558 100%)',
     },
     text: {
-      readStep: 'Read the thought on the cloud',
-      travel: 'Drift across the sky',
-      watch: 'Let your thought drift away with the clouds. You don\u2019t have to hold on to it.',
-      pause: 'Pause Clouds', resume: 'Resume Clouds',
-      clientEmpty: 'Watching the clouds…',
-      tip: 'Pause the clouds any time you want to sit with one thought.',
+      readStep: 'Read the thought on the leaf',
+      travel: 'Float down the forest stream',
+      watch: 'Let your thought float down the stream, between the trees. You don\u2019t have to hold on to it.',
+      pause: 'Pause Stream', resume: 'Resume Stream',
+      clientEmpty: 'Watching the forest stream…',
+      tip: 'Pause the stream any time you want to sit with one leaf.',
     },
     voiceRead: {
-      'en-IN': 'Read the thought on the cloud.',
-      'hi-IN': 'बादल पर लिखे विचार को पढ़ो।',
-      'te-IN': 'మేఘంపై ఉన్న ఆలోచనను చదవండి.',
+      'en-IN': 'Read the thought on the leaf.',
+      'hi-IN': 'पत्ते पर लिखे विचार को पढ़ो।',
+      'te-IN': 'ఆకుపై ఉన్న ఆలోచనను చదవండి.',
+    },
+  },
+  {
+    id: 'lake', label: 'Lake', emoji: '🏞️', carrier: 'boat', CarrierIcon: Sailboat,
+    water: true, motion: 'horizon', lanes: [34, 66],
+    background: {
+      backgroundColor: '#7aa0b0',
+      backgroundImage: [
+        'linear-gradient(180deg, #eea77c 0%, #f6cfa2 28%, #fbe6c6 43%, rgba(0,0,0,0) 44%)',
+        'linear-gradient(180deg, #8fb0bb 44%, #4f7f94 68%, #2c5a70 100%)',
+      ].join(', '),
+    },
+    text: {
+      readStep: 'Read the thought on the boat',
+      travel: 'Sail slowly across the lake',
+      watch: 'Let your thought sail slowly across the still lake. You don\u2019t have to hold on to it.',
+      pause: 'Pause Lake', resume: 'Resume Lake',
+      clientEmpty: 'Watching the lake…',
+      tip: 'Pause the lake any time you want to sit with one boat.',
+    },
+    voiceRead: {
+      'en-IN': 'Read the thought on the boat.',
+      'hi-IN': 'नाव पर लिखे विचार को पढ़ो।',
+      'te-IN': 'పడవపై ఉన్న ఆలోచనను చదవండి.',
     },
   },
   {
@@ -151,6 +182,48 @@ const SCENES: Scene[] = [
     },
   },
   {
+    id: 'mountains', label: 'Mountains', emoji: '🏔️', carrier: 'cloud', CarrierIcon: Cloud,
+    water: false, motion: 'horizon', lanes: [30, 70],
+    background: {
+      backgroundColor: '#cfe2ef',
+      backgroundImage: 'linear-gradient(180deg, #86bfe8 0%, #c6e0f2 40%, #e7eff4 58%, #dfe8ec 100%)',
+    },
+    text: {
+      readStep: 'Read the thought on the cloud',
+      travel: 'Drift away over the mountains',
+      watch: 'Let your thought drift out over the valley and the mountains. You don\u2019t have to hold on to it.',
+      pause: 'Pause Clouds', resume: 'Resume Clouds',
+      clientEmpty: 'Watching the mountains…',
+      tip: 'Pause the clouds any time you want to sit with one thought.',
+    },
+    voiceRead: {
+      'en-IN': 'Read the thought on the cloud.',
+      'hi-IN': 'बादल पर लिखे विचार को पढ़ो।',
+      'te-IN': 'మేఘంపై ఉన్న ఆలోచనను చదవండి.',
+    },
+  },
+  {
+    id: 'sky', label: 'Sky', emoji: '☁️', carrier: 'cloud', CarrierIcon: Cloud,
+    water: false, motion: 'horizon', lanes: [28, 72],
+    background: {
+      backgroundColor: '#bfe3fb',
+      backgroundImage: 'linear-gradient(180deg, #7cc4f2 0%, #a9d9f7 45%, #dff1fc 78%, #fff6e3 100%)',
+    },
+    text: {
+      readStep: 'Read the thought on the cloud',
+      travel: 'Drift across the sky',
+      watch: 'Let your thought drift away with the clouds. You don\u2019t have to hold on to it.',
+      pause: 'Pause Clouds', resume: 'Resume Clouds',
+      clientEmpty: 'Watching the clouds…',
+      tip: 'Pause the clouds any time you want to sit with one thought.',
+    },
+    voiceRead: {
+      'en-IN': 'Read the thought on the cloud.',
+      'hi-IN': 'बादल पर लिखे विचार को पढ़ो।',
+      'te-IN': 'మేఘంపై ఉన్న ఆలోచనను చదవండి.',
+    },
+  },
+  {
     id: 'meadow', label: 'Meadow', emoji: '🎈', carrier: 'balloon', CarrierIcon: Balloon,
     water: false, motion: 'up', lanes: [26, 74],
     background: {
@@ -173,6 +246,56 @@ const SCENES: Scene[] = [
   },
 ]
 const sceneOf = (id: unknown): Scene => SCENES.find(sc => sc.id === id) ?? SCENES[0]
+
+/* ---------------------------------------------------------------------------
+   3D scenery support. 'good': hardware WebGL; 'slow': WebGL only through a
+   software renderer (3D is then off unless switched on); 'none': flat only.
+   The on/off choice is per browser, like the sound.
+--------------------------------------------------------------------------- */
+type WorldSupport = 'good' | 'slow' | 'none'
+const WORLD_KEY = 'staad-calm-mind-3d'
+
+function worldSupport(): WorldSupport {
+  try {
+    const c = document.createElement('canvas')
+    const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | null
+    if (!gl) return 'none'
+    // Software renderers (SwiftShader, llvmpipe…) can draw it, but slowly,
+    // and the browser's own performance-caveat flag doesn't always catch them.
+    const info = gl.getExtension('WEBGL_debug_renderer_info')
+    const renderer = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER))
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
+    return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer) ? 'slow' : 'good'
+  } catch {
+    return 'none'
+  }
+}
+
+function readWorldPref(): boolean | null {
+  try {
+    const v = window.localStorage.getItem(WORLD_KEY)
+    return v === 'on' ? true : v === 'off' ? false : null
+  } catch {
+    return null
+  }
+}
+
+function saveWorldPref(on: boolean) {
+  try { window.localStorage.setItem(WORLD_KEY, on ? 'on' : 'off') } catch {}
+}
+
+function usePrefersReducedMotion() {
+  const [reduce, setReduce] = useState(false)
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    if (!mq) return
+    setReduce(mq.matches)
+    const on = () => setReduce(mq.matches)
+    mq.addEventListener?.('change', on)
+    return () => mq.removeEventListener?.('change', on)
+  }, [])
+  return reduce
+}
 
 interface CalmMindProps {
   sessionId: string
@@ -269,6 +392,25 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
   useEffect(() => { ambienceRef.current?.setOn(soundOn) }, [soundOn])
   // A preview's choice isn't remembered for real sessions.
   const toggleSound = () => setSoundOn(on => { if (!isPreview) saveSoundOn(!on); return !on })
+
+  /* Realistic 3D scenery. Never in the picker's small preview (one WebGL
+     context per card would be heavy); off by default with reduced motion or
+     software-only WebGL; dropped for good if the canvas fails. */
+  const [support, setSupport] = useState<WorldSupport | null>(null)
+  useEffect(() => { if (!isPreview) setSupport(worldSupport()) }, [isPreview])
+  const [worldPref, setWorldPref] = useState<boolean | null>(null)
+  useEffect(() => { setWorldPref(readWorldPref()) }, [])
+  const reducedMotion = usePrefersReducedMotion()
+  const [worldFailed, setWorldFailed] = useState(false)
+  const [worldReady, setWorldReady] = useState(false)
+  const can3D = !isPreview && !!support && support !== 'none' && !worldFailed
+  const show3D = can3D && (worldPref ?? (support === 'good' && !reducedMotion))
+  useEffect(() => { if (!show3D) setWorldReady(false) }, [show3D])
+  const onWorldFail = useCallback(() => setWorldFailed(true), [])
+  const onWorldReady = useCallback(() => setWorldReady(true), [])
+  const toggleWorld = () => { const next = !show3D; setWorldPref(next); saveWorldPref(next) }
+  // Flat scenery shows until the first 3D frame is drawn (and whenever 3D is off).
+  const flat = !(show3D && worldReady)
 
   /* Local-only, never synced: the mockup's "Help & Tips" popover. */
   const [showTips, setShowTips] = useState(false)
@@ -394,11 +536,15 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
            as it goes — it used to slide flat across the screen from left to
            right, which read as a conveyor belt rather than a current.
            --lane / --dur are set per leaf. */
+        /* It also closes in on the vanishing point at the middle of the
+           horizon, like anything moving straight away: the sideways offset
+           shrinks in step with the height above the horizon (44%), so a leaf
+           stays on the river as the river narrows. --lane is its start. */
         @keyframes cm-flow {
-          0%   { top: 74%; transform: translate(-50%,-50%) scale(1);    opacity: 1 }
-          12%  { top: 70%; transform: translate(-50%,-50%) scale(0.9);  opacity: 1 }
+          0%   { top: 74%; left: var(--lane); transform: translate(-50%,-50%) scale(1);    opacity: 1 }
+          12%  { top: 70%; left: calc(50% + (var(--lane) - 50%) * 0.867); transform: translate(-50%,-50%) scale(0.9);  opacity: 1 }
           78%  { opacity: 1 }
-          100% { top: 46%; transform: translate(-50%,-50%) scale(0.24); opacity: 0 }
+          100% { top: 46%; left: calc(50% + (var(--lane) - 50%) * 0.067); transform: translate(-50%,-50%) scale(0.24); opacity: 0 }
         }
         /* Balloons rise straight up and out of the top of the frame. */
         @keyframes cm-rise {
@@ -479,13 +625,17 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
         {/* ===== Water layer: ripples, drifting leaves, sparkles. Sits behind
             every card so a leaf can float the full width of the scene. ===== */}
         <div aria-hidden style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none', overflow: 'hidden' }}>
-          <SceneBackdrop scene={scene.id} paused={paused} />
+          {flat && <SceneBackdrop scene={scene.id} paused={paused} />}
+
+          {show3D && (
+            <CalmWorld3D world={scene.id} paused={paused} onFail={onWorldFail} onReady={onWorldReady} />
+          )}
 
           {/* Moving water: a receding band of streaks flowing toward the
               horizon, trapezoid-clipped to the river's narrowing banks. */}
-          {scene.id === 'river' && <div style={{
+          {flat && STREAM_CLIP[scene.id] && <div style={{
             position: 'absolute', left: 0, right: 0, top: '44%', bottom: 0,
-            clipPath: 'polygon(36% 0, 64% 0, 100% 100%, 0 100%)',
+            clipPath: STREAM_CLIP[scene.id],
             WebkitMaskImage: 'linear-gradient(180deg, transparent 0%, #000 30%)',
             maskImage: 'linear-gradient(180deg, transparent 0%, #000 30%)',
             background: [
@@ -497,7 +647,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
           }} />}
 
           {/* ripple lines across the water band, drifting with the surface */}
-          {scene.water && [58, 68, 78, 88].map((top, i) => (
+          {flat && scene.water && [58, 68, 78, 88].map((top, i) => (
             <div key={i} style={{
               position: 'absolute', top: `${top}%`, left: 0, width: '200%', height: 20,
               animation: `${i % 2 ? 'cm-drift-r' : 'cm-drift'} ${14 + i * 4}s linear infinite`,
@@ -511,7 +661,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
           ))}
 
           {/* sun glints catching the current */}
-          {scene.water && [
+          {flat && scene.water && [
             { l: 30, t: 72, d: '0s' }, { l: 62, t: 64, d: '1.3s' }, { l: 46, t: 84, d: '2.1s' },
             { l: 72, t: 90, d: '0.6s' }, { l: 22, t: 92, d: '1.8s' }, { l: 54, t: 56, d: '2.7s' },
           ].map((g, k) => (
@@ -541,6 +691,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
                 style={leaf.floating
                   ? {
                       position: 'absolute', left: `${lane}%`, top: '74%',
+                      ['--lane' as string]: `${lane}%`,
                       transform: 'translate(-50%,-50%)',
                       animation: `${scene.motion === 'up' ? 'cm-rise' : 'cm-flow'} ${dur}s linear forwards`,
                       animationDelay: `${idx * 0.4}s`,
@@ -910,9 +1061,10 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
                   aria-checked={active}
                   onClick={() => chooseScene(sc.id)}
                   title={`Move to the ${sc.label.toLowerCase()}`}
+                  aria-label={sc.label}
                   style={{
                     display: 'inline-flex', alignItems: 'center', gap: 5,
-                    padding: '6px 12px', borderRadius: 999,
+                    padding: active ? '6px 12px' : '6px 8px', borderRadius: 999,
                     border: `1.5px solid ${active ? GREEN : 'transparent'}`,
                     background: active ? MINT : 'transparent',
                     color: active ? HEAD : INK_SOFT, fontSize: 15, fontWeight: active ? 700 : 600,
@@ -920,11 +1072,13 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
                   }}
                 >
                   <span aria-hidden>{sc.emoji}</span>
-                  {sc.label}
+                  {/* Seven places: only the current one is named, to keep the bar short. */}
+                  {active && sc.label}
                 </button>
               )
             })}
             <span aria-hidden style={{ width: 1, margin: '4px 2px', background: BORDER }} />
+            {can3D && <WorldButton on={show3D} onToggle={toggleWorld} />}
             <SoundButton on={soundOn} onToggle={toggleSound} />
           </div>
         )}
@@ -933,7 +1087,9 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
           <div style={{
             position: 'absolute', top: 12, right: 12, zIndex: 2, padding: 4, borderRadius: 999,
             background: 'rgba(255,255,255,0.94)', border: `1px solid ${BORDER}`, boxShadow: CARD_SHADOW,
+            display: 'flex', gap: 4,
           }}>
+            {can3D && <WorldButton on={show3D} onToggle={toggleWorld} />}
             <SoundButton on={soundOn} onToggle={toggleSound} />
           </div>
         )}
@@ -979,6 +1135,26 @@ function SoundButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
     >
       {on ? <Volume2 size={15} strokeWidth={2.2} /> : <VolumeX size={15} strokeWidth={2.2} />}
       Sound
+    </button>
+  )
+}
+
+function WorldButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  return (
+    <button
+      onClick={onToggle}
+      aria-pressed={on}
+      aria-label={on ? 'Switch to the flat scene' : 'Switch to the realistic 3D scene'}
+      title={on ? 'Realistic 3D scene on' : 'Realistic 3D scene off'}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 5,
+        padding: '6px 11px', borderRadius: 999, border: '1.5px solid transparent',
+        background: on ? MINT : 'transparent', color: on ? HEAD : MUTED,
+        fontSize: 15, fontWeight: 600, fontFamily: '"DM Sans", sans-serif', cursor: 'pointer', whiteSpace: 'nowrap',
+      }}
+    >
+      <Box size={15} strokeWidth={2.2} />
+      3D
     </button>
   )
 }
@@ -1092,6 +1268,27 @@ function PuffCloud({ left, top, width, opacity = 0.9, dur, paused }: { left: str
   )
 }
 
+/** Where the flat scene's water streaks run: the river or stream, narrowing to the horizon. */
+const STREAM_CLIP: Partial<Record<SceneId, string>> = {
+  river: 'polygon(36% 0, 64% 0, 100% 100%, 0 100%)',
+  forest: 'polygon(47% 0, 53% 0, 80% 100%, 20% 100%)',
+}
+
+/** A row of pine silhouettes along the bottom of an SVG box (viewBox 0 0 400 100). */
+function pineRow(seed: number, count: number, minH: number, maxH: number, fill: string) {
+  let x = 0, k = seed
+  const next = () => { k = (k * 9301 + 49297) % 233280; return k / 233280 }
+  const parts: string[] = []
+  for (let i = 0; i < count; i++) {
+    x += 400 / count
+    const h = minH + next() * (maxH - minH)
+    const w = h * 0.32
+    const cx = x - 200 / count + (next() - 0.5) * 8
+    parts.push(`M${(cx - w).toFixed(1)},100 L${cx.toFixed(1)},${(100 - h).toFixed(1)} L${(cx + w).toFixed(1)},100 Z`)
+  }
+  return <path d={parts.join(' ')} fill={fill} />
+}
+
 /** Scenery for the places without painted artwork; the river has its image. */
 function SceneBackdrop({ scene, paused }: { scene: SceneId; paused: boolean }) {
   const sun = (left: string, top: string, size: number) => (
@@ -1130,6 +1327,91 @@ function SceneBackdrop({ scene, paused }: { scene: SceneId; paused: boolean }) {
         {/* foam along the near shore */}
         <svg viewBox="0 0 400 30" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, bottom: 0, width: '100%', height: '7%' }}>
           <path d="M0,14 C25,4 50,24 75,14 C100,4 125,24 150,14 C175,4 200,24 225,14 C250,4 275,24 300,14 C325,4 350,24 375,14 C390,8 400,12 400,12 L400,30 L0,30 Z" fill="rgba(255,255,255,0.75)" />
+        </svg>
+      </>
+    )
+  }
+  if (scene === 'forest') {
+    return (
+      <>
+        {/* sun breaking through the canopy */}
+        <div style={{
+          position: 'absolute', inset: 0,
+          background: 'linear-gradient(120deg, rgba(255,250,220,0.45) 0%, rgba(255,250,220,0) 38%)',
+        }} />
+        {/* far trees on the horizon, then the stream between nearer banks */}
+        <svg viewBox="0 0 400 100" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, top: '30%', width: '100%', height: '15%' }}>
+          {pineRow(3, 46, 40, 90, '#7fa58c')}
+        </svg>
+        <div style={{
+          position: 'absolute', left: 0, right: 0, top: '44%', bottom: 0,
+          clipPath: STREAM_CLIP.forest,
+          background: 'linear-gradient(180deg, #a9cbd2 0%, #6fa3b0 45%, #4f8797 100%)',
+        }} />
+        <svg viewBox="0 0 400 100" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, top: '4%', width: '36%', height: '62%' }}>
+          {pineRow(11, 6, 55, 100, '#2f5a3c')}
+        </svg>
+        <svg viewBox="0 0 400 100" preserveAspectRatio="none" style={{ position: 'absolute', right: 0, top: '2%', width: '36%', height: '64%' }}>
+          {pineRow(29, 6, 55, 100, '#2a5236')}
+        </svg>
+        <svg viewBox="0 0 400 100" preserveAspectRatio="none" style={{ position: 'absolute', left: '-4%', top: '20%', width: '26%', height: '80%' }}>
+          {pineRow(41, 3, 70, 100, '#1f4029')}
+        </svg>
+        <svg viewBox="0 0 400 100" preserveAspectRatio="none" style={{ position: 'absolute', right: '-4%', top: '18%', width: '26%', height: '82%' }}>
+          {pineRow(53, 3, 70, 100, '#1c3b26')}
+        </svg>
+      </>
+    )
+  }
+  if (scene === 'lake') {
+    const peaks = 'M0,50 L0,30 L40,22 L70,30 L110,8 L150,26 L190,16 L230,30 L270,4 L310,24 L350,14 L400,28 L400,50 Z'
+    return (
+      <>
+        {sun('44%', '30%', 110)}
+        <PuffCloud left="14%" top="8%" width={120} opacity={0.6} dur={14} paused={paused} />
+        <PuffCloud left="62%" top="14%" width={90} opacity={0.5} dur={11} paused={paused} />
+        {/* mountains on the far shore, mirrored in the still water */}
+        <svg viewBox="0 0 400 100" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, top: '26%', width: '100%', height: '36%' }}>
+          <path d={peaks} fill="#8f7f8e" />
+          <path d="M110,8 L100,15 L106,14 L112,18 L120,12 Z M270,4 L260,12 L266,11 L272,15 L280,9 Z" fill="#f6ece6" />
+          <g transform="translate(0,100) scale(1,-1)" opacity={0.38}><path d={peaks} fill="#8f7f8e" /></g>
+          <rect x="0" y="49.5" width="400" height="1" fill="rgba(255,255,255,0.6)" />
+        </svg>
+        {/* pine shores on both sides, with their reflections */}
+        {(['left', 'right'] as const).map((side, i) => (
+          <svg key={side} viewBox="0 0 400 100" preserveAspectRatio="none" style={{
+            position: 'absolute', [side]: 0, top: '28%', width: '34%', height: '32%',
+          }}>
+            <g transform="scale(1,0.5)">{pineRow(i ? 17 : 7, 14, 40, 95, '#2b4a35')}</g>
+            <g transform="translate(0,100) scale(1,-0.5)" opacity={0.35}>{pineRow(i ? 17 : 7, 14, 40, 95, '#2b4a35')}</g>
+          </svg>
+        ))}
+      </>
+    )
+  }
+  if (scene === 'mountains') {
+    return (
+      <>
+        {sun('74%', '7%', 120)}
+        {/* far snowy range, nearer darker ridges */}
+        <svg viewBox="0 0 400 100" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, top: '10%', width: '100%', height: '40%' }}>
+          <path d="M0,100 L0,62 L30,46 L60,58 L100,14 L130,40 L160,30 L200,52 L240,6 L280,44 L310,30 L350,48 L380,24 L400,36 L400,100 Z" fill="#a6b9ca" />
+          <path d="M88,28 L100,14 L112,30 L104,27 L98,32 Z M228,22 L240,6 L254,24 L246,21 L238,27 Z M372,32 L380,24 L389,33 L382,31 Z M152,36 L160,30 L168,37 L161,35 Z" fill="#ffffff" />
+          <path d="M0,100 L0,78 L50,60 L90,74 L140,52 L190,72 L250,56 L300,76 L350,58 L400,70 L400,100 Z" fill="#7e98a8" />
+        </svg>
+        {/* the valley filled with cloud */}
+        <div style={{
+          position: 'absolute', left: 0, right: 0, top: '44%', height: '30%',
+          background: 'linear-gradient(180deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.85) 40%, rgba(240,245,248,0.9) 100%)',
+        }} />
+        <PuffCloud left="4%" top="50%" width={170} opacity={0.95} dur={16} paused={paused} />
+        <PuffCloud left="38%" top="46%" width={130} opacity={0.9} dur={12} paused={paused} />
+        <PuffCloud left="68%" top="52%" width={180} opacity={0.95} dur={14} paused={paused} />
+        {/* the grassy ledge you are standing on */}
+        <svg viewBox="0 0 400 60" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, bottom: 0, width: '100%', height: '20%' }}>
+          <path d="M0,18 C60,8 120,20 180,12 C240,6 320,18 400,10 L400,60 L0,60 Z" fill="#6f8f4a" />
+          <path d="M0,34 C80,24 170,36 260,28 C320,24 360,32 400,28 L400,60 L0,60 Z" fill="#5a7a3b" />
+          <path d="M40,30 l12,-8 l10,9 Z M300,22 l14,-9 l12,10 Z M200,40 l9,-6 l8,7 Z" fill="#8b877e" />
         </svg>
       </>
     )

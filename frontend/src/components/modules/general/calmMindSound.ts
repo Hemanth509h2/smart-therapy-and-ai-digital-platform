@@ -7,12 +7,15 @@
      sky     wind rising and falling, a far-off bird now and then
      ocean   waves rolling in and drawing back, with foam on each crest
      meadow  a light breeze and birdsong
+     mountains  high wind sweeping over the ridges, a rare far-off bird
+     lake    water lapping softly at the shore, evening birds
+     forest  a babbling stream, rustling leaves and lots of birds
 
    Each browser plays its own copy (it is not synced); the on/off choice is
    remembered per browser. Kept quiet so the spoken guidance stays clear.
 --------------------------------------------------------------------------- */
 
-export type AmbienceScene = 'river' | 'sky' | 'ocean' | 'meadow'
+export type AmbienceScene = 'river' | 'sky' | 'ocean' | 'meadow' | 'mountains' | 'lake' | 'forest'
 
 const MASTER_VOLUME = 0.32
 const FADE_IN_S = 1.6
@@ -218,6 +221,67 @@ export const BUILDERS: Record<AmbienceScene, Builder> = {
     return () => {
       birds()
       ;[breeze, l1].forEach((n) => n.stop())
+    }
+  },
+  mountains: (ctx, out, noise) => {
+    // Broad, deep wind with slow surges...
+    const wind = loop(ctx, noise.pink)
+    const lp = filter(ctx, 'lowpass', 420, 0.8)
+    const wg = gain(ctx, 0.7)
+    wind.connect(lp).connect(wg).connect(out)
+    const l1 = lfo(ctx, 0.045, 240, lp.frequency)
+    const l2 = lfo(ctx, 0.07, 0.32, wg.gain)
+    // ...and a thin whistle over the ridges that comes and goes.
+    const whistle = loop(ctx, noise.pink)
+    const bp = filter(ctx, 'bandpass', 1350, 7)
+    const hg = gain(ctx, 0.05)
+    whistle.connect(bp).connect(hg).connect(out)
+    const l3 = lfo(ctx, 0.11, 0.045, hg.gain)
+    const l4 = lfo(ctx, 0.05, 220, bp.frequency)
+    const birds = every(14, 28, () => birdPhrase(ctx, out, 0.018))
+    return () => {
+      birds()
+      ;[wind, whistle, l1, l2, l3, l4].forEach((n) => n.stop())
+    }
+  },
+  lake: (ctx, out, noise) => {
+    // Small waves lapping at the shore: a soft low wash that pulses gently.
+    const wash = loop(ctx, noise.brown)
+    const lp = filter(ctx, 'lowpass', 520, 0.7)
+    const wg = gain(ctx, 0.32)
+    wash.connect(lp).connect(wg).connect(out)
+    const l1 = lfo(ctx, 0.42, 0.12, wg.gain)
+    const l2 = lfo(ctx, 0.09, 120, lp.frequency)
+    // A faint trickle where the water meets the stones.
+    const trickle = loop(ctx, noise.pink)
+    const hb = filter(ctx, 'bandpass', 3200, 1.6)
+    const tg = gain(ctx, 0.04)
+    trickle.connect(hb).connect(tg).connect(out)
+    const l3 = lfo(ctx, 0.31, 0.025, tg.gain)
+    const birds = every(5, 12, () => birdPhrase(ctx, out, rand(0.02, 0.04)))
+    return () => {
+      birds()
+      ;[wash, trickle, l1, l2, l3].forEach((n) => n.stop())
+    }
+  },
+  forest: (ctx, out, noise) => {
+    // A small stream: brighter and lighter than the river.
+    const stream = loop(ctx, noise.pink)
+    const bp = filter(ctx, 'bandpass', 1500, 0.9)
+    const sg = gain(ctx, 0.36)
+    stream.connect(bp).connect(sg).connect(out)
+    const l1 = lfo(ctx, 0.29, 0.08, sg.gain)
+    const l2 = lfo(ctx, 0.17, 500, bp.frequency)
+    // Leaves rustling high in the canopy.
+    const leaves = loop(ctx, noise.pink)
+    const hp = filter(ctx, 'highpass', 3800, 0.6)
+    const lg = gain(ctx, 0.05)
+    leaves.connect(hp).connect(lg).connect(out)
+    const l3 = lfo(ctx, 0.07, 0.04, lg.gain)
+    const birds = every(1.4, 4, () => birdPhrase(ctx, out, rand(0.03, 0.065)))
+    return () => {
+      birds()
+      ;[stream, leaves, l1, l2, l3].forEach((n) => n.stop())
     }
   },
 }
