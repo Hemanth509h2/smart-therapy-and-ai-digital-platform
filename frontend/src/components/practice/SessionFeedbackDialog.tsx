@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Loader2, Star } from 'lucide-react';
+import { CalendarPlus, ChevronRight, FileText, Loader2, NotebookPen, Star } from 'lucide-react';
+import Link from 'next/link';
 import { DsDialog, Field, toast } from './ui';
 import { apiFetch } from '@/lib/api';
 import { apiErrorMessage, caughtErrorMessage } from '@/lib/apiError';
@@ -21,7 +22,16 @@ const RATING_WORDS = ['', 'Poor', 'Not great', 'Okay', 'Good', 'Excellent'];
  * session room redirects to /?feedback=<sessionId>). Answers go to
  * POST /api/sessions/:id/feedback and show on the admin "Bugs & feedback" page.
  */
-export function SessionFeedbackDialog({ sessionId, onClose }: { sessionId: string | null; onClose: () => void }) {
+export function SessionFeedbackDialog({
+  sessionId,
+  onClose,
+  onBookNext,
+}: {
+  sessionId: string | null;
+  onClose: () => void;
+  /** Opens the booking form for this client's next session. */
+  onBookNext?: () => void;
+}) {
   const [rating, setRating] = useState(0);
   const [hover, setHover] = useState(0);
   const [quality, setQuality] = useState<Quality | null>(null);
@@ -59,6 +69,7 @@ export function SessionFeedbackDialog({ sessionId, onClose }: { sessionId: strin
 
   return (
     <DsDialog
+      wide
       open={!!sessionId}
       onOpenChange={(o) => !o && onClose()}
       title="How did the session go?"
@@ -75,6 +86,7 @@ export function SessionFeedbackDialog({ sessionId, onClose }: { sessionId: strin
         </>
       }
     >
+      <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_200px]">
       <div className="space-y-5">
         <div>
           <div className="flex justify-center gap-1" role="radiogroup" aria-label="Rating from 1 to 5 stars" onMouseLeave={() => setHover(0)}>
@@ -135,6 +147,43 @@ export function SessionFeedbackDialog({ sessionId, onClose }: { sessionId: strin
             placeholder="What worked, or what got in the way"
           />
         </Field>
+      </div>
+
+      {/* Next steps, on the right: leave the form for what comes next. */}
+      {sessionId && (
+        <nav aria-label="Next steps" className="space-y-2 sm:border-l sm:pl-5" style={{ borderColor: 'var(--ds-border)' }}>
+          <div className="text-[11.5px] font-bold uppercase tracking-wide" style={{ color: 'var(--ds-muted)' }}>
+            Next steps
+          </div>
+          <Link href={`/sessions?report=${encodeURIComponent(sessionId)}`} className="sf-next" onClick={onClose}>
+            <FileText size={16} /> <span>Get session report</span> <ChevronRight size={14} className="sf-next__go" />
+          </Link>
+          {onBookNext && (
+            <button
+              type="button"
+              className="sf-next"
+              onClick={() => {
+                onClose();
+                onBookNext();
+              }}
+            >
+              <CalendarPlus size={16} /> <span>Book next session</span> <ChevronRight size={14} className="sf-next__go" />
+            </button>
+          )}
+          <Link href="/sessions?view=notes-pending" className="sf-next" onClick={onClose}>
+            <NotebookPen size={16} /> <span>Write session notes</span> <ChevronRight size={14} className="sf-next__go" />
+          </Link>
+          <style>{`
+            .sf-next { display: flex; width: 100%; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 12px;
+              border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-ink);
+              font-size: 13px; font-weight: 600; text-align: left; transition: border-color .15s, background .15s, transform .15s; }
+            .sf-next span { flex: 1; min-width: 0; }
+            .sf-next:hover { border-color: var(--ds-clay); background: var(--ds-clay-soft); transform: translateX(2px); }
+            .sf-next:focus-visible { outline: 3px solid var(--ds-clay-soft); outline-offset: 2px; }
+            .sf-next__go { color: var(--ds-muted); }
+          `}</style>
+        </nav>
+      )}
       </div>
     </DsDialog>
   );

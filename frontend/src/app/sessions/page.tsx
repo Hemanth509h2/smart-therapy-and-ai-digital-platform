@@ -64,6 +64,17 @@ function SessionsInner() {
     if (view === 'notes-pending' || view === 'completed' || view === 'upcoming') setTab(view as Tab);
   }, [params]);
 
+  // ?report=<sessionId> (from the after-session feedback form) opens that
+  // session's report once the sessions have loaded.
+  const reportParam = params.get('report');
+  useEffect(() => {
+    if (!reportParam) return;
+    const s = sessions.find((x) => x.id === reportParam);
+    if (!s) return;
+    setReportFor(s);
+    window.history.replaceState(null, '', window.location.pathname);
+  }, [reportParam, sessions]);
+
   const numbers = useMemo(() => sessionNumbers(sessions), [sessions]);
 
   const rows = useMemo(
