@@ -13,6 +13,7 @@ import { staadSpeak, type VoiceLanguage } from '@/lib/voice/staadVoice'
 import { useVoiceLanguage } from '@/lib/voice/useVoiceLanguage'
 import VoiceLanguageToggle from '@/components/modules/VoiceLanguageToggle'
 import { CalmAmbience, readSoundOn, saveSoundOn } from './calmMindSound'
+import { useIsModulePreview } from '@/components/session/modulePreviewContext'
 
 /* ---------------------------------------------------------------------------
    Art assets. The Background folder name is clean but the file name carries a
@@ -252,7 +253,9 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
 
   /* Background sound for the current place. Local to each browser (each
      person can switch it off); see calmMindSound.ts. */
-  const [soundOn, setSoundOn] = useState(() => (typeof window === 'undefined' ? true : readSoundOn()))
+  // Silent in the module picker's automatic preview until switched on there.
+  const isPreview = useIsModulePreview()
+  const [soundOn, setSoundOn] = useState(() => (typeof window === 'undefined' || isPreview ? !isPreview : readSoundOn()))
   const ambienceRef = useRef<CalmAmbience | null>(null)
   useEffect(() => {
     const amb = new CalmAmbience()
@@ -264,7 +267,8 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
   }, [])
   useEffect(() => { ambienceRef.current?.play(scene.id) }, [scene.id])
   useEffect(() => { ambienceRef.current?.setOn(soundOn) }, [soundOn])
-  const toggleSound = () => setSoundOn(on => { saveSoundOn(!on); return !on })
+  // A preview's choice isn't remembered for real sessions.
+  const toggleSound = () => setSoundOn(on => { if (!isPreview) saveSoundOn(!on); return !on })
 
   /* Local-only, never synced: the mockup's "Help & Tips" popover. */
   const [showTips, setShowTips] = useState(false)

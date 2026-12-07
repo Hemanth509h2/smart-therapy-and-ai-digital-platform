@@ -17,6 +17,7 @@ import { apiErrorMessage, caughtErrorMessage } from '@/lib/apiError'
 import { isSkillModule } from '@/lib/modules'
 import { RC } from './roomTheme'
 import { ModuleHeaderSlot } from './moduleHeaderSlot'
+import { ModulePreviewContext } from './modulePreviewContext'
 
 // The module is laid out at this size, then scaled down to fit the pane.
 const STAGE_W = 960
@@ -37,7 +38,11 @@ function previewRoomId(): Promise<string> {
   return roomPromise
 }
 
-export default function ModuleLivePreview({ moduleId }: { moduleId: string }) {
+export default function ModuleLivePreview({ moduleId, interactive = true }: {
+  moduleId: string
+  /** False while only hovering a tile: the preview plays but can't be clicked. */
+  interactive?: boolean
+}) {
   const room = useMemo(() => new Room(), [])
   useEffect(() => () => void room.disconnect(), [room])
   const [roomId, setRoomId] = useState<string | null>(null)
@@ -84,8 +89,10 @@ export default function ModuleLivePreview({ moduleId }: { moduleId: string }) {
         <RoomContext.Provider value={room}>
         {/* Keep header controls inside the preview, not in a live stage's header. */}
         <ModuleHeaderSlot.Provider value={null}>
+        <ModulePreviewContext.Provider value={true}>
           <div
             style={{
+              pointerEvents: interactive ? undefined : 'none',
               position: 'absolute', left: 0, top: 0, width: STAGE_W, height: STAGE_H,
               transform: `scale(${scale})`, transformOrigin: 'top left', display: 'flex', justifyContent: 'center',
             }}
@@ -96,6 +103,7 @@ export default function ModuleLivePreview({ moduleId }: { moduleId: string }) {
               <ModuleContent activeModule={moduleId} sessionId={roomId} role="therapist" isLocked={false} isTherapist />
             )}
           </div>
+        </ModulePreviewContext.Provider>
         </ModuleHeaderSlot.Provider>
         </RoomContext.Provider>
         </DetachedFromSessionRoom>
