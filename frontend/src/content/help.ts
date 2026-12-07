@@ -52,7 +52,7 @@ export const FAQS: Faq[] = [
   {
     category: 'Billing',
     q: 'Will my plan renew or charge me automatically?',
-    a: 'No. Plans are paid in advance for the term you choose (1, 3, 6 or 12 months) and never renew or charge you on their own. We email you before the term ends; to continue, renew it yourself from the Plans page. The price shown before you pay is the total you are charged.',
+    a: 'No. Plans are paid in advance for the term you choose (1 or 3 months) and never renew or charge you on their own. We email you before the term ends; to continue, renew it yourself from the Plans page. The price shown before you pay is the total you are charged.',
   },
   {
     category: 'Billing',

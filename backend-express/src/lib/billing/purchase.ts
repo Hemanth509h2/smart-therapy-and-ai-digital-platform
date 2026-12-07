@@ -10,6 +10,28 @@ import type { Plan, Prisma } from '.prisma/app-client';
 import { applyCoupon, lockAndRecheckCoupon } from '@/lib/billing/coupons';
 import { activatePlan } from '@/lib/billing/subscriptions';
 
+/**
+ * Terms a therapist can buy a plan for: monthly or 3 months (6- and 12-month
+ * terms were removed 2026-12-07). Admins can still grant other lengths from
+ * the admin pages, and requests made before the change can still be paid.
+ */
+export const PURCHASE_TERMS: readonly number[] = [1, 3];
+
+/**
+ * The term for a purchase: `months` when it is one of PURCHASE_TERMS, the
+ * plan's default term when none was given (or 1 when that default isn't
+ * offered), or null for any other number.
+ */
+export function purchaseTerm(months: unknown, plan: { durationMonths: number }): number | null {
+  if (months == null || months === '') {
+    return PURCHASE_TERMS.includes(plan.durationMonths) ? plan.durationMonths : 1;
+  }
+  const m = Number(months);
+  return PURCHASE_TERMS.includes(m) ? m : null;
+}
+
+export const TERM_ERROR = 'Choose a monthly or 3-month term.';
+
 export interface Priced {
   subtotal: number;
   discount: number;

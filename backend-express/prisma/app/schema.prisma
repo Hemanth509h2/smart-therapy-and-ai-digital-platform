@@ -39,6 +39,21 @@ enum SubRequestStatus {
   CANCELLED // withdrawn by the therapist
 }
 
+// Top-ups: extra allowance bought on top of a plan's limits (lib/billing/topUps.ts).
+enum TopUpKind {
+  SESSIONS // extra sessions this calendar month
+  CLIENTS // extra clients until the plan's period ends
+  AI_REPORTS // extra AI session reports this calendar month
+}
+
+enum TopUpStatus {
+  PENDING // waiting for an admin (only while 'billing.topUpApprovalBeforePayment' is on)
+  AWAITING_PAYMENT // approved by an admin; starts once the therapist pays
+  ACTIVE // paid; counts towards the limit until expiresAt
+  REJECTED
+  CANCELLED // withdrawn by the therapist
+}
+
 enum CouponType {
   PERCENT // discountValue is a percentage (1-100)
   FLAT // discountValue is rupees off the whole order
@@ -76,6 +91,7 @@ model ProfileTherapist {
   subscriptions        Subscription[]
   subscriptionRequests SubscriptionRequest[]
   coupons              Coupon[] // personal coupons only this therapist can redeem
+  topUps               TopUp[]
 }
 
 model ProfileAdmin {
@@ -198,6 +214,14 @@ model Payment {
   // Set when the paid plan is activated; the unique claim on this column is
   // what stops duplicate webhooks from activating the same payment twice.
   subscriptionId String?   @unique
+  // What a top-up payment buys (null for plan payments): set when the order
+  // is created. topUpRequestId is the approved TopUp it pays for, if any.
+  topUpKind      TopUpKind?
+  topUpAmount    Int?
+  topUpPackId    String?
+  topUpRequestId String?
+  // Set when the paid top-up starts: the unique claim, like subscriptionId.
+  topUpId        String?   @unique
   // Coupon applied at checkout; `amount` is already net of `discount`.
   couponId       String?
   coupon         Coupon?   @relation(fields: [couponId], references: [id], onDelete: SetNull)
@@ -211,6 +235,44 @@ model Payment {
   @@index([therapistId])
   @@index([couponId])
   @@index([requestId])
+  @@index([topUpRequestId])
+}
+
+// A top-up an admin offers: `amount` more of `kind` for `price` INR.
+model TopUpPack {
+  id        String    @id @default(uuid())
+  kind      TopUpKind
+  amount    Int
+  price     Int // INR, at least 1
+  name      String?
+  isActive  Boolean   @default(true)
+  sortOrder Int       @default(0)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([kind, isActive])
+}
+
+// A top-up a therapist requested or bought. Kind, amount and price are copied
+// from the pack, so later pack edits don't change it. It counts towards the
+// limit while status is ACTIVE and expiresAt is in the future.
+model TopUp {
+  id          String           @id @default(uuid())
+  therapistId String
+  therapist   ProfileTherapist @relation(fields: [therapistId], references: [id], onDelete: Cascade)
+  packId      String?
+  kind        TopUpKind
+  amount      Int
+  price       Int
+  status      TopUpStatus      @default(PENDING)
+  note        String?
+  activatedAt DateTime?
+  expiresAt   DateTime?
+  reviewedAt  DateTime?
+  createdAt   DateTime         @default(now())
+
+  @@index([therapistId, status, expiresAt])
+  @@index([status])
 }
 
 // Discount codes for paid plan checkout. Admin-managed. A redemption is a

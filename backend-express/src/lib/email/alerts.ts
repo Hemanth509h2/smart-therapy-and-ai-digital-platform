@@ -48,6 +48,21 @@ export function paymentAlert(p: { ok: boolean; therapistName: string; planName: 
     { label: 'Open subscriptions', path: '/admin/subscriptions' });
 }
 
+export function topUpRequestAlert(p: { therapistName: string; label: string; price: number }): EmailContent {
+  return alert('alert.topup_request', `Top-up request waiting for approval: ${p.therapistName}`,
+    ['A therapist reached a plan limit and asked to buy a top-up. They can only pay after approval.'],
+    [['Therapist', p.therapistName], ['Top-up', p.label], ['Price', formatInr(p.price)]],
+    { label: 'Review requests', path: '/admin/subscriptions' });
+}
+
+export function topUpPaymentAlert(p: { ok: boolean; therapistName: string; label: string; amount: number; orderId: string }): EmailContent {
+  return alert(p.ok ? 'alert.topup_paid' : 'alert.topup_failed',
+    p.ok ? `Top-up payment received: ${formatInr(p.amount)} from ${p.therapistName}` : `Top-up payment not completed: ${p.therapistName}`,
+    [p.ok ? 'A top-up was paid for and has started.' : 'A top-up payment failed or was abandoned at checkout.'],
+    [['Therapist', p.therapistName], ['Top-up', p.label], ['Amount', formatInr(p.amount)], ['Order ID', p.orderId]],
+    { label: 'Open subscriptions', path: '/admin/subscriptions' });
+}
+
 export function planCancelledAlert(p: { therapistName: string; planName: string; endsAt: Date; undone: boolean }): EmailContent {
   return alert(p.undone ? 'alert.cancel_undone' : 'alert.plan_cancelled',
     p.undone ? `Cancellation undone: ${p.therapistName}` : `Plan cancelled: ${p.therapistName}`,

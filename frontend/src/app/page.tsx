@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useNow, usePracticeData, useTherapistGuard } from '@/hooks/usePracticeData';
+import { usePlanGate } from '@/hooks/useActivePlan';
 import { StaadShell } from '@/components/staad/Shell';
 import { TopBar } from '@/components/staad/TopBar';
 import { SessionCard } from '@/components/staad/SessionCard';
@@ -76,6 +77,9 @@ export default function DashboardPage() {
   const actions = useSessionActions(refresh);
 
   const [addOpen, setAddOpen] = useState(false);
+  // No plan: "Add Client" opens the Choose a plan pop-up instead of the form.
+  const planGate = usePlanGate();
+  const openAddClient = () => planGate('add a client', () => setAddOpen(true));
   const [book, setBook] = useState<{ open: boolean; clientId?: string }>({ open: false });
   const [start, setStart] = useState<{ open: boolean; clientId?: string }>({ open: false });
   // Set by the session room after the therapist ends a call (/?feedback=<id>).
@@ -186,7 +190,7 @@ export default function DashboardPage() {
           </div>
         </div>
         <div className="hero__acts">
-          <Btn icon={<IconUserPlus />} onClick={() => setAddOpen(true)}>
+          <Btn icon={<IconUserPlus />} onClick={openAddClient}>
             Add Client
           </Btn>
           <Btn icon={<IconCalendarPlus />} href="/schedule">
@@ -424,7 +428,14 @@ export default function DashboardPage() {
         }}
       />
       {actions.dialogs}
-      <SessionFeedbackDialog sessionId={feedbackFor} onClose={() => setFeedbackFor(null)} />
+      <SessionFeedbackDialog
+        sessionId={feedbackFor}
+        onClose={() => setFeedbackFor(null)}
+        onBookNext={() => {
+          const s = sessions.find((x) => x.id === feedbackFor);
+          openBook((s && sessionClientId(s)) || undefined);
+        }}
+      />
     </StaadShell>
   );
 }

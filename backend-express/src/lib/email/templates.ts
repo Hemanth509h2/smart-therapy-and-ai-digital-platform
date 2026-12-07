@@ -269,6 +269,80 @@ export function paymentFailedEmail(p: { firstName?: string | null; planName: str
   };
 }
 
+// Top-ups: extra sessions, clients or AI reports on top of a plan
+// (lib/billing/topUps.ts). `label` is topUpLabel(), e.g. "5 extra sessions".
+
+export function topUpReceiptEmail(p: {
+  firstName?: string | null; label: string; amount: number; orderId: string; paidAt: Date; expiresAt?: Date | null;
+}): EmailContent {
+  const details: Array<[string, string]> = [
+    ['Top-up', p.label],
+    ['Amount paid', formatInr(p.amount)],
+    ['Order ID', p.orderId],
+    ['Paid on', formatDateTimeIST(p.paidAt)],
+  ];
+  if (p.expiresAt) details.push(['Available until', formatDateIST(new Date(p.expiresAt.getTime() - 1))]);
+  return {
+    tag: 'billing.topup_receipt',
+    audience: 'account',
+    subject: `Payment received: ${p.label}`,
+    greeting: hi(p.firstName),
+    paragraphs: ['Thank you. We received your payment and your top-up is ready to use. Keep this email as your receipt.', 'Top-ups are a one-time purchase and never renew.'],
+    details,
+    links: billingLinks(),
+  };
+}
+
+export function topUpFailedEmail(p: { firstName?: string | null; label: string; amount: number; orderId: string }): EmailContent {
+  return {
+    tag: 'billing.topup_failed',
+    audience: 'account',
+    subject: 'Your STAAD top-up payment was not completed',
+    greeting: hi(p.firstName),
+    paragraphs: [
+      'Your payment was not completed, so your top-up has not started. If any money left your account, your bank will return it automatically, usually within 5–7 working days.',
+      'You can try again from the Plans page.',
+    ],
+    details: [
+      ['Top-up', p.label],
+      ['Amount', formatInr(p.amount)],
+      ['Order ID', p.orderId],
+    ],
+    button: { label: 'Try again', url: emailLink('/plans') },
+    links: [{ label: 'Refund Policy', url: emailLink('/refunds') }],
+  };
+}
+
+export function topUpApprovedEmail(p: { firstName?: string | null; label: string; price: number }): EmailContent {
+  return {
+    tag: 'billing.topup_approved',
+    audience: 'account',
+    subject: `Your top-up is approved: complete payment`,
+    greeting: hi(p.firstName),
+    paragraphs: ['Your top-up request was approved. Pay from the Plans page to start using it.'],
+    details: [
+      ['Top-up', p.label],
+      ['Price', formatInr(p.price)],
+    ],
+    button: { label: 'Pay now', url: emailLink('/plans') },
+    links: [{ label: 'Refund Policy', url: emailLink('/refunds') }],
+  };
+}
+
+export function topUpDeclinedEmail(p: { firstName?: string | null; label: string }): EmailContent {
+  return {
+    tag: 'billing.topup_declined',
+    audience: 'account',
+    subject: 'Your top-up request was not approved',
+    greeting: hi(p.firstName),
+    paragraphs: [
+      `Your request for ${p.label} was not approved. You have not been charged.`,
+      'You can upgrade your plan from the Plans page, or reply to this email if you have questions.',
+    ],
+    links: billingLinks(),
+  };
+}
+
 export function planCancelledEmail(p: { firstName?: string | null; planName: string; endsAt: Date; undone: boolean }): EmailContent {
   return p.undone
     ? {

@@ -11,8 +11,10 @@ import { appDb } from '@/lib/core/db';
 import { activatePlan } from '@/lib/billing/subscriptions';
 import { closeOpenRequests } from '@/lib/billing/purchase';
 import { alertAdmins, notify } from '@/lib/email/notify';
-import { paymentFailedEmail, paymentReceiptEmail } from '@/lib/email/templates';
-import { paymentAlert } from '@/lib/email/alerts';
+import { paymentFailedEmail, paymentReceiptEmail, topUpFailedEmail, topUpReceiptEmail } from '@/lib/email/templates';
+import { paymentAlert, topUpPaymentAlert } from '@/lib/email/alerts';
+import { activatePaidTopUp, topUpLabel } from '@/lib/billing/topUps';
+import type { TopUpKind } from '.prisma/app-client';
 import { emailForUser, therapistContact } from '@/lib/email/recipients';
 
 const API_VERSION = '2026-01-01';
@@ -78,6 +80,8 @@ export async function createCashfreeOrder(opts: {
   returnUrl?: string;
   note?: string;
   plan?: { planId: string; therapistId: string; months: number; modules: string[]; requestId?: string };
+  /** A top-up purchase (lib/billing/topUps.ts); topUpRequestId when paying for an approved request. */
+  topUp?: { therapistId: string; topUpKind: TopUpKind; topUpAmount: number; topUpPackId?: string | null; topUpRequestId?: string };
   coupon?: { couponId: string; couponCode: string; discount: number };
 }) {
   // customer_id: 3-50 alphanumerics. order_id: 3-45 of [A-Za-z0-9_-].
@@ -94,6 +98,7 @@ export async function createCashfreeOrder(opts: {
       orderStatus: 'ACTIVE',
       environment: cashfreeEnv(),
       ...(opts.plan ?? {}),
+      ...(opts.topUp ?? {}),
       ...(opts.coupon ?? {}),
     },
   });
@@ -177,7 +182,7 @@ export async function syncCashfreeOrder(orderId: string, opts: { fromWebhook?: b
     // only one of them changes the row and sends.
     let failedAttempt = false;
     if (
-      latest && orderStatus !== 'PAID' && existing.planId &&
+      latest && orderStatus !== 'PAID' && (existing.planId || existing.topUpKind) &&
       (latest.payment_status === 'FAILED' || latest.payment_status === 'USER_DROPPED') &&
       !(existing.paymentStatus === latest.payment_status && existing.cfPaymentId === String(latest.cf_payment_id))
     ) {
@@ -212,12 +217,13 @@ export async function syncCashfreeOrder(orderId: string, opts: { fromWebhook?: b
       const paidAmount = Math.round(Number(order.order_amount) * 100);
       const expectedAmount = Math.round(Number(existing.amount) * 100);
       if (paidAmount === expectedAmount && order.order_currency === existing.currency) {
-        const activated = await activatePaidPlan(orderId);
+        // An order buys a plan or a top-up; each activation is a no-op for the other.
+        const activated = (await activatePaidPlan(orderId)) || Boolean(await activatePaidTopUp(orderId));
         if (activated) await sendPaymentEmails(orderId, true);
       } else {
         console.error(
           `[cashfree] order ${orderId} is PAID but does not match the stored order ` +
-            `(amount ${order.order_amount} ${order.order_currency} vs ${existing.amount} ${existing.currency}); plan not activated`
+            `(amount ${order.order_amount} ${order.order_currency} vs ${existing.amount} ${existing.currency}); nothing activated`
         );
       }
     }
@@ -280,6 +286,26 @@ async function activatePaidPlan(orderId: string): Promise<boolean> {
 async function sendPaymentEmails(orderId: string, ok: boolean) {
   try {
     const payment = await appDb.payment.findUnique({ where: { id: orderId } });
+    if (payment?.topUpKind && payment.topUpAmount) {
+      const [contact, payerEmail, topUp] = await Promise.all([
+        therapistContact(payment.therapistId),
+        emailForUser(payment.userId),
+        payment.topUpId ? appDb.topUp.findUnique({ where: { id: payment.topUpId }, select: { expiresAt: true } }) : null,
+      ]);
+      const label = topUpLabel(payment.topUpKind, payment.topUpAmount);
+      const amount = Number(payment.amount);
+      const to = payerEmail ?? contact?.email;
+      await Promise.all([
+        ok
+          ? notify('billing', to, topUpReceiptEmail({
+              firstName: contact?.firstName, label, amount, orderId: payment.id,
+              paidAt: payment.paidAt ?? new Date(), expiresAt: topUp?.expiresAt ?? null,
+            }))
+          : notify('billing', to, topUpFailedEmail({ firstName: contact?.firstName, label, amount, orderId: payment.id })),
+        alertAdmins('billing', topUpPaymentAlert({ ok, therapistName: contact?.fullName ?? 'A therapist', label, amount, orderId: payment.id })),
+      ]);
+      return;
+    }
     if (!payment?.planId) return;
     const [plan, contact, payerEmail, subscription] = await Promise.all([
       appDb.plan.findUnique({ where: { id: payment.planId }, select: { name: true } }),

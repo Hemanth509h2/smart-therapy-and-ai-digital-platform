@@ -14,6 +14,7 @@ import { fmtDate } from '@/lib/practice';
 import { apiFetch, apiFetchCached, clearApiCache } from '@/lib/api';
 import { apiErrorMessage, caughtErrorMessage, toastApiError } from '@/lib/apiError';
 import { openCashfreeCheckout } from '@/lib/cashfree';
+import { TopUpsCard } from '@/components/billing/TopUpsCard';
 
 interface Plan {
   id: string;
@@ -60,7 +61,8 @@ interface AppliedCoupon {
   total: number;
 }
 
-const MONTH_OPTIONS = [1, 3, 6, 12] as const;
+// Terms a plan can be bought for (6 and 12 months were removed).
+const MONTH_OPTIONS = [1, 3] as const;
 type Term = (typeof MONTH_OPTIONS)[number];
 
 // Admin-written bullets win; otherwise the built-in list.
@@ -75,7 +77,7 @@ const planFeatures = (p: Plan) => Array.isArray(p.features) && p.features.length
   limitText(p.maxAiReportsPerMonth, 'AI session reports a month', 'Unlimited AI session reports'),
   'Session notes',
   'Progress tracking with PDF/CSV export',
-  p.durationMonths > 1 ? `${p.durationMonths}-month default term` : 'Flexible terms from 1 to 12 months',
+  'Monthly or 3-month terms',
 ];
 
 const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
@@ -125,6 +127,9 @@ export default function PlansPage() {
   const [payOpen, setPayOpen] = useState(false);
   const [payBusy, setPayBusy] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
+
+  // bumped after a top-up payment so the Top-ups card reloads
+  const [topUpReload, setTopUpReload] = useState(0);
 
   // cancel plan
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -178,6 +183,12 @@ export default function PlansPage() {
       const res = await apiFetch(`/api/payments/cashfree/order/${encodeURIComponent(orderId)}`);
       if (!res.ok) throw new Error(await apiErrorMessage(res, 'check the payment status'));
       const data = await res.json().catch(() => ({}));
+      if (data.orderStatus === 'PAID' && data.purpose === 'topup') {
+        toast(data.topUpActivated ? 'Payment received — your top-up is ready to use.' : 'Payment received — starting your top-up…');
+        clearApiCache();
+        setTopUpReload((n) => n + 1);
+        return true;
+      }
       if (data.orderStatus === 'PAID') {
         toast(
           data.planActivated
@@ -208,7 +219,7 @@ export default function PlansPage() {
 
   const openRequest = (p: Plan) => {
     setReqPlan(p);
-    setMonths(term || p.durationMonths || 1);
+    setMonths(term);
     setSelected(new Set(current?.moduleAccess?.slice(0, p.toolQuota ?? undefined) ?? []));
     setCouponInput('');
     setCoupon(null);
@@ -524,7 +535,7 @@ export default function PlansPage() {
                 </div>
 
                 {/* The large figure is what this term costs in total, so it
-                    changes with the Monthly / 3 / 6 / 12 months chips. */}
+                    changes with the Monthly / 3 months chips. */}
                 <div>
                   <span className="plan__price">{p.priceMonthly === 0 ? 'Free' : inr(total)}</span>
                   <div className="plan__per">
@@ -616,6 +627,14 @@ export default function PlansPage() {
               )}
             </article>
           </Section>
+
+          {current && (
+            <Section title="Usage & top-ups" sub="Reached a limit? Buy extra without changing your plan">
+              <article className="card card--flat" style={{ minHeight: 120 }}>
+                <TopUpsCard reloadKey={topUpReload} />
+              </article>
+            </Section>
+          )}
         </div>
 
         <aside className="panel">

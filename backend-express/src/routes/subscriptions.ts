@@ -5,7 +5,7 @@ import { resolveCurrent, serializeSubscription } from '@/lib/billing/subscriptio
 import { errorResponse, logError, notYourProfile } from '@/lib/http/apiError';
 import { getSetting } from '@/lib/core/settings';
 import { ALL_MODULE_IDS } from '@/lib/modules/modules';
-import { pricePurchase } from '@/lib/billing/purchase';
+import { pricePurchase, purchaseTerm, TERM_ERROR } from '@/lib/billing/purchase';
 import { handle, queryParams, send } from '@/lib/http/reply';
 import { optNumber, optStr, reqStr, strList } from '@/lib/http/validate';
 import { adminOverride } from '@/lib/http/adminAccess';
@@ -220,7 +220,8 @@ router.post('/subscriptions/request', handle(async (req, res) => {
       }
     }
 
-    const months_ = Math.max(1, Math.min(36, Number(months) || plan.durationMonths || 1));
+    const months_ = purchaseTerm(months, plan);
+    if (months_ == null) return res.status(400).json({ error: TERM_ERROR });
 
     // The coupon's email binding is checked against the caller's verified
     // token email (an admin requesting for someone has no such token for them;

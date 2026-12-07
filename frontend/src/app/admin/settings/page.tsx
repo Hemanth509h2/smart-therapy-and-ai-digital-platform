@@ -36,12 +36,17 @@ const GROUPS: { title: string; description: string; fields: { key: string; label
   },
   {
     title: 'Billing',
-    description: 'How professionals get a paid plan.',
+    description: 'How professionals get a paid plan and top-ups.',
     fields: [
       {
         key: 'billing.approvalBeforePayment',
         label: 'Admin approves plans before payment',
         hint: 'On: professionals request a plan (with any coupon), you approve it on Subscriptions, then they pay. Off: they pay straight away. A ₹0 total never goes to Cashfree.',
+      },
+      {
+        key: 'billing.topUpApprovalBeforePayment',
+        label: 'Admin approves top-ups before payment',
+        hint: 'Top-ups are extra sessions, clients or AI reports a professional buys at a plan limit (packs are set on Plans). On: you approve each request on Subscriptions, then they pay. Off: they pay straight away.',
       },
     ],
   },

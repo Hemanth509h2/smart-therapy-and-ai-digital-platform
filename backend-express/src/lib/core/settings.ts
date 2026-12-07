@@ -8,6 +8,9 @@ export const SETTING_DEFAULTS = {
   // Therapists request a plan (with any coupon), an admin approves it, then
   // they pay. Off: they pay at once. A ₹0 total never goes to Cashfree.
   'billing.approvalBeforePayment': true,
+  // Top-ups (extra sessions, clients, AI reports): on, an admin approves each
+  // request before the therapist pays; off, they pay at once.
+  'billing.topUpApprovalBeforePayment': false,
   'retention.transcriptHours': 24,
   'support.email': 'om.cofounder@staad.in',
   // INR cost estimates for the Usage page.

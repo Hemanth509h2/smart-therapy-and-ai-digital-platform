@@ -4,11 +4,12 @@ import React, { useState } from 'react';
 import { Archive, ArchiveRestore, Check, Layers, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   AdminPage, Badge, Btn, Card, Checkbox, ConfirmDialog, EmptyState, ErrorBanner, Field, Input, Modal, Spinner,
-  Textarea, useAdmin, useAdminQuery,
+  Select, Textarea, useAdmin, useAdminQuery,
 } from '@/components/admin/kit';
 import { adminFetch, inr, num } from '@/lib/adminApi';
 import { caughtErrorMessage } from '@/lib/apiError';
 import { toast } from '@/components/practice/ui';
+import { TopUpPacksSection } from '@/components/admin/TopUpAdmin';
 
 interface Plan {
   id: string;
@@ -55,7 +56,7 @@ const limitText = (n: number | null, unit: string, unlimited: string) =>
 
 // Same fallback bullets the therapist /plans page shows when a plan has no
 // features of its own — keep in sync with planFeatures() in app/plans/page.tsx.
-function builtInFeatures(toolQuota: number | null, durationMonths: number, limits: Limits) {
+function builtInFeatures(toolQuota: number | null, limits: Limits) {
   return [
     toolQuota == null ? 'Every therapy tool, including new ones' : `Any ${toolQuota} therapy tools you choose`,
     limitText(limits.maxClients, limits.maxClients === 1 ? 'active client' : 'active clients', 'Unlimited clients'),
@@ -63,7 +64,7 @@ function builtInFeatures(toolQuota: number | null, durationMonths: number, limit
     limitText(limits.maxAiReportsPerMonth, 'AI session reports a month', 'Unlimited AI session reports'),
     'Session notes',
     'Progress tracking with PDF/CSV export',
-    durationMonths > 1 ? `${durationMonths}-month default term` : 'Flexible terms from 1 to 12 months',
+    'Monthly or 3-month terms',
   ];
 }
 
@@ -172,6 +173,8 @@ export default function AdminPlansPage() {
           reload();
         }}
       />
+
+      <TopUpPacksSection />
     </AdminPage>
   );
 }
@@ -265,7 +268,7 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
   const quota = form.unlimited ? null : Number(form.toolQuota) || 0;
   const price = Number(form.priceMonthly) || 0;
   const custom = form.features.map((f) => f.trim()).filter(Boolean);
-  const previewFeatures = custom.length ? custom : builtInFeatures(quota, Number(form.durationMonths) || 1, parseLimits(form));
+  const previewFeatures = custom.length ? custom : builtInFeatures(quota, parseLimits(form));
 
   return (
     <Modal
@@ -292,8 +295,13 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
             <Field label="Price per month (₹)" hint="Shown to professionals; nothing is charged here.">
               <Input type="number" min={0} value={form.priceMonthly} onChange={(e) => set('priceMonthly', e.target.value)} />
             </Field>
-            <Field label="Default term (months)">
-              <Input type="number" min={1} value={form.durationMonths} onChange={(e) => set('durationMonths', e.target.value)} />
+            <Field label="Default term">
+              <Select
+                ariaLabel="Default term"
+                value={form.durationMonths === '3' ? '3' : '1'}
+                onChange={(v) => set('durationMonths', v)}
+                options={[{ value: '1', label: 'Monthly' }, { value: '3', label: '3 months' }]}
+              />
             </Field>
             <Field label="Tool quota">
               <Input type="number" min={1} value={form.toolQuota} disabled={form.unlimited} onChange={(e) => set('toolQuota', e.target.value)} />

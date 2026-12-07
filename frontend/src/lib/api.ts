@@ -10,6 +10,18 @@ const API_URL = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '');
 /** Fired on window when the backend refuses an action because the therapist has no active plan. */
 export const PLAN_REQUIRED_EVENT = 'staad:plan-required';
 
+/** Asks a therapist without an active plan to choose one (the "Choose a plan"
+ *  pop-up, TopUpHost), e.g. before opening the Add Client form. */
+export function promptForPlan(message: string) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(PLAN_REQUIRED_EVENT, { detail: message }));
+}
+
+/** Fired on window when the therapist reaches a plan limit (402
+ *  PLAN_LIMIT_REACHED) that they can buy a top-up for (`canTopUp`). detail:
+ *  { limit: 'clients' | 'sessions' | 'aiReports', message }. TopUpHost
+ *  (components/billing/TopUpDialog.tsx) offers the top-up. */
+export const PLAN_LIMIT_EVENT = 'staad:plan-limit';
+
 /** Fired on window when the backend says the profile id a page sent isn't the
  *  signed-in user's (code PROFILE_MISMATCH) — the page is using a stale cached
  *  profile. AuthProvider reloads the profile in response. */
@@ -27,6 +39,8 @@ function announce(res: Response) {
     .then((body) => {
       if (body?.code === 'PLAN_REQUIRED') {
         window.dispatchEvent(new CustomEvent(PLAN_REQUIRED_EVENT, { detail: body.error }));
+      } else if (body?.code === 'PLAN_LIMIT_REACHED' && body.canTopUp) {
+        window.dispatchEvent(new CustomEvent(PLAN_LIMIT_EVENT, { detail: { limit: body.limit, message: body.error } }));
       } else if (body?.code === 'PROFILE_MISMATCH') {
         window.dispatchEvent(new CustomEvent(PROFILE_MISMATCH_EVENT));
       }

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireAuth } from '@/lib/http/apiAuth';
 import { appDb } from '@/lib/core/db';
 import { applyCoupon, verifiedEmailOf } from '@/lib/billing/coupons';
+import { purchaseTerm, TERM_ERROR } from '@/lib/billing/purchase';
 import { optNumber, reqStr } from '@/lib/http/validate';
 import { errorResponse } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
@@ -32,7 +33,8 @@ router.post('/coupons/validate', handle(async (req, res) => {
       return res.status(400).json({ error: 'Coupons only apply to paid plans.' });
     }
 
-    const months_ = Math.max(1, Math.min(36, Number(months) || plan.durationMonths || 1));
+    const months_ = purchaseTerm(months, plan);
+    if (months_ == null) return res.status(400).json({ error: TERM_ERROR });
     const result = await applyCoupon(code, { plan, months: months_, therapistId: therapist.id, verifiedEmail: verifiedEmailOf(auth) });
     if (!result.ok) return res.status(400).json({ error: result.error });
 

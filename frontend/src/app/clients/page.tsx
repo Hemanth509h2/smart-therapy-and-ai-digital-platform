@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useNow, usePracticeData, useTherapistGuard } from '@/hooks/usePracticeData';
+import { usePlanGate } from '@/hooks/useActivePlan';
 import { StaadShell } from '@/components/staad/Shell';
 import { TopBar } from '@/components/staad/TopBar';
 import {
@@ -41,6 +42,9 @@ export default function ClientsPage() {
   const [tab, setTab] = useState<Tab>('all');
   const [search, setSearch] = useState('');
   const [addOpen, setAddOpen] = useState(false);
+  // No plan: "Add Client" opens the Choose a plan pop-up instead of the form.
+  const planGate = usePlanGate();
+  const openAddClient = () => planGate('add a client', () => setAddOpen(true));
 
   const rows = useMemo(
     () =>
@@ -85,7 +89,7 @@ export default function ClientsPage() {
         title="Clients"
         lead="Everyone you're working with, and what each one is waiting on."
         actions={
-          <Btn icon={<IconUserPlus />} variant="primary" onClick={() => setAddOpen(true)}>
+          <Btn icon={<IconUserPlus />} variant="primary" onClick={openAddClient}>
             Add Client
           </Btn>
         }
@@ -131,7 +135,7 @@ export default function ClientsPage() {
             }
             action={
               clients.length === 0 ? (
-                <Btn icon={<IconUserPlus />} variant="primary" onClick={() => setAddOpen(true)}>
+                <Btn icon={<IconUserPlus />} variant="primary" onClick={openAddClient}>
                   Add Client
                 </Btn>
               ) : (

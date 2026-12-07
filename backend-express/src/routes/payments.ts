@@ -6,12 +6,14 @@ import { safeReturnUrl } from '@/lib/http/returnUrl';
 import { optEmail, optNumber, optStr, strList } from '@/lib/http/validate';
 import { cashfreeConfigured, createCashfreeOrder, syncCashfreeOrder, verifyCashfreeSignature } from '@/lib/billing/cashfree';
 import { appDb } from '@/lib/core/db';
-import type { Plan } from '.prisma/app-client';
+import type { Plan, TopUpKind } from '.prisma/app-client';
 import { cleanPlanModules } from '@/lib/billing/subscriptions';
-import { activateFreePurchase, pricePurchase, type Priced } from '@/lib/billing/purchase';
+import { activateFreePurchase, pricePurchase, purchaseTerm, TERM_ERROR, type Priced } from '@/lib/billing/purchase';
 import { getSetting } from '@/lib/core/settings';
 import { handle, send } from '@/lib/http/reply';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { currentPlanLimits, ownLimits } from '@/lib/billing/planLimits';
+import { topUpBlockedReason, topUpLabel } from '@/lib/billing/topUps';
 
 export const router = Router();
 
@@ -100,8 +102,12 @@ router.get('/payments/cashfree/order/:orderId', handle(async (req, res) => {
       orderStatus: saved?.orderStatus ?? order.order_status,
       orderAmount: order.order_amount,
       orderCurrency: order.order_currency,
+      // What the order buys: 'plan', 'topup', or null (/payment-test orders).
+      purpose: saved?.topUpKind ? 'topup' : saved?.planId ? 'plan' : null,
       // For plan purchases: true once the paid plan has been activated.
       planActivated: Boolean(saved?.subscriptionId),
+      // For top-ups: true once the paid top-up has started.
+      topUpActivated: Boolean(saved?.topUpId),
       payments: payments.map((p: any) => ({
         cfPaymentId: p.cf_payment_id,
         status: p.payment_status,
@@ -196,7 +202,8 @@ router.post('/payments/cashfree/subscription', handle(async (request, res) => {
       }
       const tools = cleanPlanModules(plan, modules);
       if (!tools.ok) return res.status(400).json({ error: tools.error });
-      const months_ = Math.max(1, Math.min(36, Number(months) || plan.durationMonths || 1));
+      const months_ = purchaseTerm(months, plan);
+      if (months_ == null) return res.status(400).json({ error: TERM_ERROR });
       const price = await pricePurchase({ plan, months: months_, therapistId: therapist.id, couponCode, verifiedEmail: verifiedEmailOf(auth) });
       if (!price.ok) return res.status(400).json({ error: price.error });
       purchase = { plan, months: months_, modules: tools.modules, priced: price.priced };
@@ -248,6 +255,98 @@ router.post('/payments/cashfree/subscription', handle(async (request, res) => {
     if (error instanceof PublicError) return send(res, errorResponse(error, 'Cashfree subscription checkout'));
     // Cashfree's error body can echo customer details: log a summary only.
     logError('Cashfree subscription checkout error', error);
+    return res.status(error.status && error.status < 500 ? 400 : 500).json({
+        error:
+          error.status && error.status < 500
+            ? 'The payment provider rejected this payment. Check your phone number and try again.'
+            : "We couldn't start the payment. Please try again in a few minutes.",
+      });
+  }
+}));
+
+// ---- /api/payments/cashfree/top-up ---------------------------------------------
+
+// POST /api/payments/cashfree/top-up — start checkout for a top-up
+// (lib/billing/topUps.ts).
+//   Buy directly (only while 'billing.topUpApprovalBeforePayment' is off):
+//     { packId, customerPhone, returnUrl? }
+//   Pay for an approved request: { topUpId, customerPhone, returnUrl? }
+// The price comes from the pack (or the approved request), never the body.
+// The top-up starts only once Cashfree reports the order PAID.
+router.post('/payments/cashfree/top-up', handle(async (request, res) => {
+  try {
+    const auth = await requireAuth(request);
+    if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'payment-create', limit: 10, windowMs: 60 * 60 * 1000 }, auth.uid,
+      'You have started several payments in the last hour. Please wait a little and try again.')) return;
+
+    const { packId, topUpId, customerPhone, returnUrl } = request.body;
+    optStr(packId, 'The top-up', 100);
+    optStr(topUpId, 'The top-up request', 100);
+    optStr(customerPhone, 'The phone number', 20);
+    optStr(returnUrl, 'The return address', 2_000);
+
+    const therapist = await appDb.profileTherapist.findUnique({ where: { userId: auth.uid } });
+    if (!therapist) return res.status(403).json({ error: 'Only therapists can buy top-ups.' });
+
+    let item: { kind: TopUpKind; amount: number; price: number; packId: string | null; requestId?: string };
+    if (topUpId) {
+      const t = await appDb.topUp.findUnique({ where: { id: String(topUpId) } });
+      if (!t || t.therapistId !== therapist.id) {
+        return res.status(404).json({ error: "We couldn't find that top-up request. It may have been withdrawn." });
+      }
+      if (t.status !== 'AWAITING_PAYMENT') {
+        return res.status(409).json({ error: t.status === 'PENDING' ? "An admin hasn't approved this top-up yet. You can pay once it's approved." : 'This top-up is no longer waiting for payment. Refresh the page.' });
+      }
+      const alreadyPaid = await appDb.payment.count({ where: { topUpRequestId: t.id, orderStatus: 'PAID' } });
+      if (alreadyPaid) return res.status(409).json({ error: 'This top-up has already been paid. Refresh the page.' });
+      item = { kind: t.kind, amount: t.amount, price: t.price, packId: t.packId, requestId: t.id };
+    } else {
+      if (await getSetting('billing.topUpApprovalBeforePayment')) {
+        return res.status(403).json({ error: 'Top-ups need an admin’s approval first. Send a request; you can pay once it is approved.' });
+      }
+      const pack = packId ? await appDb.topUpPack.findUnique({ where: { id: String(packId) } }) : null;
+      if (!pack || !pack.isActive) {
+        return res.status(404).json({ error: 'That top-up is no longer available. Refresh the page to see the current ones.' });
+      }
+      item = { kind: pack.kind, amount: pack.amount, price: pack.price, packId: pack.id };
+    }
+
+    const limits = await currentPlanLimits(therapist.id);
+    const blocked = topUpBlockedReason(limits && ownLimits(limits), item.kind);
+    if (blocked) return res.status(400).json({ error: blocked });
+    if (item.price < 1) return res.status(400).json({ error: 'This top-up has no price set. Contact support.' });
+
+    if (!cashfreeConfigured()) {
+      return res.status(503).json({ error: 'Payments are not available right now. Please try again later or contact support.' });
+    }
+    const phone = String(customerPhone || '').replace(/\D/g, '').slice(-10);
+    if (phone.length !== 10) {
+      return res.status(400).json({ error: 'Please enter a 10-digit phone number.' });
+    }
+
+    const order = await createCashfreeOrder({
+      prefix: 'topup',
+      uid: auth.uid,
+      amount: item.price,
+      phone,
+      customerName: `${therapist.firstName} ${therapist.lastName}`.trim(),
+      customerEmail: auth.email,
+      returnUrl: safeReturnUrl(returnUrl),
+      note: `Top-up: ${topUpLabel(item.kind, item.amount)}`,
+      topUp: {
+        therapistId: therapist.id,
+        topUpKind: item.kind,
+        topUpAmount: item.amount,
+        topUpPackId: item.packId,
+        topUpRequestId: item.requestId,
+      },
+    });
+    return res.json(order);
+  } catch (error: any) {
+    if (error instanceof PublicError) return send(res, errorResponse(error, 'Cashfree top-up checkout'));
+    // Cashfree's error body can echo customer details: log a summary only.
+    logError('Cashfree top-up checkout error', error);
     return res.status(error.status && error.status < 500 ? 400 : 500).json({
         error:
           error.status && error.status < 500

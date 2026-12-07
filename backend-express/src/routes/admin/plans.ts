@@ -73,7 +73,7 @@ router.post('/admin/plans', handle(async (req, res) => {
         name,
         description: body.description?.trim() || null,
         priceMonthly: Math.max(0, Number(body.priceMonthly) || 0),
-        durationMonths: Math.max(1, Number(body.durationMonths) || 1),
+        durationMonths: Number(body.durationMonths) === 3 ? 3 : 1, // PURCHASE_TERMS: monthly or 3 months
         toolQuota,
         sortOrder: Number(body.sortOrder) || 0,
         isActive: body.isActive === undefined ? true : Boolean(body.isActive),
@@ -109,7 +109,7 @@ router.patch('/admin/plans/:id', handle(async (req, res) => {
     }
     if (body.description !== undefined) data.description = body.description?.trim() || null;
     if (body.priceMonthly !== undefined) data.priceMonthly = Math.max(0, Number(body.priceMonthly) || 0);
-    if (body.durationMonths !== undefined) data.durationMonths = Math.max(1, Number(body.durationMonths) || 1);
+    if (body.durationMonths !== undefined) data.durationMonths = Number(body.durationMonths) === 3 ? 3 : 1;
     if (body.sortOrder !== undefined) data.sortOrder = Number(body.sortOrder) || 0;
     if (body.isActive !== undefined) data.isActive = Boolean(body.isActive);
     if (body.toolQuota !== undefined) {

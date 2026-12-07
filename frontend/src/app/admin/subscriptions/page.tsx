@@ -8,6 +8,7 @@ import {
 } from '@/components/admin/kit';
 import { adminFetch, downloadCsv, fetchAllPages, fmtDate, fmtDateTime, inr } from '@/lib/adminApi';
 import { caughtErrorMessage } from '@/lib/apiError';
+import { TopUpRequestsSection } from '@/components/admin/TopUpAdmin';
 import { MODULE_CATEGORIES, moduleName } from '@/lib/modules';
 import { toast } from '@/components/practice/ui';
 
@@ -60,7 +61,7 @@ interface History {
   events: { at: string; kind: string; title: string; detail?: string; refId: string }[];
 }
 
-const MONTH_OPTIONS = [1, 3, 6, 12].map((m) => ({ value: String(m), label: `${m} month${m === 1 ? '' : 's'}` }));
+const MONTH_OPTIONS = [1, 3].map((m) => ({ value: String(m), label: `${m} month${m === 1 ? '' : 's'}` }));
 
 const STATE_BADGE: Record<State, { tone: Tone; label: string }> = {
   active: { tone: 'good', label: 'Active' },
@@ -397,6 +398,8 @@ export default function AdminSubscriptionsPage() {
           reload();
         }}
       />
+
+      <TopUpRequestsSection />
 
       <HistoryModal pro={historyFor} onClose={() => setHistoryFor(null)} />
     </AdminPage>

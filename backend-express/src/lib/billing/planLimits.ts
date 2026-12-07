@@ -9,9 +9,15 @@
 //
 // Months are calendar months in India Standard Time: allowances reset at
 // 00:00 IST on the 1st.
+//
+// Active top-ups (lib/billing/topUps.ts) are added to the plan's limits here,
+// so every check and admin view sees the same effective numbers. At a limit
+// the 402 carries `canTopUp` when the therapist can buy more of it.
 import { Prisma } from '@prisma/client';
+import type { TopUpKind } from '.prisma/app-client';
 import { appDb, prisma } from '@/lib/core/db';
 import { reply, type Reply } from '@/lib/http/reply';
+import { activeTopUpTotals, KIND_OF_LIMIT, topUpBlockedReason } from '@/lib/billing/topUps';
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
@@ -23,9 +29,40 @@ export function istMonthStart(now: Date = new Date()): Date {
 
 export interface PlanLimits {
   planName: string;
+  /** Effective limits: the plan's own plus active top-ups (null = unlimited). */
   maxClients: number | null;
   maxSessionsPerMonth: number | null;
   maxAiReportsPerMonth: number | null;
+  /** What active top-ups added to each limit (already in the max* fields). */
+  topUps: Record<TopUpKind, number>;
+}
+
+const NO_TOP_UPS = (): Record<TopUpKind, number> => ({ SESSIONS: 0, CLIENTS: 0, AI_REPORTS: 0 });
+
+type PlanRow = { name: string; maxClients: number | null; maxSessionsPerMonth: number | null; maxAiReportsPerMonth: number | null };
+
+function effective(plan: PlanRow, topUps: Record<TopUpKind, number> = NO_TOP_UPS()): PlanLimits {
+  // Unlimited stays unlimited; otherwise paid top-ups are added.
+  const add = (max: number | null, n: number) => (max == null ? null : max + n);
+  return {
+    planName: plan.name,
+    maxClients: add(plan.maxClients, topUps.CLIENTS),
+    maxSessionsPerMonth: add(plan.maxSessionsPerMonth, topUps.SESSIONS),
+    maxAiReportsPerMonth: add(plan.maxAiReportsPerMonth, topUps.AI_REPORTS),
+    topUps,
+  };
+}
+
+/** The plan's own limits, before top-ups. */
+export function ownLimits(l: PlanLimits): PlanLimits {
+  const sub = (max: number | null, n: number) => (max == null ? null : max - n);
+  return {
+    planName: l.planName,
+    maxClients: sub(l.maxClients, l.topUps.CLIENTS),
+    maxSessionsPerMonth: sub(l.maxSessionsPerMonth, l.topUps.SESSIONS),
+    maxAiReportsPerMonth: sub(l.maxAiReportsPerMonth, l.topUps.AI_REPORTS),
+    topUps: NO_TOP_UPS(),
+  };
 }
 
 export interface PlanUsage {
@@ -47,8 +84,8 @@ export async function currentPlanLimits(therapistId: string): Promise<PlanLimits
     select: { plan: { select: LIMITS_SELECT } },
   });
   if (!sub) return null;
-  const { name, ...limits } = sub.plan;
-  return { planName: name, ...limits };
+  const topUps = (await activeTopUpTotals([therapistId])).get(therapistId);
+  return effective(sub.plan, topUps);
 }
 
 /** Active plan limits for many therapists at once (admin views). */
@@ -58,11 +95,11 @@ export async function planLimitsFor(therapistIds: string[]): Promise<Map<string,
     orderBy: { startedAt: 'desc' },
     select: { therapistId: true, plan: { select: LIMITS_SELECT } },
   });
+  const topUps = await activeTopUpTotals([...new Set(subs.map((s) => s.therapistId))]);
   const out = new Map<string, PlanLimits>();
   for (const s of subs) {
     if (out.has(s.therapistId)) continue;
-    const { name, ...limits } = s.plan;
-    out.set(s.therapistId, { planName: name, ...limits });
+    out.set(s.therapistId, effective(s.plan, topUps.get(s.therapistId)));
   }
   return out;
 }
@@ -117,16 +154,24 @@ export async function requirePlanQuota(
   const used = (await planUsage(therapistId))[kind]
   if (used < max) return null
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+  const canTopUp = !opts.forPatient && (await topUpAvailable(limits, KIND_OF_LIMIT[kind]))
+  const more = canTopUp ? 'buy extra ' + (kind === 'clients' ? 'clients' : 'sessions') + ' or upgrade on the Plans page' : 'upgrade on the Plans page'
   const error = opts.forPatient
     ? "Your therapist can't add new sessions on STAAD right now. Please contact them directly."
     : kind === 'clients'
       ? max === 0
         ? `Your ${limits.planName} plan doesn't include adding clients. Upgrade on the Plans page to add one.`
-        : `You've reached your ${limits.planName} plan's limit of ${plural(max, 'client')}. To add another client, upgrade on the Plans page.`
+        : `You've reached your ${limits.planName} plan's limit of ${plural(max, 'client')}. To add another client, ${more}.`
       : max === 0
         ? `Your ${limits.planName} plan doesn't include sessions. Upgrade on the Plans page to book one.`
-        : `You've used all ${plural(max, 'session')} in your ${limits.planName} plan this month. They reset on the 1st; to add more now, upgrade on the Plans page.`
-  return reply({ error, code: 'PLAN_LIMIT_REACHED', limit: kind, used, max }, 402)
+        : `You've used all ${plural(max, 'session')} in your ${limits.planName} plan this month. They reset on the 1st; to add more now, ${more}.`
+  return reply({ error, code: 'PLAN_LIMIT_REACHED', limit: kind, used, max, canTopUp }, 402)
+}
+
+/** True when the therapist can buy a top-up of `kind` now: the plan allows it and a pack is on sale. */
+async function topUpAvailable(limits: PlanLimits, kind: TopUpKind): Promise<boolean> {
+  if (topUpBlockedReason(ownLimits(limits), kind)) return false
+  return (await appDb.topUpPack.count({ where: { kind, isActive: true } })) > 0
 }
 
 /**
@@ -143,16 +188,18 @@ export async function requireAiReportQuota(therapistId: string, sessionId: strin
   if (existing && existing.generatedAt >= monthStart) return null;
   const used = await prisma.sessionReport.count({ where: { therapistId, generatedAt: { gte: monthStart } } });
   if (used < max) return null;
+  const canTopUp = await topUpAvailable(limits, 'AI_REPORTS');
   return reply(
     {
       error:
         max === 0
           ? `Your ${limits.planName} plan doesn't include AI session reports. Upgrade on the Plans page to use them. You can still write your own notes.`
-          : `You've used all ${max} AI session reports in your ${limits.planName} plan this month. They reset on the 1st; to get more now, upgrade on the Plans page. You can still write your own notes.`,
+          : `You've used all ${max} AI session reports in your ${limits.planName} plan this month. They reset on the 1st; to get more now, ${canTopUp ? 'buy extra AI reports or upgrade on the Plans page' : 'upgrade on the Plans page'}. You can still write your own notes.`,
       code: 'PLAN_LIMIT_REACHED',
       limit: 'aiReports',
       used,
       max,
+      canTopUp,
     },
     402
   );

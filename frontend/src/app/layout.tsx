@@ -4,6 +4,7 @@ import AuthProvider from '@/components/AuthProvider';
 import { PageRefreshProvider } from '@/lib/pageRefresh';
 import ThemeProvider from '@/components/ThemeProvider';
 import LazyToaster from '@/components/LazyToaster';
+import { TopUpHost } from '@/components/billing/TopUpDialog';
 import { SITE_DESCRIPTION, SITE_TITLE, siteUrl } from '@/lib/site';
 import { CookieConsent, ConsentedAnalytics } from '@/components/CookieConsent';
 import './fonts';
@@ -51,6 +52,8 @@ export default function RootLayout({
           <AuthProvider>
             {/* The sidebar's Refresh button remounts the page from here. */}
             <PageRefreshProvider>{children}</PageRefreshProvider>
+            {/* Offers a top-up when a therapist reaches a plan limit. */}
+            <TopUpHost />
           </AuthProvider>
           <LazyToaster />
           <CookieConsent />
