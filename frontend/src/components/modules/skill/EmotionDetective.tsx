@@ -562,6 +562,7 @@ export default function EmotionDetective({ sessionId, role, isLocked }: EmotionD
       module: 'emotion-detective',
       type: 'emotion_identified',
       detail: `${scenario.id} (${level}): picked "${emotion.en}" — ${isCorrect ? 'correct' : `expected "${scenario.correctEmotion.en}"`}. "${scenario.en}"`,
+      metrics: { correct: isCorrect },
     })
   }, [isLocked, isT, selected, scenario, level, write, sessionId])
 

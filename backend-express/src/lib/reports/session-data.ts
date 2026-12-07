@@ -7,6 +7,16 @@ export interface ModuleEvent {
   module: string
   type: string
   detail: string
+  /** Measured values the module logged (frontend lib/sessionEvents.ts). */
+  metrics?: {
+    score?: number
+    max?: number
+    accuracyPct?: number
+    correct?: boolean
+    errors?: number
+    mood?: string
+    moodWhen?: string
+  }
   timestamp: number
 }
 
@@ -70,6 +80,25 @@ export async function getReportStats(sessionId: string): Promise<unknown | null>
   }
 }
 
+// Decrypt, drop lines a browser sent twice (encrypted copies never compare
+// equal, so arrayUnion keeps both), and put lines in spoken order: they are
+// stored in arrival order, which a slow upload can shuffle.
+function cleanTranscript(raw: TranscriptLine[]): TranscriptLine[] {
+  const seen = new Set<string>()
+  return raw
+    .map((l) => ({ ...l, text: openText(l?.text) }))
+    .filter((l) => {
+      if (!l.text) return false
+      const key = `${l.timestamp}|${l.speaker}|${l.text}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .map((l, i) => ({ l, i }))
+    .sort((a, b) => (Number(a.l.timestamp) || 0) - (Number(b.l.timestamp) || 0) || a.i - b.i)
+    .map(({ l }) => l)
+}
+
 // What the report needs: the (English) transcript and the in-module activity
 // timeline from the persistent `sessions/{id}` Firestore doc, and the
 // therapist's in-call notes and the AI call plan from its professional-only
@@ -83,9 +112,7 @@ export async function getReportInputs(sessionId: string): Promise<ReportInputs> 
   const plan = clinical.callPlan
   return {
     // Stored encrypted (lib/sessions/transcript-store.ts); decrypted here.
-    transcript: Array.isArray(d.transcript)
-      ? (d.transcript as TranscriptLine[]).map((l) => ({ ...l, text: openText(l?.text) })).filter((l) => l.text)
-      : [],
+    transcript: Array.isArray(d.transcript) ? cleanTranscript(d.transcript as TranscriptLine[]) : [],
     moduleEvents: Array.isArray(d.moduleEvents) ? (d.moduleEvents as ModuleEvent[]) : [],
     therapistNotes: clinical.therapistNotes as SessionNote[],
     callPlan: plan && typeof plan === 'object' ? (plan as CallPlan) : null,

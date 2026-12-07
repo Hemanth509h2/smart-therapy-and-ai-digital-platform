@@ -44,6 +44,7 @@ import LobbyRequests from '@/components/session/LobbyRequests';
 import LivePresence from '@/components/session/LivePresence';
 import { ModuleContent } from '@/components/GlassModulePanel';
 import { apiFetch } from '@/lib/api';
+import { logModuleEvent } from '@/lib/sessionEvents';
 import { clearPracticeData } from '@/hooks/usePracticeData';
 import ErrorScreen from '@/components/ErrorScreen';
 import { toast } from '@/components/practice/ui';
@@ -486,6 +487,9 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
 
   const handleModuleClose = async () => {
     if (!isTherapist) return;
+    if (activeModule) {
+      logModuleEvent(sessionId, { module: activeModule, type: 'module_closed', detail: 'Module closed' });
+    }
     try {
       await updateDoc(doc(db, 'liveSessions', sessionId), {
         activeModuleId: null,
@@ -714,6 +718,11 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   // module then opens on the therapist's screen only).
   const handleModuleSwitch = async (moduleId: string): Promise<boolean> => {
     if (!isTherapist) return false;
+    // Open/close events let the report measure time spent in each module
+    // (backend lib/reports/stats.ts). Logged by the therapist only, once.
+    if (moduleId !== activeModule) {
+      logModuleEvent(sessionId, { module: moduleId, type: 'module_opened', detail: 'Module opened' });
+    }
     try {
       await updateDoc(doc(db, 'liveSessions', sessionId), {
         activeModuleId: moduleId,

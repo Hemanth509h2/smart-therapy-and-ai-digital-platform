@@ -506,6 +506,7 @@ export default function EmotionalCharades({ sessionId, role, isLocked }: Emotion
       module: 'emotional-charades',
       type: 'emotion_check_in',
       detail: `Emotional check-in: reported feeling "${emo}"`,
+      metrics: { mood: emo, moodWhen: 'check_in' },
     })
   }
 

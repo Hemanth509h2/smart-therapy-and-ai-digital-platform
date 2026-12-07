@@ -1044,6 +1044,7 @@ export default function StoryChoiceAdventure({ sessionId, role, isLocked }: Stor
       module: 'story-choice-adventure',
       type: 'choice_selected',
       detail: `${scenario.id} (${level}): chose ${choice.label} — ${choice.quality}. "${scenario.en}"`,
+      metrics: { correct: choice.quality === 'best' },
     })
   }, [isLocked, isT, selected, scenario, level, write, sessionId])
 

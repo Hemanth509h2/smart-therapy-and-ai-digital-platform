@@ -715,6 +715,7 @@ export default function SimonSays({ sessionId, role, isLocked }: SimonSaysProps)
         module: 'simon-says',
         type: 'game_over',
         detail: `Finished Simon Says (best round ${Math.max(bestRound, round)}, score ${score})`,
+        metrics: { score },
       })
     }
     if (!gameOver) loggedOverRef.current = false
