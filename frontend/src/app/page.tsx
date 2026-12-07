@@ -189,8 +189,8 @@ export default function DashboardPage() {
           <Btn icon={<IconUserPlus />} onClick={() => setAddOpen(true)}>
             Add Client
           </Btn>
-          <Btn icon={<IconCalendarPlus />} onClick={() => openBook()}>
-            Book Appointment
+          <Btn icon={<IconCalendarPlus />} href="/schedule">
+            Schedule Session
           </Btn>
           <Btn icon={<IconPlus />} variant="primary" onClick={() => setStart({ open: true })}>
             New Session
@@ -294,10 +294,10 @@ export default function DashboardPage() {
                       ? 'Nothing else is scheduled for today. New appointments for today will appear here.'
                       : 'When you book an appointment for today it will appear here.'
                   }
-                  notch={<NotchLink href="/schedule" label="Book appointment" />}
+                  notch={<NotchLink href="/schedule" label="Schedule session" />}
                   action={
-                    <Btn icon={<IconCalendarPlus />} variant="primary" onClick={() => openBook()}>
-                      Book Appointment
+                    <Btn icon={<IconCalendarPlus />} variant="primary" href="/schedule">
+                      Schedule Session
                     </Btn>
                   }
                 />
@@ -320,10 +320,10 @@ export default function DashboardPage() {
                   mark={<IconCalendarPlus />}
                   title="Nothing booked yet"
                   body="Book your next appointment and it will show up here."
-                  notch={<NotchLink href="/schedule" label="Book appointment" />}
+                  notch={<NotchLink href="/schedule" label="Schedule session" />}
                   action={
-                    <Btn icon={<IconCalendarPlus />} variant="primary" onClick={() => openBook()}>
-                      Book Appointment
+                    <Btn icon={<IconCalendarPlus />} variant="primary" href="/schedule">
+                      Schedule Session
                     </Btn>
                   }
                 />
