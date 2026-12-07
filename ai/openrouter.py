@@ -37,10 +37,12 @@ import urllib.request
 log = logging.getLogger("openrouter")
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-# The free endpoint of nemotron-3-super started returning 404 in Oct 2026. This
-# one is free and reliable but slow (~30s a call); for ~3s set the feature's
-# model to nvidia/nemotron-3-super-120b-a12b (paid).
-DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+# Paid by default (2026-12-07): OpenRouter's ":free" endpoints answer 404 "No
+# endpoints found matching your data policy" unless the account allows free
+# model providers to train on prompts, which therapy session data must not
+# allow. nemotron-3-super answers in ~3s; the paid nemotron-3-ultra-550b-a55b
+# is slower (~30s) and makes a good OPENROUTER_FALLBACK_MODELS entry.
+DEFAULT_MODEL = "nvidia/nemotron-3-super-120b-a12b"
 DEFAULT_TIMEOUT_SECONDS = 60
 DEFAULT_RETRIES = 2
 DEFAULT_TOTAL_TIMEOUT_SECONDS = 150
