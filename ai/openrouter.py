@@ -109,12 +109,18 @@ def fallback_models(env=os.environ):
 
 
 def models_to_try(model, env=os.environ):
-    """The feature's model, then the fallbacks, without repeats."""
+    """The feature's model, then the fallbacks, without repeats. When a
+    ":free" model is configured, the paid DEFAULT_MODEL comes last: OpenRouter
+    refuses free models (404 "No endpoints found matching your data policy")
+    on an account that doesn't let providers train on prompts, and a server
+    still set to a free model would otherwise fail every AI call."""
     seen, out = set(), []
     for m in [model, *fallback_models(env)]:
         if m and m not in seen:
             seen.add(m)
             out.append(m)
+    if any(m.endswith(":free") for m in out) and DEFAULT_MODEL not in seen:
+        out.append(DEFAULT_MODEL)
     return out
 
 

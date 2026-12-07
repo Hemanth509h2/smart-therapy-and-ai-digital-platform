@@ -82,6 +82,15 @@ def test_timeout_is_configurable_and_capped_by_total():
     assert openrouter.models_to_try("a", {"OPENROUTER_FALLBACK_MODELS": "a,b,,b"}) == ["a", "b"]
 
 
+def test_free_model_falls_back_to_the_paid_default():
+    free = "vendor/model:free"
+    assert openrouter.models_to_try(free, {}) == [free, openrouter.DEFAULT_MODEL]
+    assert openrouter.models_to_try(free, {"OPENROUTER_FALLBACK_MODELS": openrouter.DEFAULT_MODEL}) == [free, openrouter.DEFAULT_MODEL]
+    post, calls = fake_post([openrouter.LLMError("No endpoints found matching your data policy", status=404), "paid"])
+    assert run(post, ENV, model=free) == "paid"
+    assert [m for m, _ in calls] == [free, openrouter.DEFAULT_MODEL]
+
+
 def test_health_reports_config_and_databases_without_blocking():
     body = json.loads(server.health_body({"STT_TOKEN_SECRET": "s", "DATABASE_URL": "postgresql://u:p@db.example:5432/x"}))
     assert body["ok"] is True
