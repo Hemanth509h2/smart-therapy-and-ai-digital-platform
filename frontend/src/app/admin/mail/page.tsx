@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { RotateCcw, Save, Send } from 'lucide-react';
+import { Plus, RotateCcw, Save, Send, X } from 'lucide-react';
 import { AdminPage, Badge, Btn, Card, EmptyState, ErrorBanner, Input, Section, Spinner, useAdminQuery, type Tone } from '@/components/admin/kit';
 import { toast } from '@/components/practice/ui';
 import { adminFetch, fmtDateTime } from '@/lib/adminApi';
@@ -108,6 +108,21 @@ export default function AdminMailPage() {
           <Badge tone={SOURCE[f.source].tone}>{SOURCE[f.source].label}</Badge>
           {changed && <Badge tone="warn">Unsaved</Badge>}
         </div>
+        {f.type === 'list' ? (
+          <div className="flex flex-wrap items-start gap-2">
+            <AddressListInput
+              id={key}
+              value={form[key] ?? ''}
+              placeholder={f.envValue ? `${f.envValue} (from .env)` : f.effective ? `${f.effective} (default)` : 'Not set'}
+              onChange={(v) => setForm((x) => ({ ...x, [key]: v }))}
+            />
+            {(form[key] ?? '') !== '' && (
+              <Btn variant="ghost" size="sm" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => setForm((x) => ({ ...x, [key]: '' }))} title="Remove all so the .env value is used">
+                Use .env
+              </Btn>
+            )}
+          </div>
+        ) : (
         <div className="flex gap-2">
           <Input
             id={key}
@@ -125,6 +140,7 @@ export default function AdminMailPage() {
           )}
           {extra}
         </div>
+        )}
         <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
           {hint} In use now: <strong>{f.effective || (f.key.startsWith('mail.replyTo.') ? 'replies go to the sender' : 'nobody')}</strong>. .env: <code>{f.env}</code>{f.envValue ? '' : ' (empty)'}.
           {f.updatedAt ? ` Last changed ${fmtDateTime(f.updatedAt)}${f.updatedBy ? ` by ${f.updatedBy}` : ''}.` : ''}
@@ -174,7 +190,7 @@ export default function AdminMailPage() {
             </Card>
           </Section>
 
-          <Section title="Admin alert recipients" description="Who receives alerts for STAAD admins. Separate several addresses with commas. An area left empty uses the general list; an empty general list uses the support email from Settings.">
+          <Section title="Admin alert recipients" description="Who receives alerts for STAAD admins. Add as many addresses as you need (up to 20 per list): type one and press Enter or Add. An area left empty uses the general list; an empty general list uses the support email from Settings.">
             <Card className="space-y-5">
               {row('alerts.emails', 'All alerts (general list)', `Falls back to the support email (${data.supportEmail}).`)}
               {AREAS.map((a) => row(`alerts.emails.${a.area}`, a.label, a.hint))}
@@ -191,5 +207,94 @@ export default function AdminMailPage() {
         <EmptyState title="Nothing to show" />
       ) : null}
     </AdminPage>
+  );
+}
+
+const EMAIL_RE = /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/;
+const splitList = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean);
+
+/**
+ * Several email addresses as removable chips plus a box to add one more
+ * (Enter, comma or the Add button; pasting a comma-separated list adds them
+ * all). The value stays the comma-separated text the server stores.
+ */
+function AddressListInput({ id, value, placeholder, onChange }: { id: string; value: string; placeholder: string; onChange: (v: string) => void }) {
+  const [draft, setDraft] = useState('');
+  const [bad, setBad] = useState('');
+  const list = splitList(value);
+
+  const add = (text: string) => {
+    const parts = splitList(text.replace(/[;\s]+/g, ','));
+    if (!parts.length) return;
+    const invalid = parts.find((p) => !EMAIL_RE.test(p));
+    if (invalid) {
+      setBad(`"${invalid}" is not a valid email address.`);
+      return;
+    }
+    const next = [...list];
+    for (const p of parts) if (!next.some((x) => x.toLowerCase() === p.toLowerCase())) next.push(p);
+    if (next.length > 20) {
+      setBad('Use at most 20 addresses.');
+      return;
+    }
+    onChange(next.join(', '));
+    setDraft('');
+    setBad('');
+  };
+
+  return (
+    <div className="min-w-0 flex-1 space-y-2">
+      {list.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {list.map((a) => (
+            <span key={a} className="inline-flex items-center gap-1 rounded-full py-1 pl-3 pr-1 text-xs font-semibold" style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', color: 'var(--ink)' }}>
+              {a}
+              <button
+                type="button"
+                className="rounded-full p-0.5 hover:opacity-70"
+                aria-label={`Remove ${a}`}
+                onClick={() => onChange(list.filter((x) => x !== a).join(', '))}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="flex gap-2">
+        <Input
+          id={id}
+          type="email"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={list.length ? 'Add another address' : placeholder}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setBad('');
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ',') {
+              e.preventDefault();
+              add(draft);
+            } else if (e.key === 'Backspace' && !draft && list.length) {
+              onChange(list.slice(0, -1).join(', '));
+            }
+          }}
+          onPaste={(e) => {
+            const text = e.clipboardData.getData('text');
+            if (/[,;\s]/.test(text.trim())) {
+              e.preventDefault();
+              add(text);
+            }
+          }}
+          onBlur={() => draft.trim() && add(draft)}
+        />
+        <Btn variant="ghost" size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => add(draft)} disabled={!draft.trim()}>
+          Add
+        </Btn>
+      </div>
+      {bad && <p className="text-xs" style={{ color: '#dc2626' }}>{bad}</p>}
+    </div>
   );
 }
