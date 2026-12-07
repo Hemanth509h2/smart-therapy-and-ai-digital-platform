@@ -1,10 +1,14 @@
 'use client'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Blocks, Clock, Play, Radio, Search, Sparkles, Target, X } from 'lucide-react'
+import dynamic from 'next/dynamic'
+import { Blocks, Clock, Eye, EyeOff, Play, Radio, Search, Sparkles, Target, X } from 'lucide-react'
 import { MODULE_CATEGORIES, type ModuleItem } from '@/lib/modules'
 import { MODULE_DETAILS } from '@/lib/moduleDetails'
 import { RC } from './roomTheme'
 import { useModuleSettings } from '@/hooks/useModuleSettings'
+
+// Loaded only when the therapist asks for a preview.
+const ModuleLivePreview = dynamic(() => import('./ModuleLivePreview'), { ssr: false })
 
 // The in-session module picker, shown as an overlay above the call. Browse by
 // category (or search), pick a module to see what it is for, then start it.
@@ -201,6 +205,9 @@ export default function TherapyModulesPanel({
         .tmp-tile:focus-visible, .tmp-tab:focus-visible, .tmp-start:focus-visible { outline: 3px solid rgba(63,174,106,0.45); outline-offset: 2px; }
         .tmp-tab:hover { background: ${RC.tile}; }
         .tmp-start { transition: transform .15s, box-shadow .15s, filter .15s; }
+        .tmp-preview-btn { transition: border-color .15s, background .15s; }
+        .tmp-preview-btn:hover { border-color: ${RC.green} !important; background: ${RC.tileActive} !important; }
+        .tmp-preview-btn:focus-visible { outline: 3px solid rgba(63,174,106,0.45); outline-offset: 2px; }
         .tmp-start:not(:disabled):hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(63,174,106,0.4) !important; }
         .tmp-start:not(:disabled):hover { filter: brightness(0.94); }
         .tmp-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; min-height: 0; }
@@ -379,6 +386,8 @@ export default function TherapyModulesPanel({
 function PickedModule({ row, running, featured, starting, preview = false, onStart }: { row: Row; running: boolean; featured: boolean; starting: boolean; preview?: boolean; onStart: () => void }) {
   const { mod } = row
   const details = MODULE_DETAILS[mod.id]
+  // Live preview of the module (private room, never shown to the client).
+  const [showPreview, setShowPreview] = useState(false)
   const chip = (key: string, icon: React.ReactNode, text: string) => (
     <span key={key} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600, color: RC.ink, background: '#fff', border: `1px solid ${RC.border}`, borderRadius: 999, padding: '3px 9px' }}>
       {icon}
@@ -406,6 +415,33 @@ function PickedModule({ row, running, featured, starting, preview = false, onSta
         {featured && chip('featured', <Sparkles size={12} color="#E8B23C" />, 'Featured')}
       </div>
       {details?.blurb && mod.desc && <p style={{ margin: 0, fontSize: 12, color: RC.inkMuted }}>{mod.desc}</p>}
+
+      {!preview && (
+        <>
+          <button
+            type="button"
+            className="tmp-preview-btn"
+            onClick={() => setShowPreview((v) => !v)}
+            aria-expanded={showPreview}
+            style={{
+              alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px',
+              borderRadius: 999, border: `1px solid ${RC.border}`, background: '#fff', color: RC.ink,
+              fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
+            }}
+          >
+            {showPreview ? <EyeOff size={14} /> : <Eye size={14} />}
+            {showPreview ? 'Hide preview' : 'Preview module'}
+          </button>
+          {showPreview && (
+            <div>
+              <ModuleLivePreview moduleId={mod.id} />
+              <span style={{ display: 'block', marginTop: 4, fontSize: 11, color: RC.inkMuted }}>
+                Only you see this preview. Try it here; your client sees the module once you start it.
+              </span>
+            </div>
+          )}
+        </>
+      )}
 
       <div style={{ flex: 1 }} />
       {running && (

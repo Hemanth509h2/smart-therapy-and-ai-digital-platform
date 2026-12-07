@@ -108,6 +108,13 @@ const RoomCtx = createContext<RoomContextValue>({ disconnect: () => {}, room: nu
 
 export const useSessionRoom = () => useContext(RoomCtx)
 
+/** Hides the session's call from what it wraps: modules previewed in the
+ *  module picker (ModuleLivePreview) must never send to the real call. */
+export function DetachedFromSessionRoom({ children }: { children: React.ReactNode }) {
+  return <RoomCtx.Provider value={DETACHED}>{children}</RoomCtx.Provider>
+}
+const DETACHED: RoomContextValue = { disconnect: () => {}, room: null }
+
 export default function StaadVideo({
   sessionId,
   userName,
