@@ -8,7 +8,6 @@ import { can, type AdminPermission } from '@/lib/admin/adminRoles';
 import { logPath, queryParams, reply } from '@/lib/http/reply';
 import { markAuthenticated } from '@/lib/http/accessLog';
 import { hit } from '@/lib/http/rateLimit';
-import { isVerified, needsOtp, signInOf } from '@/lib/auth/loginOtp';
 
 /**
  * Verifies the Firebase ID token sent by the client in the
@@ -25,9 +24,7 @@ import { isVerified, needsOtp, signInOf } from '@/lib/auth/loginOtp';
  *   const { uid } = auth;
  *
  * Suspended accounts (User.status = SUSPENDED) are rejected with 403.
- * Email-and-password sign-ins not yet confirmed with the emailed code are
- * rejected with 401 OTP_REQUIRED (lib/auth/loginOtp.ts). Each signed-in user
- * is also held to PER_USER_PER_MIN requests a minute.
+ * Each signed-in user is also held to PER_USER_PER_MIN requests a minute.
  */
 export async function requireAuth(request: Request) {
   const auth = await verifyIdentity(request);
@@ -36,8 +33,6 @@ export async function requireAuth(request: Request) {
   markAuthenticated(request, auth.uid);
   const throttled = userThrottle(auth.uid);
   if (throttled) return { ok: false as const, response: throttled };
-  const otp = await otpBlock(auth.uid, auth.decoded);
-  if (otp) return { ok: false as const, response: otp };
   const blocked = await accountBlock(auth.uid);
   if (blocked) return { ok: false as const, response: blocked };
   return auth;
@@ -56,20 +51,6 @@ function userThrottle(uid: string) {
     { error: 'Too many requests in a short time. Wait a moment and try again.', code: 'RATE_LIMITED', retryAfter: r.retryAfterSeconds },
     429,
   );
-}
-
-/** 401 OTP_REQUIRED for an email-and-password sign-in that hasn't entered its emailed code. */
-async function otpBlock(uid: string, decoded: any) {
-  const signIn = signInOf(uid, decoded);
-  if (!needsOtp(signIn)) return null;
-  try {
-    if (await isVerified(signIn)) return null;
-  } catch (err: any) {
-    // Fail closed: a password alone must never be enough.
-    console.warn(`[auth] sign-in code check failed for ${uid}: ${err?.message}`);
-    return reply({ error: "We couldn't confirm your sign-in just now. Please try again in a moment.", code: 'OTP_CHECK_FAILED' }, 503);
-  }
-  return reply({ error: 'Enter the sign-in code we emailed you to continue.', code: 'OTP_REQUIRED' }, 401);
 }
 
 // Account status is checked on every authenticated request, so cache it
@@ -128,15 +109,6 @@ export function authBypassActive(): boolean {
     return false;
   }
   return true;
-}
-
-/**
- * Who is calling, from the ID token alone: no sign-in-code, suspension or
- * rate-limit checks. Only for the sign-in-code routes themselves, which must
- * work before the code is entered. Everything else uses requireAuth.
- */
-export async function identifyCaller(request: Request) {
-  return verifyIdentity(request);
 }
 
 async function verifyIdentity(request: Request) {

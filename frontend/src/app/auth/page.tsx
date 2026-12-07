@@ -21,7 +21,6 @@ import { apiFetch } from '@/lib/api';
 import { SUPPORT_EMAIL, SUPPORT_HOURS } from '@/content/help';
 import { toast } from '@/components/practice/ui';
 import SetPasswordDialog from '@/components/auth/SetPasswordDialog';
-import { sendLoginCode, verifyLoginCode, type LoginCodeError } from '@/lib/loginOtp';
 import { SiteBanner } from '@/components/SiteBanner';
 import { PasswordChecklist } from '@/components/auth/NewPasswordFields';
 import { MAX_PASSWORD, passwordPolicyError } from '@/lib/passwordPolicy';
@@ -55,23 +54,6 @@ function AuthForm() {
   // True once the user actually signs in on this page (not when they arrive
   // already signed in): that sign-in gets a "New sign-in" alert email.
   const freshSignIn = useRef(false);
-  // Email-and-password sign-ins finish with a code emailed to the account
-  // (lib/loginOtp.ts). True while this page is signing in with a password, so
-  // the uid effect doesn't route before the code step.
-  const passwordSignIn = useRef(false);
-  const checkingCode = useRef(false);
-  const [codeStep, setCodeStep] = useState<{ sentTo: string | null; length: number } | null>(null);
-  const [code, setCode] = useState('');
-  const [codeError, setCodeError] = useState<string | null>(null);
-  const [codeBusy, setCodeBusy] = useState(false);
-  const [resendAt, setResendAt] = useState(0);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!codeStep || resendAt <= Date.now()) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [codeStep, resendAt]);
-  const resendIn = Math.max(0, Math.ceil((resendAt - now) / 1000));
 
   // Single place that routes a signed-in user (email, Google, signup, or
   // arriving here already signed in). The role is loaded BEFORE navigating:
@@ -79,84 +61,10 @@ function AuthForm() {
   // rendered the therapist/client dashboard until the role arrived and its
   // guard bounced admins to /admin.
   useEffect(() => {
-    if (!uid || googleSignIn.current || passwordSignIn.current) return;
-    continueAfterSignIn();
+    if (!uid || googleSignIn.current) return;
+    routeSignedIn();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid]);
-
-  // Signed in: email the sign-in code if this session still needs one
-  // (email-and-password sign-ins), otherwise carry on. Also runs when someone
-  // arrives here already signed in, e.g. sent back by AuthProvider because a
-  // request answered OTP_REQUIRED.
-  const continueAfterSignIn = async () => {
-    if (checkingCode.current || redirecting.current) return;
-    checkingCode.current = true;
-    setCodeBusy(true);
-    setCodeError(null);
-    try {
-      const sent = await sendLoginCode();
-      if (!sent.required) {
-        setCodeStep(null);
-        routeSignedIn();
-        return;
-      }
-      setCode('');
-      setCodeStep({ sentTo: sent.sentTo, length: sent.length });
-      setNow(Date.now());
-      setResendAt(Date.now() + sent.resendIn * 1000);
-      setTimeout(() => document.getElementById('login-code')?.focus(), 0);
-    } catch (err) {
-      const e = err as LoginCodeError;
-      if (e.code === 'OTP_SIGN_IN_AGAIN') {
-        await signOut(auth).catch(() => {});
-        setCodeStep(null);
-        setFieldError({ form: e.message });
-        return;
-      }
-      // Stay on the code step so they can try sending again.
-      setCodeStep((prev) => prev ?? { sentTo: null, length: 6 });
-      setResendAt(0);
-      setCodeError(e.message);
-    } finally {
-      checkingCode.current = false;
-      setCodeBusy(false);
-    }
-  };
-
-  const submitCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!codeStep) return;
-    const digits = code.replace(/\D/g, '');
-    if (digits.length !== codeStep.length) {
-      setCodeError(`Enter the ${codeStep.length}-digit code from the email.`);
-      document.getElementById('login-code')?.focus();
-      return;
-    }
-    setCodeBusy(true);
-    setCodeError(null);
-    try {
-      await verifyLoginCode(digits);
-      setCodeStep(null);
-      routeSignedIn();
-    } catch (err) {
-      const e = err as LoginCodeError;
-      setCodeError(e.message);
-      if (e.code === 'OTP_EXPIRED') setCode('');
-      document.getElementById('login-code')?.focus();
-    } finally {
-      setCodeBusy(false);
-    }
-  };
-
-  // "Use a different account": drop the half-finished sign-in.
-  const cancelCodeStep = async () => {
-    await signOut(auth).catch(() => {});
-    setCodeStep(null);
-    setCode('');
-    setCodeError(null);
-    setPassword('');
-    freshSignIn.current = false;
-  };
 
   const routeSignedIn = () => {
     if (redirecting.current) return;
@@ -244,7 +152,6 @@ function AuthForm() {
     setLoading(true);
 
     // Redirect happens in the uid effect above once Firebase reports the user.
-    passwordSignIn.current = true;
     try {
       if (isLogin) {
         freshSignIn.current = true;
@@ -254,19 +161,10 @@ function AuthForm() {
         await createUserWithEmailAndPassword(auth, email, password);
       }
     } catch (err) {
-      passwordSignIn.current = false;
       freshSignIn.current = false;
       setFieldError(authErrorFields(err, isLogin ? 'sign you in' : 'create your account'));
-      setLoading(false);
-      return;
-    }
-    setLoading(false);
-    // Password accepted: now the emailed code (sign-up too, which also proves
-    // the address is theirs).
-    try {
-      await continueAfterSignIn();
     } finally {
-      passwordSignIn.current = false;
+      setLoading(false);
     }
   };
 
@@ -436,91 +334,13 @@ function AuthForm() {
             />
           </CardTitle>
           <CardDescription className="font-medium" style={{ color: 'var(--ink-muted)' }}>
-            {codeStep ? 'Check your email' : isLogin ? 'Therapist sign in' : 'Create your therapist account'}
+            {isLogin ? 'Therapist sign in' : 'Create your therapist account'}
           </CardDescription>
-          {!codeStep && (
-            <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-              Are you a client? Use the invite link your therapist sent you.
-            </p>
-          )}
+          <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+            Are you a client? Use the invite link your therapist sent you.
+          </p>
         </CardHeader>
         <CardContent className="space-y-4">
-          {codeStep ? (
-          <form onSubmit={submitCode} className="space-y-4" noValidate>
-            <div
-              className="flex items-start gap-3 rounded-xl border p-3.5 text-sm"
-              style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--ink)' }}
-            >
-              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" style={{ color: 'var(--sage)' }} aria-hidden />
-              <p>
-                {codeStep.sentTo ? (
-                  <>We emailed a {codeStep.length}-digit sign-in code to <strong>{codeStep.sentTo}</strong>. Enter it below to finish signing in.</>
-                ) : (
-                  <>To finish signing in, we need to email you a sign-in code.</>
-                )}
-              </p>
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="login-code" className="font-medium" style={{ color: 'var(--ink-muted)' }}>Sign-in code</Label>
-              <Input
-                id="login-code"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                pattern="[0-9]*"
-                maxLength={codeStep.length}
-                value={code}
-                onChange={(e) => {
-                  setCode(e.target.value.replace(/\D/g, '').slice(0, codeStep.length));
-                  setCodeError(null);
-                }}
-                placeholder={'0'.repeat(codeStep.length)}
-                aria-invalid={codeError ? true : undefined}
-                aria-describedby={codeError ? 'login-code-error' : 'login-code-hint'}
-                className="rounded-xl border text-center text-lg tracking-[0.5em] focus-visible:ring-[var(--sage)]/40"
-                style={{ background: 'var(--glass-bg)', borderColor: codeError ? '#dc2626' : 'var(--glass-border)', color: 'var(--ink)' }}
-              />
-              {codeError ? (
-                <p id="login-code-error" role="alert" className="text-sm font-medium" style={{ color: '#dc2626' }}>
-                  {codeError}
-                </p>
-              ) : (
-                <p id="login-code-hint" className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-                  The code expires in 10 minutes. Can’t find it? Check your spam folder.
-                </p>
-              )}
-            </div>
-            <Button
-              type="submit"
-              disabled={codeBusy || !codeStep.sentTo}
-              className="w-full transition-all rounded-xl py-5 font-semibold"
-              style={{ background: 'var(--sage)', color: '#fff', border: 'none' }}
-            >
-              {codeBusy ? 'Please wait...' : 'Verify and sign in'}
-            </Button>
-            <div className="flex items-center justify-between text-xs">
-              <button
-                type="button"
-                onClick={() => continueAfterSignIn()}
-                disabled={codeBusy || resendIn > 0}
-                className="font-semibold hover:underline disabled:no-underline disabled:opacity-60"
-                style={{ color: 'var(--sage)' }}
-              >
-                {resendIn > 0 ? `Send a new code in ${resendIn}s` : codeStep.sentTo ? 'Send a new code' : 'Send code'}
-              </button>
-              <button
-                type="button"
-                onClick={cancelCodeStep}
-                disabled={codeBusy}
-                className="font-semibold hover:underline"
-                style={{ color: 'var(--ink-muted)' }}
-              >
-                Use a different account
-              </button>
-            </div>
-          </form>
-          ) : (
-          <>
           <form onSubmit={handleAuth} className="space-y-4" noValidate>
             <div className="space-y-1">
               <Label htmlFor="email" className="font-medium" style={{ color: 'var(--ink-muted)' }}>Email</Label>
@@ -701,11 +521,9 @@ function AuthForm() {
             </svg>
             Google Auth
           </Button>
-          </>
-          )}
         </CardContent>
         <CardFooter className="flex-col gap-3 pt-2 pb-6">
-          {!codeStep && <button 
+          <button 
             type="button"
             onClick={() => {
               setIsLogin(!isLogin);
@@ -715,7 +533,7 @@ function AuthForm() {
             style={{ color: 'var(--sage)' }}
           >
             {isLogin ? "Don't have an account? Sign up" : 'Already have an account? Login'}
-          </button>}
+          </button>
           <div
             className="w-full space-y-1.5 border-t pt-4 text-center text-xs"
             style={{ borderColor: 'var(--glass-border)', color: 'var(--ink-muted)' }}

@@ -6,7 +6,6 @@ import { handle, send } from '@/lib/http/reply';
 import { clientIp, hitShared } from '@/lib/http/rateLimit';
 import { deliver, notify } from '@/lib/email/notify';
 import { loginAlertEmail } from '@/lib/email/templates';
-import { needsOtp, signInOf } from '@/lib/auth/loginOtp';
 
 export const router = Router();
 
@@ -36,9 +35,6 @@ router.post('/auth/login-alert', handle(async (req, res) => {
     const authTime = Number(auth.decoded?.auth_time);
     const fresh = Number.isFinite(authTime) && Date.now() / 1000 - authTime <= FRESH_SECONDS;
     if (!fresh) return res.status(204).end();
-    // Email-and-password sign-ins were already told by the sign-in code email
-    // (routes/login-otp.ts); don't send a second one.
-    if (needsOtp(signInOf(auth.uid, auth.decoded))) return res.status(204).end();
 
     const once = await hitShared({ name: 'login-alert-once', limit: 1, windowMs: 60 * 60 * 1000 }, `${auth.uid}:${authTime}`);
     if (once.limited) return res.status(204).end();
