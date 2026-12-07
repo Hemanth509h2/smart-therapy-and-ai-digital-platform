@@ -95,6 +95,9 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
           const res = await apiFetch('/api/users/profile');
           if (res.ok) {
             const data = await res.json();
+            // The server just (re)set the role claim Firestore rules rely on:
+            // pick it up now rather than at the next hourly token refresh.
+            if (data.roleClaimRefreshed) await auth.currentUser?.getIdToken(true).catch(() => {});
             if (data.user) {
               const role = data.user.role;
               if (role === 'CLIENT') {

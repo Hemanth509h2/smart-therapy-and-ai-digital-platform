@@ -789,10 +789,20 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   const handleConsent = async (given: boolean) => {
     setMyConsent(given);
     const roleKey = isTherapist ? 'therapist' : 'client';
+    const write = () => updateDoc(doc(db, 'sessions', sessionId), { [`aiConsent.${roleKey}`]: given });
     try {
-      await updateDoc(doc(db, 'sessions', sessionId), {
-        [`aiConsent.${roleKey}`]: given,
-      });
+      try {
+        await write();
+      } catch (e) {
+        // The rules tell therapist from client by the token's role claim; a
+        // token minted before the claim was set reads as the client side.
+        // Refresh it and try once more (GET /api/users/profile repairs a
+        // missing claim).
+        if ((e as { code?: string })?.code !== 'permission-denied') throw e;
+        await apiFetch('/api/users/profile').catch(() => {});
+        await auth.currentUser?.getIdToken(true);
+        await write();
+      }
     } catch (e) {
       console.error('Consent write failed:', e);
       toast('Could not save your AI consent choice. Try again.', 'error');

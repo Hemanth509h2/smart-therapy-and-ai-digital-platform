@@ -378,8 +378,26 @@ router.get('/users/profile', handle(async (req, res) => {
       return res.status(404).json({ error: "We couldn't find your account. Sign out and sign in again." });
     }
 
+    // Firestore rules read the role from the ID token's `role` claim (e.g.
+    // who may set the therapist's AI consent). It is set at sign-up, but a
+    // failed write or a token minted before it leaves the browser without it,
+    // and the therapist is then treated as the client side. Repair it here;
+    // `roleClaimRefreshed` tells the browser to fetch a fresh token.
+    let roleClaimRefreshed = false;
+    if (auth.decoded && (found.role === 'THERAPIST' || found.role === 'ADMIN') && auth.decoded.role !== found.role) {
+      try {
+        const record = await adminAuth().getUser(uid);
+        if (record.customClaims?.role !== found.role) {
+          await adminAuth().setCustomUserClaims(uid, { ...(record.customClaims ?? {}), role: found.role });
+        }
+        roleClaimRefreshed = true;
+      } catch (e) {
+        logError(`Failed to repair role claim for ${uid}`, e);
+      }
+    }
+
     const user = { ...found, therapist, admin };
-    return res.json({ user });
+    return res.json({ user, roleClaimRefreshed });
   } catch (error: any) {
     return send(res, errorResponse(error, 'users/profile GET'));
   }
