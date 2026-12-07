@@ -6,7 +6,7 @@ import { doc, onSnapshot, updateDoc } from 'firebase/firestore'
 import {
   Leaf as LeafIcon, MessageCircle, Eye, Sparkles, Waves, Cloud, Heart,
   Lightbulb, HelpCircle, Pause, Play, ArrowRight, Wind, RotateCcw, Volume2,
-  Sailboat, Balloon, VolumeX, Box, type LucideIcon,
+  Sailboat, Balloon, VolumeX, type LucideIcon,
 } from 'lucide-react'
 import { db } from '@/lib/firestore'
 import { logModuleEvent } from '@/lib/sessionEvents'
@@ -114,18 +114,18 @@ const SCENES: Scene[] = [
   },
   {
     id: 'forest', label: 'Forest', emoji: '🌲', carrier: 'leaf', CarrierIcon: LeafIcon,
-    water: true, motion: 'horizon', lanes: [41, 59],
+    water: false, motion: 'horizon', lanes: [41, 59],
     background: {
       backgroundColor: '#9fc3ad',
       backgroundImage: 'linear-gradient(180deg, #c3dccd 0%, #d9eadf 38%, #6f9a7c 44%, #4b7558 100%)',
     },
     text: {
       readStep: 'Read the thought on the leaf',
-      travel: 'Float down the forest stream',
-      watch: 'Let your thought float down the stream, between the trees. You don\u2019t have to hold on to it.',
-      pause: 'Pause Stream', resume: 'Resume Stream',
-      clientEmpty: 'Watching the forest stream…',
-      tip: 'Pause the stream any time you want to sit with one leaf.',
+      travel: 'Drift away down the forest path',
+      watch: 'Let your thought drift away down the path, between the trees. You don\u2019t have to hold on to it.',
+      pause: 'Pause Forest', resume: 'Resume Forest',
+      clientEmpty: 'Watching the forest…',
+      tip: 'Pause the forest any time you want to sit with one leaf.',
     },
     voiceRead: {
       'en-IN': 'Read the thought on the leaf.',
@@ -248,53 +248,19 @@ const SCENES: Scene[] = [
 const sceneOf = (id: unknown): Scene => SCENES.find(sc => sc.id === id) ?? SCENES[0]
 
 /* ---------------------------------------------------------------------------
-   3D scenery support. 'good': hardware WebGL; 'slow': WebGL only through a
-   software renderer (3D is then off unless switched on); 'none': flat only.
-   The on/off choice is per browser, like the sound.
+   3D scenery. Every screen draws the same high-detail world, so the therapist
+   and the client always see the same place. Flat scenery only where the
+   browser has no WebGL at all.
 --------------------------------------------------------------------------- */
-type WorldSupport = 'good' | 'slow' | 'none'
-const WORLD_KEY = 'staad-calm-mind-3d'
-
-function worldSupport(): WorldSupport {
+function hasWebGL(): boolean {
   try {
     const c = document.createElement('canvas')
     const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | null
-    if (!gl) return 'none'
-    // Software renderers (SwiftShader, llvmpipe…) can draw it, but slowly,
-    // and the browser's own performance-caveat flag doesn't always catch them.
-    const info = gl.getExtension('WEBGL_debug_renderer_info')
-    const renderer = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER))
-    gl.getExtension('WEBGL_lose_context')?.loseContext()
-    return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer) ? 'slow' : 'good'
+    gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    return !!gl
   } catch {
-    return 'none'
+    return false
   }
-}
-
-function readWorldPref(): boolean | null {
-  try {
-    const v = window.localStorage.getItem(WORLD_KEY)
-    return v === 'on' ? true : v === 'off' ? false : null
-  } catch {
-    return null
-  }
-}
-
-function saveWorldPref(on: boolean) {
-  try { window.localStorage.setItem(WORLD_KEY, on ? 'on' : 'off') } catch {}
-}
-
-function usePrefersReducedMotion() {
-  const [reduce, setReduce] = useState(false)
-  useEffect(() => {
-    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)')
-    if (!mq) return
-    setReduce(mq.matches)
-    const on = () => setReduce(mq.matches)
-    mq.addEventListener?.('change', on)
-    return () => mq.removeEventListener?.('change', on)
-  }, [])
-  return reduce
 }
 
 interface CalmMindProps {
@@ -393,22 +359,27 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
   // A preview's choice isn't remembered for real sessions.
   const toggleSound = () => setSoundOn(on => { if (!isPreview) saveSoundOn(!on); return !on })
 
-  /* Realistic 3D scenery. Never in the picker's small preview (one WebGL
-     context per card would be heavy); off by default with reduced motion or
-     software-only WebGL; dropped for good if the canvas fails. */
-  const [support, setSupport] = useState<WorldSupport | null>(null)
-  useEffect(() => { if (!isPreview) setSupport(worldSupport()) }, [isPreview])
-  const [worldPref, setWorldPref] = useState<boolean | null>(null)
-  useEffect(() => { setWorldPref(readWorldPref()) }, [])
-  const reducedMotion = usePrefersReducedMotion()
-  const [worldFailed, setWorldFailed] = useState(false)
+  /* Realistic 3D scenery, the same on both screens. Never in the picker's
+     small preview (one WebGL context per card would be heavy). */
+  const [webgl, setWebgl] = useState<boolean | null>(null)
+  useEffect(() => { if (!isPreview) setWebgl(hasWebGL()) }, [isPreview])
+  /* A lost GPU context or a crash rebuilds the 3D canvas (new key) after a
+     moment; only after three failures does this browser stay flat. */
+  const [worldFails, setWorldFails] = useState(0)
+  const [worldKey, setWorldKey] = useState(0)
+  const worldFailed = worldFails >= 3
   const [worldReady, setWorldReady] = useState(false)
-  const can3D = !isPreview && !!support && support !== 'none' && !worldFailed
-  const show3D = can3D && (worldPref ?? (support === 'good' && !reducedMotion))
+  const show3D = !isPreview && webgl === true && !worldFailed
   useEffect(() => { if (!show3D) setWorldReady(false) }, [show3D])
-  const onWorldFail = useCallback(() => setWorldFailed(true), [])
+  const rebuildTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const onWorldFail = useCallback(() => {
+    setWorldReady(false)
+    setWorldFails(n => n + 1)
+    if (rebuildTimer.current) clearTimeout(rebuildTimer.current)
+    rebuildTimer.current = setTimeout(() => setWorldKey(k => k + 1), 1500)
+  }, [])
+  useEffect(() => () => { if (rebuildTimer.current) clearTimeout(rebuildTimer.current) }, [])
   const onWorldReady = useCallback(() => setWorldReady(true), [])
-  const toggleWorld = () => { const next = !show3D; setWorldPref(next); saveWorldPref(next) }
   // Flat scenery shows until the first 3D frame is drawn (and whenever 3D is off).
   const flat = !(show3D && worldReady)
 
@@ -628,7 +599,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
           {flat && <SceneBackdrop scene={scene.id} paused={paused} />}
 
           {show3D && (
-            <CalmWorld3D world={scene.id} paused={paused} onFail={onWorldFail} onReady={onWorldReady} />
+            <CalmWorld3D key={worldKey} world={scene.id} paused={paused} onFail={onWorldFail} onReady={onWorldReady} />
           )}
 
           {/* Moving water: a receding band of streaks flowing toward the
@@ -1078,7 +1049,6 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
               )
             })}
             <span aria-hidden style={{ width: 1, margin: '4px 2px', background: BORDER }} />
-            {can3D && <WorldButton on={show3D} onToggle={toggleWorld} />}
             <SoundButton on={soundOn} onToggle={toggleSound} />
           </div>
         )}
@@ -1087,9 +1057,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
           <div style={{
             position: 'absolute', top: 12, right: 12, zIndex: 2, padding: 4, borderRadius: 999,
             background: 'rgba(255,255,255,0.94)', border: `1px solid ${BORDER}`, boxShadow: CARD_SHADOW,
-            display: 'flex', gap: 4,
           }}>
-            {can3D && <WorldButton on={show3D} onToggle={toggleWorld} />}
             <SoundButton on={soundOn} onToggle={toggleSound} />
           </div>
         )}
@@ -1135,26 +1103,6 @@ function SoundButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
     >
       {on ? <Volume2 size={15} strokeWidth={2.2} /> : <VolumeX size={15} strokeWidth={2.2} />}
       Sound
-    </button>
-  )
-}
-
-function WorldButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
-  return (
-    <button
-      onClick={onToggle}
-      aria-pressed={on}
-      aria-label={on ? 'Switch to the flat scene' : 'Switch to the realistic 3D scene'}
-      title={on ? 'Realistic 3D scene on' : 'Realistic 3D scene off'}
-      style={{
-        display: 'inline-flex', alignItems: 'center', gap: 5,
-        padding: '6px 11px', borderRadius: 999, border: '1.5px solid transparent',
-        background: on ? MINT : 'transparent', color: on ? HEAD : MUTED,
-        fontSize: 15, fontWeight: 600, fontFamily: '"DM Sans", sans-serif', cursor: 'pointer', whiteSpace: 'nowrap',
-      }}
-    >
-      <Box size={15} strokeWidth={2.2} />
-      3D
     </button>
   )
 }
@@ -1268,11 +1216,12 @@ function PuffCloud({ left, top, width, opacity = 0.9, dur, paused }: { left: str
   )
 }
 
-/** Where the flat scene's water streaks run: the river or stream, narrowing to the horizon. */
+/** Where the flat scene's water streaks run: the river, narrowing to the horizon. */
 const STREAM_CLIP: Partial<Record<SceneId, string>> = {
   river: 'polygon(36% 0, 64% 0, 100% 100%, 0 100%)',
-  forest: 'polygon(47% 0, 53% 0, 80% 100%, 20% 100%)',
 }
+
+const FOREST_PATH = 'polygon(47% 0, 53% 0, 80% 100%, 20% 100%)'
 
 /** A row of pine silhouettes along the bottom of an SVG box (viewBox 0 0 400 100). */
 function pineRow(seed: number, count: number, minH: number, maxH: number, fill: string) {
@@ -1339,14 +1288,14 @@ function SceneBackdrop({ scene, paused }: { scene: SceneId; paused: boolean }) {
           position: 'absolute', inset: 0,
           background: 'linear-gradient(120deg, rgba(255,250,220,0.45) 0%, rgba(255,250,220,0) 38%)',
         }} />
-        {/* far trees on the horizon, then the stream between nearer banks */}
+        {/* far trees on the horizon, then the path between nearer trees */}
         <svg viewBox="0 0 400 100" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, top: '30%', width: '100%', height: '15%' }}>
           {pineRow(3, 46, 40, 90, '#7fa58c')}
         </svg>
         <div style={{
           position: 'absolute', left: 0, right: 0, top: '44%', bottom: 0,
-          clipPath: STREAM_CLIP.forest,
-          background: 'linear-gradient(180deg, #a9cbd2 0%, #6fa3b0 45%, #4f8797 100%)',
+          clipPath: FOREST_PATH,
+          background: 'linear-gradient(180deg, #a08a6a 0%, #8a6f4e 45%, #765a3c 100%)',
         }} />
         <svg viewBox="0 0 400 100" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, top: '4%', width: '36%', height: '62%' }}>
           {pineRow(11, 6, 55, 100, '#2f5a3c')}

@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
-import { Blocks, Clock, Play, Radio, Search, Sparkles, Target, X } from 'lucide-react'
+import { Blocks, Play, Radio, Search, Sparkles, X } from 'lucide-react'
 import { MODULE_CATEGORIES, type ModuleItem } from '@/lib/modules'
 import { MODULE_DETAILS } from '@/lib/moduleDetails'
 import { RC } from './roomTheme'
@@ -382,7 +382,6 @@ export default function TherapyModulesPanel({
 
 function PickedModule({ row, running, featured, starting, preview = false, onStart }: { row: Row; running: boolean; featured: boolean; starting: boolean; preview?: boolean; onStart: () => void }) {
   const { mod } = row
-  const details = MODULE_DETAILS[mod.id]
   // Live preview of the module (private room, never shown to the client).
   // It starts by itself: at once for the picked module, and after a short
   // pause for a hovered one, so sweeping the pointer over the grid doesn't
@@ -392,12 +391,6 @@ function PickedModule({ row, running, featured, starting, preview = false, onSta
     const t = setTimeout(() => setLive(true), preview ? 350 : 0)
     return () => clearTimeout(t)
   }, [preview])
-  const chip = (key: string, icon: React.ReactNode, text: string) => (
-    <span key={key} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600, color: RC.ink, background: '#fff', border: `1px solid ${RC.border}`, borderRadius: 999, padding: '3px 9px' }}>
-      {icon}
-      {text}
-    </span>
-  )
   return (
     <div className="tmp-anim" style={{ display: 'flex', flexDirection: 'column', gap: 12, animation: 'tmp-pop .2s ease-out', flex: 1 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -410,16 +403,7 @@ function PickedModule({ row, running, featured, starting, preview = false, onSta
         </div>
       </div>
 
-      <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5, color: RC.ink }}>{details?.blurb ?? mod.desc}</p>
-
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {details?.focus && chip('focus', <Target size={12} color={RC.green} />, details.focus)}
-        {details?.minutes && chip('minutes', <Clock size={12} color={RC.green} />, `${details.minutes} min`)}
-        {details?.approaches?.map((a) => chip(a, null, a))}
-        {featured && chip('featured', <Sparkles size={12} color="#E8B23C" />, 'Featured')}
-      </div>
-      {details?.blurb && mod.desc && <p style={{ margin: 0, fontSize: 12, color: RC.inkMuted }}>{mod.desc}</p>}
-
+      {/* Just the module itself: the live preview says more than a description. */}
       <div>
         {live ? (
           <ModuleLivePreview moduleId={mod.id} interactive={!preview} />
@@ -434,9 +418,6 @@ function PickedModule({ row, running, featured, starting, preview = false, onSta
             {mod.emoji}
           </div>
         )}
-        <span style={{ display: 'block', marginTop: 4, fontSize: 11, color: RC.inkMuted }}>
-          {preview ? 'Live preview. Click the module to try it here.' : 'Live preview, only you see it. Try it here; your client sees the module once you start it.'}
-        </span>
       </div>
 
       <div style={{ flex: 1 }} />

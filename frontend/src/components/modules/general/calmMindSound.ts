@@ -9,7 +9,7 @@
      meadow  a light breeze and birdsong
      mountains  high wind sweeping over the ridges, a rare far-off bird
      lake    water lapping softly at the shore, evening birds
-     forest  a babbling stream, rustling leaves and lots of birds
+     forest  wind in the pines, rustling leaves and lots of birds
 
    Each browser plays its own copy (it is not synced); the on/off choice is
    remembered per browser. Kept quiet so the spoken guidance stays clear.
@@ -265,13 +265,13 @@ export const BUILDERS: Record<AmbienceScene, Builder> = {
     }
   },
   forest: (ctx, out, noise) => {
-    // A small stream: brighter and lighter than the river.
-    const stream = loop(ctx, noise.pink)
-    const bp = filter(ctx, 'bandpass', 1500, 0.9)
-    const sg = gain(ctx, 0.36)
-    stream.connect(bp).connect(sg).connect(out)
-    const l1 = lfo(ctx, 0.29, 0.08, sg.gain)
-    const l2 = lfo(ctx, 0.17, 500, bp.frequency)
+    // Wind through the pines: a soft, slow, breathing hush.
+    const pines = loop(ctx, noise.pink)
+    const bp = filter(ctx, 'lowpass', 700, 0.8)
+    const sg = gain(ctx, 0.3)
+    pines.connect(bp).connect(sg).connect(out)
+    const l1 = lfo(ctx, 0.06, 0.12, sg.gain)
+    const l2 = lfo(ctx, 0.04, 260, bp.frequency)
     // Leaves rustling high in the canopy.
     const leaves = loop(ctx, noise.pink)
     const hp = filter(ctx, 'highpass', 3800, 0.6)
@@ -281,7 +281,7 @@ export const BUILDERS: Record<AmbienceScene, Builder> = {
     const birds = every(1.4, 4, () => birdPhrase(ctx, out, rand(0.03, 0.065)))
     return () => {
       birds()
-      ;[stream, leaves, l1, l2, l3].forEach((n) => n.stop())
+      ;[pines, leaves, l1, l2, l3].forEach((n) => n.stop())
     }
   },
 }

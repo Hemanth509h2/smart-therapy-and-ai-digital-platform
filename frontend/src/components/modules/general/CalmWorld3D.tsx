@@ -14,11 +14,12 @@
 // clouds freeze exactly like the carriers. CalmMind shows the old 2D backdrop
 // instead when WebGL is missing, the canvas fails, the user prefers reduced
 // motion, or the module is only being previewed in the picker.
-import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
+import { Component, useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject, type ReactNode } from 'react'
 import * as THREE from 'three'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { PerformanceMonitor, Sky } from '@react-three/drei'
+import { Sky } from '@react-three/drei'
 import { Water } from 'three/examples/jsm/objects/Water.js'
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 export type WorldId = 'river' | 'sky' | 'ocean' | 'meadow' | 'mountains' | 'lake' | 'forest'
 
@@ -166,11 +167,11 @@ function Clock({ t, paused }: { t: Time; paused: boolean }) {
 
 /** Tells CalmMind the first frame is drawn, so it can drop the flat scene. */
 function Ready({ onReady }: { onReady: () => void }) {
-  const done = useRef(0)
+  const done = useRef(false)
   useFrame(() => {
-    if (done.current > 1) return
-    done.current += 1
-    if (done.current === 2) onReady()
+    if (done.current) return
+    done.current = true
+    onReady()
   })
   return null
 }
@@ -335,31 +336,95 @@ function Mountains({ z = -1100, seed = 3, color = '#7f9fae', peak = 160 }: { z?:
   )
 }
 
-interface TreeSpot { x: number; y: number; z: number; s: number; kind: 0 | 1 }
+interface TreeSpot {
+  x: number; y: number; z: number; s: number
+  /** 0: pine, 1: broadleaf */
+  kind: 0 | 1
+  /** A forest pine: a tall bare trunk with the crown high above. */
+  tall?: boolean
+}
 
-/** Instanced trees: pines (cones) and broadleaf (round crowns), varied greens. */
+/** Bakes a grey "ambient occlusion" shade into a geometry's vertex colours. */
+function bakeShade(g: THREE.BufferGeometry, shadeAt: (x: number, y: number, z: number) => number) {
+  const pos = g.attributes.position as THREE.BufferAttribute
+  const col = new Float32Array(pos.count * 3)
+  for (let i = 0; i < pos.count; i++) {
+    const v = shadeAt(pos.getX(i), pos.getY(i), pos.getZ(i))
+    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = v
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  return g
+}
+
+/** A pine crown: four stacked, ragged tiers, darker inside and underneath. Base at y=0, ~4.6 high. */
+function makePineGeometry() {
+  const tiers: [number, number, number][] = [[1.55, 2.3, 0], [1.25, 2.1, 1.15], [0.92, 1.85, 2.2], [0.55, 1.5, 3.1]]
+  const parts = tiers.map(([r, h, y]) => {
+    const c = new THREE.ConeGeometry(r, h, 11, 2)
+    c.translate(0, y + h / 2, 0)
+    return c
+  })
+  const g = mergeVertices(mergeGeometries(parts))
+  const pos = g.attributes.position as THREE.BufferAttribute
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+    const r = Math.hypot(x, z)
+    if (r < 0.05) continue
+    // ragged, drooping branch tips
+    const k = 1 + (valueNoise(x * 3.1 + y, z * 3.1) - 0.5) * 0.45
+    pos.setXYZ(i, x * k, y - r * 0.12, z * k)
+  }
+  g.computeVertexNormals()
+  return bakeShade(g, (x, y, z) => 0.5 + 0.5 * Math.min(1, Math.hypot(x, z) / 1.1) * (0.75 + 0.25 * (y / 4.6)))
+}
+
+/** A broadleaf crown: a lumpy, smooth-shaded ball, darker underneath. Centred on 0, radius ~1.5. */
+function makeCrownGeometry() {
+  const base = new THREE.IcosahedronGeometry(1.5, 3)
+  base.deleteAttribute('normal')
+  base.deleteAttribute('uv')
+  const g = mergeVertices(base)
+  const pos = g.attributes.position as THREE.BufferAttribute
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+    const k = 0.78 + fbm(x * 1.1 + 3, y * 1.3 + z * 0.9, 3) * 0.5
+    pos.setXYZ(i, x * k, (y < -0.3 ? y * 0.75 : y) * k, z * k)
+  }
+  g.computeVertexNormals()
+  return bakeShade(g, (_x, y) => 0.45 + 0.55 * smooth(-1.4, 1.3, y))
+}
+
+/** Instanced trees: layered pines and leafy broadleaf crowns, varied greens, each turned and leaning a little. */
 function Trees({ spots }: { spots: TreeSpot[] }) {
   const trunk = useRef<THREE.InstancedMesh>(null)
   const pine = useRef<THREE.InstancedMesh>(null)
   const round = useRef<THREE.InstancedMesh>(null)
-  const pines = spots.filter((s) => s.kind === 0)
-  const rounds = spots.filter((s) => s.kind === 1)
+  const pines = useMemo(() => spots.filter((s) => s.kind === 0), [spots])
+  const rounds = useMemo(() => spots.filter((s) => s.kind === 1), [spots])
+  const pineGeo = useMemo(makePineGeometry, [])
+  const crownGeo = useMemo(makeCrownGeometry, [])
+  useEffect(() => () => { pineGeo.dispose(); crownGeo.dispose() }, [pineGeo, crownGeo])
   useEffect(() => {
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color()
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color()
     const rand = rng(11)
+    const turn = () => q.setFromEuler(e.set((rand() - 0.5) * 0.06, rand() * Math.PI * 2, (rand() - 0.5) * 0.06))
     spots.forEach((s, i) => {
-      m.compose(new THREE.Vector3(s.x, s.y + 0.9 * s.s, s.z), q, new THREE.Vector3(s.s, s.s, s.s))
+      const len = s.tall ? 3.2 : 1
+      m.compose(new THREE.Vector3(s.x, s.y + 0.9 * len * s.s - 0.1, s.z), q.identity(), new THREE.Vector3(s.s, s.s * len, s.s))
       trunk.current?.setMatrixAt(i, m)
     })
     pines.forEach((s, i) => {
-      m.compose(new THREE.Vector3(s.x, s.y + 3.4 * s.s, s.z), q, new THREE.Vector3(s.s, s.s * (0.9 + rand() * 0.4), s.s))
+      const lift = s.tall ? 3.9 : 1.1
+      turn()
+      m.compose(new THREE.Vector3(s.x, s.y + lift * s.s, s.z), q, new THREE.Vector3(s.s, s.s * (0.9 + rand() * 0.35), s.s))
       pine.current?.setMatrixAt(i, m)
-      pine.current?.setColorAt(i, c.setHSL(0.31 + rand() * 0.05, 0.42, 0.2 + rand() * 0.08))
+      pine.current?.setColorAt(i, c.setHSL(0.3 + rand() * 0.06, 0.38 + rand() * 0.12, 0.22 + rand() * 0.09))
     })
     rounds.forEach((s, i) => {
+      turn()
       m.compose(new THREE.Vector3(s.x, s.y + 3.1 * s.s, s.z), q, new THREE.Vector3(s.s * 1.25, s.s * (1 + rand() * 0.25), s.s * 1.25))
       round.current?.setMatrixAt(i, m)
-      round.current?.setColorAt(i, c.setHSL(0.24 + rand() * 0.07, 0.45, 0.27 + rand() * 0.1))
+      round.current?.setColorAt(i, c.setHSL(0.22 + rand() * 0.08, 0.42 + rand() * 0.12, 0.3 + rand() * 0.1))
     })
     for (const r of [trunk, pine, round]) {
       if (!r.current) continue
@@ -370,33 +435,171 @@ function Trees({ spots }: { spots: TreeSpot[] }) {
   return (
     <>
       <instancedMesh ref={trunk} args={[undefined, undefined, spots.length]}>
-        <cylinderGeometry args={[0.12, 0.2, 1.8, 6]} />
-        <meshStandardMaterial color="#5b4330" roughness={1} />
+        <cylinderGeometry args={[0.13, 0.22, 1.8, 7]} />
+        <meshStandardMaterial color="#5a4331" roughness={1} />
       </instancedMesh>
       {pines.length > 0 && (
-        <instancedMesh ref={pine} args={[undefined, undefined, pines.length]}>
-          <coneGeometry args={[1.3, 4.6, 8]} />
-          <meshStandardMaterial roughness={0.9} />
+        <instancedMesh ref={pine} args={[pineGeo, undefined, pines.length]}>
+          <meshStandardMaterial vertexColors roughness={0.92} />
         </instancedMesh>
       )}
       {rounds.length > 0 && (
-        <instancedMesh ref={round} args={[undefined, undefined, rounds.length]}>
-          <icosahedronGeometry args={[1.5, 1]} />
-          <meshStandardMaterial roughness={0.9} flatShading />
+        <instancedMesh ref={round} args={[crownGeo, undefined, rounds.length]}>
+          <meshStandardMaterial vertexColors roughness={0.9} />
         </instancedMesh>
       )}
     </>
   )
 }
 
+interface RockSpot { x: number; y: number; z: number; s: number }
+
+/** Instanced boulders: lumpy, flattened stones in greys and browns, some mossy on top. */
+function Rocks({ spots, moss = 0.3 }: { spots: RockSpot[]; moss?: number }) {
+  const ref = useRef<THREE.InstancedMesh>(null)
+  const geo = useMemo(() => {
+    const base = new THREE.DodecahedronGeometry(1, 2)
+    base.deleteAttribute('normal')
+    base.deleteAttribute('uv')
+    const g = mergeVertices(base)
+    const pos = g.attributes.position as THREE.BufferAttribute
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+      const k = 0.75 + fbm(x * 1.6 + 7, y * 1.6 + z * 1.3, 3) * 0.55
+      pos.setXYZ(i, x * k * 1.2, y * k * 0.62, z * k)
+    }
+    g.computeVertexNormals()
+    // mossy green on top, grey stone on the sides
+    const col = new Float32Array(pos.count * 3)
+    const stone = new THREE.Color('#ffffff'), green = new THREE.Color('#7f9a52')
+    for (let i = 0; i < pos.count; i++) {
+      const c = stone.clone().lerp(green, smooth(0.25, 0.55, pos.getY(i)) * moss * 2)
+      const ao = 0.55 + 0.45 * smooth(-0.6, 0.4, pos.getY(i))
+      col[i * 3] = c.r * ao; col[i * 3 + 1] = c.g * ao; col[i * 3 + 2] = c.b * ao
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+    return g
+  }, [moss])
+  useEffect(() => () => geo.dispose(), [geo])
+  useEffect(() => {
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color()
+    const rand = rng(13)
+    spots.forEach((s, i) => {
+      q.setFromEuler(e.set((rand() - 0.5) * 0.3, rand() * Math.PI * 2, (rand() - 0.5) * 0.3))
+      m.compose(new THREE.Vector3(s.x, s.y, s.z), q, new THREE.Vector3(s.s, s.s * (0.8 + rand() * 0.5), s.s))
+      ref.current?.setMatrixAt(i, m)
+      ref.current?.setColorAt(i, c.setHSL(0.08 + rand() * 0.04, 0.08 + rand() * 0.08, 0.36 + rand() * 0.16))
+    })
+    if (ref.current) {
+      ref.current.instanceMatrix.needsUpdate = true
+      if (ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true
+    }
+  }, [spots])
+  return (
+    <instancedMesh ref={ref} args={[geo, undefined, spots.length]}>
+      <meshStandardMaterial vertexColors roughness={0.95} />
+    </instancedMesh>
+  )
+}
+
+/** Leaves drifting down through the air, turning as they fall; frozen while paused. */
+function FallingLeaves({ t, count = 70, box }: { t: Time; count?: number; box: { x: number; top: number; zNear: number; zFar: number; ground: number } }) {
+  const ref = useRef<THREE.InstancedMesh>(null)
+  const leaves = useMemo(() => {
+    const rand = rng(91)
+    return Array.from({ length: count }, () => ({
+      x: (rand() - 0.5) * 2 * box.x,
+      z: box.zNear - rand() * (box.zNear - box.zFar),
+      phase: rand() * 100,
+      speed: 0.35 + rand() * 0.35,
+      spin: 0.6 + rand() * 1.4,
+      sway: 0.4 + rand() * 0.8,
+    }))
+  }, [count, box])
+  useEffect(() => {
+    const c = new THREE.Color(), rand = rng(93)
+    const tints = ['#d9a441', '#c9772e', '#a8b545', '#b35a2a', '#e0c060']
+    leaves.forEach((_, i) => ref.current?.setColorAt(i, c.set(tints[Math.floor(rand() * tints.length)])))
+    if (ref.current?.instanceColor) ref.current.instanceColor.needsUpdate = true
+  }, [leaves])
+  const m = useMemo(() => new THREE.Matrix4(), [])
+  const q = useMemo(() => new THREE.Quaternion(), [])
+  const e = useMemo(() => new THREE.Euler(), [])
+  const v = useMemo(() => new THREE.Vector3(), [])
+  const one = useMemo(() => new THREE.Vector3(1, 1, 1), [])
+  useFrame(() => {
+    const mesh = ref.current
+    if (!mesh) return
+    const span = box.top - box.ground
+    leaves.forEach((l, i) => {
+      const k = t.current + l.phase
+      const fall = (k * l.speed) % span
+      v.set(l.x + Math.sin(k * l.sway) * 0.8, box.top - fall, l.z + Math.cos(k * l.sway * 0.7) * 0.4)
+      q.setFromEuler(e.set(k * l.spin, k * l.spin * 0.6, Math.sin(k) * 0.8))
+      mesh.setMatrixAt(i, m.compose(v, q, one))
+    })
+    mesh.instanceMatrix.needsUpdate = true
+  })
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, count]} frustumCulled={false}>
+      <planeGeometry args={[0.26, 0.18]} />
+      <meshStandardMaterial side={THREE.DoubleSide} roughness={0.8} />
+    </instancedMesh>
+  )
+}
+
+/** Soft beams of sunlight slanting down between the trees. */
+function LightShafts({ beams }: { beams: { x: number; z: number; w: number }[] }) {
+  const tex = useMemo(() => {
+    const c = document.createElement('canvas')
+    c.width = 64; c.height = 256
+    const g = c.getContext('2d')!
+    const across = g.createLinearGradient(0, 0, 64, 0)
+    across.addColorStop(0, 'rgba(255,248,220,0)')
+    across.addColorStop(0.5, 'rgba(255,248,220,1)')
+    across.addColorStop(1, 'rgba(255,248,220,0)')
+    g.fillStyle = across
+    g.fillRect(0, 0, 64, 256)
+    // fade out towards the ground
+    g.globalCompositeOperation = 'destination-in'
+    const down = g.createLinearGradient(0, 0, 0, 256)
+    down.addColorStop(0, 'rgba(0,0,0,0.9)')
+    down.addColorStop(0.7, 'rgba(0,0,0,0.35)')
+    down.addColorStop(1, 'rgba(0,0,0,0)')
+    g.fillStyle = down
+    g.fillRect(0, 0, 64, 256)
+    const t = new THREE.CanvasTexture(c)
+    t.colorSpace = THREE.SRGBColorSpace
+    return t
+  }, [])
+  useEffect(() => () => tex.dispose(), [tex])
+  return (
+    <>
+      {beams.map((b, i) => (
+        <mesh key={i} position={[b.x, 9, b.z]} rotation={[0, 0, -0.42]}>
+          <planeGeometry args={[b.w, 26]} />
+          <meshBasicMaterial map={tex} transparent opacity={0.38} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
+        </mesh>
+      ))}
+    </>
+  )
+}
+
 /** Wind-blown grass blades (instanced), with a few flowers among them. */
-function Grass({ t, count, area, heightAt }: {
+function Grass({ t, count, area, heightAt, keep, tall = 1, flowers: withFlowers = true, hue = 0.24, light = 0.55 }: {
   t: Time; count: number; area: { x: number; zNear: number; zFar: number }
   heightAt: (x: number, z: number) => number
+  /** Where blades may grow (e.g. not in the river); others are retried elsewhere. */
+  keep?: (x: number, z: number) => boolean
+  /** Blade height multiplier: reeds and ferns are taller than lawn grass. */
+  tall?: number
+  flowers?: boolean
+  hue?: number
+  light?: number
 }) {
   const ref = useRef<THREE.InstancedMesh>(null)
   const flowers = useRef<THREE.InstancedMesh>(null)
-  const flowerCount = Math.round(count / 18)
+  const flowerCount = withFlowers ? Math.round(count / 18) : 0
   const uTime = useMemo(() => ({ value: 0 }), [])
   const blade = useMemo(() => {
     // A tapered blade, 4 segments high, with a dark-to-light colour gradient.
@@ -446,21 +649,30 @@ function Grass({ t, count, area, heightAt }: {
   useEffect(() => {
     const rand = rng(5)
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color()
-    for (let i = 0; i < count; i++) {
+    const spot = (near: number) => {
       // More blades close to the camera, where they are big on screen.
-      const z = area.zNear - Math.pow(rand(), 1.6) * (area.zNear - area.zFar)
-      const spread = area.x * (0.35 + 0.65 * ((area.zNear - z) / (area.zNear - area.zFar)))
-      const x = (rand() - 0.5) * 2 * spread
-      const h = 0.45 + rand() * 0.55
+      for (let tries = 0; tries < 12; tries++) {
+        const z = area.zNear - Math.pow(rand(), near) * (area.zNear - area.zFar)
+        const spread = area.x * (0.35 + 0.65 * ((area.zNear - z) / (area.zNear - area.zFar)))
+        const x = (rand() - 0.5) * 2 * spread
+        if (!keep || keep(x, z)) return [x, z]
+      }
+      return null
+    }
+    for (let i = 0; i < count; i++) {
+      const p = spot(1.6)
+      const h = (0.45 + rand() * 0.55) * tall
       q.setFromEuler(e.set(0, rand() * Math.PI, (rand() - 0.5) * 0.25))
-      m.compose(new THREE.Vector3(x, heightAt(x, z) - 0.02, z), q, new THREE.Vector3(1, h, 1))
+      if (p) m.compose(new THREE.Vector3(p[0], heightAt(p[0], p[1]) - 0.02, p[1]), q, new THREE.Vector3(1 + (tall - 1) * 0.4, h, 1))
+      else m.makeScale(0, 0, 0)
       ref.current?.setMatrixAt(i, m)
-      ref.current?.setColorAt(i, c.setHSL(0.24 + rand() * 0.06, 0.5, 0.55 + rand() * 0.25))
+      ref.current?.setColorAt(i, c.setHSL(hue + rand() * 0.06, 0.5, light + rand() * 0.25))
     }
     const petals = ['#f27c9b', '#ffd34e', '#ffffff', '#b18cf2', '#ff9f5a']
     for (let i = 0; i < flowerCount; i++) {
-      const z = area.zNear - rand() * (area.zNear - area.zFar) * 0.6
-      const x = (rand() - 0.5) * 2 * area.x * 0.7
+      const p = spot(1) ?? [0, area.zFar]
+      const z = p[1]
+      const x = p[0]
       m.compose(new THREE.Vector3(x, heightAt(x, z) + 0.42 + rand() * 0.2, z), q.identity(), new THREE.Vector3(1, 1, 1))
       flowers.current?.setMatrixAt(i, m)
       flowers.current?.setColorAt(i, c.set(petals[i % petals.length]))
@@ -470,16 +682,16 @@ function Grass({ t, count, area, heightAt }: {
       r.current.instanceMatrix.needsUpdate = true
       if (r.current.instanceColor) r.current.instanceColor.needsUpdate = true
     }
-  }, [count, flowerCount, area, heightAt])
+  }, [count, flowerCount, area, heightAt, keep, tall, hue, light])
 
   useFrame(() => { uTime.value = t.current })
   return (
     <>
       <instancedMesh ref={ref} args={[blade, material, count]} frustumCulled={false} />
-      <instancedMesh ref={flowers} args={[undefined, undefined, flowerCount]}>
+      {flowerCount > 0 && <instancedMesh ref={flowers} args={[undefined, undefined, flowerCount]}>
         <icosahedronGeometry args={[0.07, 1]} />
         <meshStandardMaterial roughness={0.6} />
-      </instancedMesh>
+      </instancedMesh>}
     </>
   )
 }
@@ -516,17 +728,21 @@ function CloudField({ t, puffs, drift = 1.2, range }: { t: Time; puffs: Puff[]; 
 
 // ── the four places ────────────────────────────────────────────────────────
 
-/** A river (open valley, far mountains) or a forest stream (tall pines close
-    on both banks, misty). The leaf carriers float on it toward the horizon. */
-function StreamWorld({ t, quality, forest = false }: { t: Time; quality: number; forest?: boolean }) {
+/** A river (open valley, far mountains) or a forest path (tall pines close on
+    both sides, misty, no water). The leaves travel along it to the horizon. */
+/** The river's (or path's) centre line at depth z: straight near the viewer, gently winding further off. */
+const meanderAt = (z: number) => Math.sin(z * 0.012) * 2.5 * smooth(-30, -160, z)
+
+function StreamWorld({ t, forest = false }: { t: Time; forest?: boolean }) {
   const sun = useMemo(() => (forest ? sunDir(30, 160) : sunDir(24, 205)), [forest])
   const half = forest ? 2.9 : 4.2
   const height = useMemo(() => {
-    const meander = (z: number) => Math.sin(z * 0.012) * 2.5 * smooth(-30, -160, z)
     return (x: number, z: number) => {
-      const d = Math.abs(x - meander(z))
+      const d = Math.abs(x - meanderAt(z))
       const bank = smooth(half, half * 2, d) * (1.1 + fbm(x * 0.08, z * 0.08) * 1.6)
       const hills = smooth(20, 90, d) * fbm(x * 0.015 + 4, z * 0.015) * (forest ? 14 : 26)
+      // The forest path is dry ground at eye level; the river bed sits under the water.
+      if (forest) return bank * 0.5 + hills + fbm(x * 0.5, z * 0.5) * 0.12
       return bank + hills - 0.55 + (d < half ? -0.4 : 0)
     }
   }, [half, forest])
@@ -534,41 +750,101 @@ function StreamWorld({ t, quality, forest = false }: { t: Time; quality: number;
     const mud = new THREE.Color(forest ? '#5a4a34' : '#7d6c4c')
     const grass = new THREE.Color(forest ? '#3f6430' : '#5f8f3e')
     const dark = new THREE.Color(forest ? '#2c4424' : '#3f6a2c')
+    const dirt = new THREE.Color('#a8885e'), litter = new THREE.Color('#b07a40')
+    const pebble = new THREE.Color('#9d927c'), wetPebble = new THREE.Color('#6b6352')
     return (h: number, x: number, z: number) => {
-      if (h < 0.25) return mud.clone().lerp(grass, smooth(0, 0.25, h))
+      if (forest) {
+        // a packed-earth path with fallen leaves, fading into moss at its edges
+        const d = Math.abs(x - meanderAt(z)) + (fbm(x * 0.3, z * 0.3) - 0.5) * 1.6
+        const path = dirt.clone().lerp(litter, smooth(0.55, 0.8, fbm(x * 0.9, z * 0.9)) * 0.6)
+        const moss = grass.clone().lerp(dark, fbm(x * 0.05, z * 0.05) * 0.9)
+        return path.lerp(moss, smooth(half * 0.6, half * 1.3, d))
+      }
+      // pebbly banks, wet and dark at the waterline, then grass
+      if (h < 0.05) return wetPebble.clone().lerp(mud, fbm(x * 1.5, z * 1.5) * 0.6)
+      if (h < 0.45) return pebble.clone().lerp(wetPebble, fbm(x * 2.2, z * 2.2) * 0.5).lerp(grass, smooth(0.25, 0.45, h))
       return grass.clone().lerp(dark, fbm(x * 0.05, z * 0.05) * 0.9)
     }
-  }, [forest])
+  }, [forest, half])
   const trees = useMemo(() => {
-    const meander = (z: number) => Math.sin(z * 0.012) * 2.5 * smooth(-30, -160, z)
+    const meander = meanderAt
     const rand = rng(forest ? 27 : 21), out: TreeSpot[] = []
-    const n = forest ? (quality > 0 ? 560 : 360) : 200
+    const n = forest ? 560 : 200
     for (let i = 0; i < n; i++) {
       const z = (forest ? -6 : -10) - Math.pow(rand(), forest ? 1 : 0.8) * (forest ? 300 : 420)
       const side = rand() < 0.5 ? -1 : 1
       const d = forest ? half + 2.2 + rand() * (z > -40 ? 14 : 40) : 8 + rand() * (z > -60 ? 22 : 70)
       const x = meander(z) + side * d
-      const s = forest ? 1.3 + rand() * 1.5 : 0.8 + rand() * 0.9
-      out.push({ x, y: height(x, z), z, s, kind: rand() < (forest ? 0.82 : 0.55) ? 0 : 1 })
+      const s = forest ? 1.1 + rand() * 0.9 : 0.8 + rand() * 0.9
+      const kind = rand() < (forest ? 0.82 : 0.55) ? 0 : 1
+      out.push({ x, y: height(x, z), z, s, kind, tall: forest && kind === 0 })
     }
     return out
-  }, [height, forest, half, quality])
+  }, [height, forest, half])
+  // Boulders along the banks (and a few in the water), or mossy stones beside the path.
+  const rocks = useMemo(() => {
+    const rand = rng(forest ? 33 : 35), out: RockSpot[] = []
+    for (let i = 0; i < (forest ? 46 : 60); i++) {
+      const z = -4 - Math.pow(rand(), 1.4) * 140
+      const inWater = !forest && rand() < 0.18
+      const d = inWater ? rand() * half * 0.75 : half + (forest ? 0.6 : -0.3) + rand() * (forest ? 5 : 2.6)
+      const x = meanderAt(z) + (rand() < 0.5 ? -1 : 1) * d
+      const sz = (inWater ? 0.35 : 0.3) + rand() * (forest ? 0.7 : 0.9)
+      out.push({ x, y: inWater ? -0.45 : height(x, z) - sz * 0.25, z, s: sz })
+    }
+    return out
+  }, [height, forest, half])
+  const off = useMemo(() => (min: number, max = Infinity) => (x: number, z: number) => {
+    const d = Math.abs(x - meanderAt(z))
+    return d > min && d < max
+  }, [])
+  const keepGrass = useMemo(() => off(half + 0.7), [off, half])
+  const keepReeds = useMemo(() => off(half + 0.15, half + 1.5), [off, half])
+  const keepFerns = useMemo(() => off(half * 0.85), [off, half])
+  const grassArea = useMemo(() => ({ x: 16, zNear: -2, zFar: -48 }), [])
+  const reedArea = useMemo(() => ({ x: 8, zNear: -2, zFar: -60 }), [])
+  const leafBox = useMemo(() => ({ x: 7, top: 9, zNear: -3, zFar: -32, ground: 0 }), [])
+  const clouds = useMemo(() => {
+    const rand = rng(43), out: Puff[] = []
+    for (let i = 0; i < 26; i++) {
+      out.push({
+        x: (rand() - 0.5) * 2600, y: 220 + rand() * 160, z: -700 - rand() * 1800,
+        s: 260 + rand() * 300, tex: Math.floor(rand() * 4), tint: 0.92 + rand() * 0.08,
+      })
+    }
+    return out
+  }, [])
   return (
     <>
       {forest
-        ? <fog attach="fog" args={['#a9c3b4', 18, 300]} />
+        ? <fog attach="fog" args={['#cfe4d8', 30, 340]} />
         : <fog attach="fog" args={['#c4def0', 60, 900]} />}
       {forest
-        ? <Sky distance={4500} sunPosition={sun} turbidity={6} rayleigh={1.4} mieCoefficient={0.004} mieDirectionalG={0.85} />
+        ? <GradientSky top="#4a90d8" horizon="#cfe4d8" below="#6f8f5c" sun={sun} />
         : <GradientSky top="#3f86d6" horizon="#c4def0" below="#9fb7a0" sun={sun} />}
       {forest
-        ? <Lights sun={sun} intensity={1.9} sky="#c4dcc9" ground="#3d5a2c" />
+        ? <Lights sun={sun} intensity={1.5} hemi={0.95} sky="#e2f2e4" ground="#5a7a3e" />
         : <Lights sun={sun} intensity={1.35} hemi={0.75} />}
-      <WaterSurface t={t} sun={sun} color={forest ? '#20463d' : '#1f5a52'} width={80} length={1400}
-        speed={forest ? 0.75 : 0.6} distortion={forest ? 1.2 : 1.6} normalScale={forest ? 2.8 : 2.2} />
-      <Terrain width={900} depth={1100} z={-530} segX={quality > 0 ? 240 : 140} segZ={quality > 0 ? 300 : 180} height={height} color={color} />
+      {!forest && (
+        <WaterSurface t={t} sun={sun} color="#1f5a52" width={80} length={1400} speed={0.6} distortion={1.6} normalScale={2.2} />
+      )}
+      <Terrain width={900} depth={1100} z={-530} segX={240} segZ={300} height={height} color={color} />
       <Trees spots={trees} />
-      {!forest && <Mountains z={-1150} seed={2} peak={190} />}
+      <Rocks spots={rocks} moss={forest ? 0.8 : 0.25} />
+      {forest ? (
+        <>
+          <Grass t={t} count={4200} area={grassArea} heightAt={height} keep={keepFerns} tall={1.5} flowers={false} hue={0.27} light={0.32} />
+          <FallingLeaves t={t} box={leafBox} />
+          <LightShafts beams={[{ x: -7, z: -20, w: 3 }, { x: 3, z: -30, w: 4.5 }, { x: -1, z: -46, w: 5 }, { x: 10, z: -58, w: 6 }]} />
+        </>
+      ) : (
+        <>
+          <Grass t={t} count={4500} area={grassArea} heightAt={height} keep={keepGrass} />
+          <Grass t={t} count={1100} area={reedArea} heightAt={height} keep={keepReeds} tall={2.3} flowers={false} hue={0.19} light={0.42} />
+          <CloudField t={t} puffs={clouds} drift={1.5} range={[-600, -2600]} />
+          <Mountains z={-1150} seed={2} peak={190} />
+        </>
+      )}
     </>
   )
 }
@@ -602,11 +878,11 @@ function OceanWorld({ t }: { t: Time }) {
   )
 }
 
-function SkyWorld({ t, quality }: { t: Time; quality: number }) {
+function SkyWorld({ t }: { t: Time }) {
   const sun = useMemo(() => sunDir(30, 200), [])
   const puffs = useMemo(() => {
     const rand = rng(31), out: Puff[] = []
-    const n = quality > 0 ? 340 : 200
+    const n = 340
     for (let i = 0; i < n; i++) {
       const z = 40 - rand() * 2400
       const far = Math.min(1, -z / 2400)
@@ -625,7 +901,7 @@ function SkyWorld({ t, quality }: { t: Time; quality: number }) {
       out.push({ x: (rand() - 0.5) * 2600, y: -20 + rand() * 60, z, s: 380 + rand() * 300, tex: Math.floor(rand() * 4), tint: 0.95 })
     }
     return out
-  }, [quality])
+  }, [])
   return (
     <>
       <fog attach="fog" args={['#c9e2f5', 500, 3200]} />
@@ -636,7 +912,7 @@ function SkyWorld({ t, quality }: { t: Time; quality: number }) {
   )
 }
 
-function MeadowWorld({ t, quality }: { t: Time; quality: number }) {
+function MeadowWorld({ t }: { t: Time }) {
   const sun = useMemo(() => sunDir(32, 150), [])
   const height = useMemo(() => (x: number, z: number) => {
     const dist = smooth(-6, -140, z)
@@ -664,8 +940,8 @@ function MeadowWorld({ t, quality }: { t: Time; quality: number }) {
       <fog attach="fog" args={['#cce6f5', 80, 1000]} />
       <GradientSky top="#3a84d8" horizon="#cce6f5" below="#9fc08a" sun={sun} />
       <Lights sun={sun} intensity={1.4} hemi={0.75} ground="#5d8a3a" />
-      <Terrain width={1000} depth={900} z={-445} segX={quality > 0 ? 220 : 130} segZ={quality > 0 ? 220 : 130} height={height} color={color} />
-      <Grass t={t} count={quality > 0 ? 5200 : 2600} area={area} heightAt={height} />
+      <Terrain width={1000} depth={900} z={-445} segX={220} segZ={220} height={height} color={color} />
+      <Grass t={t} count={5200} area={area} heightAt={height} />
       <Trees spots={trees} />
       <Mountains z={-1000} seed={5} color="#8aa7b3" peak={150} />
     </>
@@ -676,7 +952,7 @@ function MeadowWorld({ t, quality }: { t: Time; quality: number }) {
     The cloud carriers drift out over the valley toward the far range. */
 const MOUNTAIN_EYE = 40
 
-function MountainWorld({ t, quality }: { t: Time; quality: number }) {
+function MountainWorld({ t }: { t: Time }) {
   const sun = useMemo(() => sunDir(20, 128), [])
   const height = useMemo(() => (x: number, z: number) => {
     // The valley is open in front of the ledge and closes far away.
@@ -729,7 +1005,7 @@ function MountainWorld({ t, quality }: { t: Time; quality: number }) {
   }, [height])
   const puffs = useMemo(() => {
     const rand = rng(71), out: Puff[] = []
-    const n = quality > 0 ? 160 : 100
+    const n = 160
     for (let i = 0; i < n; i++) {
       const z = -90 - rand() * 1700
       const far = Math.min(1, -z / 1800)
@@ -743,16 +1019,16 @@ function MountainWorld({ t, quality }: { t: Time; quality: number }) {
       })
     }
     return out
-  }, [quality])
+  }, [])
   const grassArea = useMemo(() => ({ x: 10, zNear: -3, zFar: -30 }), [])
   return (
     <>
       <fog attach="fog" args={['#c3daea', 260, 3400]} />
       <GradientSky top="#2e72c4" horizon="#c3daea" below="#dfe8ee" sun={sun} />
       <Lights sun={sun} intensity={1.5} hemi={0.75} sky="#d2e6fb" ground="#55663f" />
-      <Terrain width={3400} depth={3000} z={-1560} segX={quality > 0 ? 280 : 180} segZ={quality > 0 ? 260 : 170} height={height} color={color} />
-      <Terrain width={220} depth={80} z={-28} segX={quality > 0 ? 150 : 90} segZ={quality > 0 ? 60 : 40} height={ledge} color={ledgeColor} />
-      <Grass t={t} count={quality > 0 ? 2600 : 1400} area={grassArea} heightAt={ledge} />
+      <Terrain width={3400} depth={3000} z={-1560} segX={280} segZ={260} height={height} color={color} />
+      <Terrain width={220} depth={80} z={-28} segX={150} segZ={60} height={ledge} color={ledgeColor} />
+      <Grass t={t} count={2600} area={grassArea} heightAt={ledge} />
       <Trees spots={ledgeTrees} />
       <Trees spots={valleyTrees} />
       <CloudField t={t} puffs={puffs} drift={3} range={[-80, -1800]} />
@@ -763,7 +1039,7 @@ function MountainWorld({ t, quality }: { t: Time; quality: number }) {
 
 /** A still mountain lake at sunset: pine shores on both sides, snow peaks at
     the far end, all of it mirrored in the water. Boats sail out across it. */
-function LakeWorld({ t, quality }: { t: Time; quality: number }) {
+function LakeWorld({ t }: { t: Time }) {
   const sun = useMemo(() => sunDir(5, 192), [])
   const lake = useMemo(() => (x: number, z: number) => Math.hypot(x / 170, (z + 470) / 700), [])
   const height = useMemo(() => (x: number, z: number) => {
@@ -784,7 +1060,7 @@ function LakeWorld({ t, quality }: { t: Time; quality: number }) {
   }, [])
   const trees = useMemo(() => {
     const rand = rng(81), out: TreeSpot[] = []
-    const n = quality > 0 ? 520 : 320
+    const n = 520
     for (let i = 0; i < n; i++) {
       const z = -30 - Math.pow(rand(), 0.85) * 1000
       const side = rand() < 0.5 ? -1 : 1
@@ -796,14 +1072,14 @@ function LakeWorld({ t, quality }: { t: Time; quality: number }) {
       out.push({ x, y, z, s: 2.6 + rand() * 2.4, kind: 0 })
     }
     return out
-  }, [height, quality])
+  }, [height])
   return (
     <>
       <fog attach="fog" args={['#e9c9a8', 300, 3200]} />
       <Sky distance={4500} sunPosition={sun} turbidity={9} rayleigh={2.6} mieCoefficient={0.006} mieDirectionalG={0.93} />
       <Lights sun={sun} sunColor="#ffc890" intensity={2} sky="#ffd9b4" ground="#253b3f" />
       <WaterSurface t={t} sun={sun} color="#1b3a47" width={3400} length={3400} speed={0.25} distortion={0.55} normalScale={3.5} />
-      <Terrain width={2600} depth={2600} z={-1250} segX={quality > 0 ? 260 : 170} segZ={quality > 0 ? 260 : 170} height={height} color={color} />
+      <Terrain width={2600} depth={2600} z={-1250} segX={260} segZ={260} height={height} color={color} />
       <Trees spots={trees} />
       <Mountains z={-2800} seed={4} color="#9c8f98" peak={420} />
     </>
@@ -813,7 +1089,7 @@ function LakeWorld({ t, quality }: { t: Time; quality: number }) {
 /** Tone mapping per place. The two drawn with drei's physical Sky (HDR
     values) need ACES; the gradient-sky places are lit for plain output. */
 const TONE: Record<WorldId, number | null> = {
-  river: null, forest: 0.6, lake: 0.55, ocean: null, mountains: null, sky: null, meadow: null,
+  river: null, forest: null, lake: 0.55, ocean: null, mountains: null, sky: null, meadow: null,
 }
 
 function ToneMapping({ exposure }: { exposure: number | null }) {
@@ -855,41 +1131,36 @@ export default function CalmWorld3D({ world, paused, onFail, onReady }: {
   world: WorldId; paused: boolean; onFail: () => void; onReady: () => void
 }) {
   const t = useRef(0)
-  const [dpr, setDpr] = useState(1.5)
-  const [quality, setQuality] = useState(1)
   return (
     <WorldBoundary onFail={onFail}>
       <Canvas
         style={{ position: 'absolute', inset: 0 }}
-        dpr={[1, dpr]}
+        // Same detail on every screen, so the therapist and the client see the same place.
+        dpr={[1, 2]}
         frameloop={paused ? 'demand' : 'always'}
         camera={{ fov: FOV, near: 0.1, far: 12000, position: [0, CAMERA_HEIGHT[world], 0] }}
         gl={{ antialias: true, powerPreference: 'low-power' }}
         onCreated={({ gl }) => {
+          // The browser can take the GPU context away (memory pressure, other
+          // GPU work in the tab). CalmMind then rebuilds the canvas.
           gl.domElement.addEventListener('webglcontextlost', (e) => {
             e.preventDefault()
+            console.warn('[Calm Mind] 3D context lost, rebuilding')
             onFail()
           })
         }}
       >
-        {/* Lowers detail when frames drop; if it keeps struggling, back to flat. */}
-        <PerformanceMonitor
-          flipflops={3}
-          onFallback={onFail}
-          onDecline={() => { setDpr(1); setQuality(0) }}
-          onIncline={() => setDpr(1.5)}
-        />
         <Clock t={t} paused={paused} />
         <CameraRig height={CAMERA_HEIGHT[world]} t={t} />
         <Ready onReady={onReady} />
         <ToneMapping exposure={TONE[world]} />
-        {world === 'river' && <StreamWorld t={t} quality={quality} />}
-        {world === 'forest' && <StreamWorld t={t} quality={quality} forest />}
-        {world === 'mountains' && <MountainWorld t={t} quality={quality} />}
-        {world === 'lake' && <LakeWorld t={t} quality={quality} />}
+        {world === 'river' && <StreamWorld t={t} />}
+        {world === 'forest' && <StreamWorld t={t} forest />}
+        {world === 'mountains' && <MountainWorld t={t} />}
+        {world === 'lake' && <LakeWorld t={t} />}
         {world === 'ocean' && <OceanWorld t={t} />}
-        {world === 'sky' && <SkyWorld t={t} quality={quality} />}
-        {world === 'meadow' && <MeadowWorld t={t} quality={quality} />}
+        {world === 'sky' && <SkyWorld t={t} />}
+        {world === 'meadow' && <MeadowWorld t={t} />}
       </Canvas>
     </WorldBoundary>
   )
