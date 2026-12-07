@@ -48,7 +48,6 @@ const META: Record<string, { blurb: string; focus: string; minutes: string; appr
   '5-4-3-2-1-grounding': { blurb: 'Sensory grounding exercise for anxiety management.', focus: 'Grounding', minutes: '5–10', approaches: ['DBT'] },
   'emotional-charades': { blurb: 'Identify and express emotions through play.', focus: 'Emotional Literacy', minutes: '10–15' },
   'virtual-box-popping': { blurb: 'Pop boxes to release built-up tension safely.', focus: 'Tension Release', minutes: '5–10', approaches: ['DBT'] },
-  'worry-box': { blurb: 'Write worries down and set them aside in a box.', focus: 'Externalisation', minutes: '5–10', approaches: ['CBT'] },
   'drag-drop-sorting': { blurb: 'Sort objects by shape, colour and category.', focus: 'Cognitive Skills', minutes: '5–10' },
   'social-story-sequencing': { blurb: 'Put everyday social stories in the right order.', focus: 'Social Skills', minutes: '10–15' },
   'virtual-shop': { blurb: 'Practise everyday shopping and handling money.', focus: 'Life Skills', minutes: '10–15' },
