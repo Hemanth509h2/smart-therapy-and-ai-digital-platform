@@ -90,7 +90,7 @@ export const MODULE_CATEGORIES: ModuleCategory[] = [
     accent: '#4C3FBF',
     modules: [
       { id: 'emotion-wheel', name: 'Emotion Wheel', emoji: '🎡', desc: 'Emotion identification · granular awareness' },
-      { id: 'defusion-river', name: 'Defusion River', emoji: '🌊', desc: 'Cognitive defusion · thought observation' },
+      { id: 'calm-mind', name: 'Calm Mind', emoji: '🌊', desc: 'Cognitive defusion · thought observation' },
       { id: 'thought-challenger', name: 'Thought Challenger', emoji: '⚖️', desc: 'CBT · evidence-based thought restructuring' },
       { id: 'micro-quest-board', name: 'Micro Quest Board', emoji: '🗺️', desc: 'Behavioral activation · micro-goals' },
       { id: 'values-card-sort', name: 'Values Card Sort', emoji: '🃏', desc: 'ACT · values clarification & commitment' },

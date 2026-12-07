@@ -5,12 +5,14 @@ import { doc, onSnapshot, updateDoc } from 'firebase/firestore'
 import {
   Leaf as LeafIcon, MessageCircle, Eye, Sparkles, Waves, Cloud, Heart,
   Lightbulb, HelpCircle, Pause, Play, ArrowRight, Wind, RotateCcw, Volume2,
+  Sailboat, Balloon, VolumeX, type LucideIcon,
 } from 'lucide-react'
 import { db } from '@/lib/firestore'
 import { logModuleEvent } from '@/lib/sessionEvents'
 import { staadSpeak, type VoiceLanguage } from '@/lib/voice/staadVoice'
 import { useVoiceLanguage } from '@/lib/voice/useVoiceLanguage'
 import VoiceLanguageToggle from '@/components/modules/VoiceLanguageToggle'
+import { CalmAmbience, readSoundOn, saveSoundOn } from './calmMindSound'
 
 /* ---------------------------------------------------------------------------
    Art assets. The Background folder name is clean but the file name carries a
@@ -18,7 +20,7 @@ import VoiceLanguageToggle from '@/components/modules/VoiceLanguageToggle'
    encodeURI() would have left the (legal but fragile) raw space in place.
    Same helper shape as WorryVault, the first module redesigned this way.
 --------------------------------------------------------------------------- */
-const DR_SCENE = `/assets/modules/Background/${encodeURIComponent('Defusion river_.webp')}`
+const CM_SCENE = `/assets/modules/Background/${encodeURIComponent('Calm mind.webp')}`
 
 /* ---------------------------------------------------------------------------
    Palette — nature greens on white cards, dark ink on every pale surface.
@@ -41,7 +43,137 @@ const CARD_SHADOW = '0 6px 20px rgba(20,45,32,0.16)'
 
 const MAX_CHARS = 120
 
-interface DefusionRiverProps {
+/* ---------------------------------------------------------------------------
+   Places. The same three-step exercise runs in each; only the scenery, the
+   thing that carries the thought and the wording change. The therapist picks
+   one and it is synced (moduleState.drScene), so both screens show the same
+   place. Only the river has painted artwork; the others are drawn here.
+--------------------------------------------------------------------------- */
+type SceneId = 'river' | 'sky' | 'ocean' | 'meadow'
+type Carrier = 'leaf' | 'cloud' | 'boat' | 'balloon'
+
+interface Scene {
+  id: SceneId
+  label: string
+  emoji: string
+  carrier: Carrier
+  CarrierIcon: LucideIcon
+  /** Water scenes get ripple rings under the carrier. */
+  water: boolean
+  /** 'horizon': travels away from the viewer; 'up': rises out of the top. */
+  motion: 'horizon' | 'up'
+  /** Horizontal range a new thought is placed in (percent). */
+  lanes: [number, number]
+  background: React.CSSProperties
+  text: {
+    readStep: string          // instruction step 1
+    travel: string            // "Your thought will" line 2
+    watch: string             // the right-hand card
+    pause: string
+    resume: string
+    clientEmpty: string
+    tip: string
+  }
+  /** Spoken version of step 1, per voice language. */
+  voiceRead: Record<VoiceLanguage, string>
+}
+
+const SCENES: Scene[] = [
+  {
+    id: 'river', label: 'River', emoji: '🍃', carrier: 'leaf', CarrierIcon: LeafIcon,
+    water: true, motion: 'horizon', lanes: [38, 62],
+    background: {
+      /* Gradient underneath is the fallback if the scene image is slow or missing. */
+      backgroundColor: '#cfeaf7',
+      backgroundImage: `url("${CM_SCENE}"), linear-gradient(180deg, #d8f0fb 0%, #a9dcf2 48%, #6fc0e6 100%)`,
+      backgroundSize: 'cover, cover',
+      backgroundPosition: 'center center, center center',
+      backgroundRepeat: 'no-repeat, no-repeat',
+    },
+    text: {
+      readStep: 'Read the thought on the leaf',
+      travel: 'Float down the river',
+      watch: 'Let your thought float down the river. You don\u2019t have to hold on to it.',
+      pause: 'Pause River', resume: 'Resume River',
+      clientEmpty: 'Watching the river…',
+      tip: 'Pause the river any time you want to sit with one leaf.',
+    },
+    voiceRead: {
+      'en-IN': 'Read the thought on the leaf.',
+      'hi-IN': 'पत्ते पर लिखे विचार को पढ़ो।',
+      'te-IN': 'ఆకుపై ఉన్న ఆలోచనను చదవండి.',
+    },
+  },
+  {
+    id: 'sky', label: 'Sky', emoji: '☁️', carrier: 'cloud', CarrierIcon: Cloud,
+    water: false, motion: 'horizon', lanes: [28, 72],
+    background: {
+      backgroundColor: '#bfe3fb',
+      backgroundImage: 'linear-gradient(180deg, #7cc4f2 0%, #a9d9f7 45%, #dff1fc 78%, #fff6e3 100%)',
+    },
+    text: {
+      readStep: 'Read the thought on the cloud',
+      travel: 'Drift across the sky',
+      watch: 'Let your thought drift away with the clouds. You don\u2019t have to hold on to it.',
+      pause: 'Pause Clouds', resume: 'Resume Clouds',
+      clientEmpty: 'Watching the clouds…',
+      tip: 'Pause the clouds any time you want to sit with one thought.',
+    },
+    voiceRead: {
+      'en-IN': 'Read the thought on the cloud.',
+      'hi-IN': 'बादल पर लिखे विचार को पढ़ो।',
+      'te-IN': 'మేఘంపై ఉన్న ఆలోచనను చదవండి.',
+    },
+  },
+  {
+    id: 'ocean', label: 'Ocean', emoji: '⛵', carrier: 'boat', CarrierIcon: Sailboat,
+    water: true, motion: 'horizon', lanes: [28, 72],
+    background: {
+      backgroundColor: '#5fb3dc',
+      backgroundImage: [
+        'linear-gradient(180deg, #9fd6f5 0%, #cdeaf9 40%, rgba(0,0,0,0) 44%)',
+        'linear-gradient(180deg, #2f8fc4 44%, #3fa5d6 70%, #6cc3e6 100%)',
+      ].join(', '),
+    },
+    text: {
+      readStep: 'Read the thought on the boat',
+      travel: 'Sail out to sea',
+      watch: 'Let your thought sail away toward the horizon. You don\u2019t have to hold on to it.',
+      pause: 'Pause Sea', resume: 'Resume Sea',
+      clientEmpty: 'Watching the sea…',
+      tip: 'Pause the sea any time you want to sit with one boat.',
+    },
+    voiceRead: {
+      'en-IN': 'Read the thought on the boat.',
+      'hi-IN': 'नाव पर लिखे विचार को पढ़ो।',
+      'te-IN': 'పడవపై ఉన్న ఆలోచనను చదవండి.',
+    },
+  },
+  {
+    id: 'meadow', label: 'Meadow', emoji: '🎈', carrier: 'balloon', CarrierIcon: Balloon,
+    water: false, motion: 'up', lanes: [26, 74],
+    background: {
+      backgroundColor: '#cdeefc',
+      backgroundImage: 'linear-gradient(180deg, #8fd0f5 0%, #c7e9fb 55%, #eaf7fd 70%)',
+    },
+    text: {
+      readStep: 'Read the thought on the balloon',
+      travel: 'Rise up into the sky',
+      watch: 'Let your thought float up and away. You don\u2019t have to hold on to it.',
+      pause: 'Pause Balloons', resume: 'Resume Balloons',
+      clientEmpty: 'Watching the balloons…',
+      tip: 'Pause the balloons any time you want to sit with one thought.',
+    },
+    voiceRead: {
+      'en-IN': 'Read the thought on the balloon.',
+      'hi-IN': 'गुब्बारे पर लिखे विचार को पढ़ो।',
+      'te-IN': 'బెలూన్‌పై ఉన్న ఆలోచనను చదవండి.',
+    },
+  },
+]
+const sceneOf = (id: unknown): Scene => SCENES.find(sc => sc.id === id) ?? SCENES[0]
+
+interface CalmMindProps {
   sessionId: string
   role: 'therapist' | 'client'
   isLocked: boolean
@@ -107,7 +239,7 @@ const STEP_ICONS = [
 ]
 
 // isLocked is accepted for registry parity; the client has nothing to operate here.
-export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
+export default function CalmMind({ sessionId, role }: CalmMindProps) {
   const isT = role === 'therapist'
 
   const [thought, setThought] = useState('')
@@ -115,6 +247,24 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
   const [paused, setPaused] = useState(false)
   const [step, setStep] = useState(0)
   const [input, setInput] = useState('')
+  const [sceneId, setSceneId] = useState<SceneId>('river')
+  const scene = sceneOf(sceneId)
+
+  /* Background sound for the current place. Local to each browser (each
+     person can switch it off); see calmMindSound.ts. */
+  const [soundOn, setSoundOn] = useState(() => (typeof window === 'undefined' ? true : readSoundOn()))
+  const ambienceRef = useRef<CalmAmbience | null>(null)
+  useEffect(() => {
+    const amb = new CalmAmbience()
+    ambienceRef.current = amb
+    return () => {
+      amb.dispose()
+      ambienceRef.current = null
+    }
+  }, [])
+  useEffect(() => { ambienceRef.current?.play(scene.id) }, [scene.id])
+  useEffect(() => { ambienceRef.current?.setOn(soundOn) }, [soundOn])
+  const toggleSound = () => setSoundOn(on => { saveSoundOn(!on); return !on })
 
   /* Local-only, never synced: the mockup's "Help & Tips" popover. */
   const [showTips, setShowTips] = useState(false)
@@ -138,6 +288,7 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
       if (Array.isArray(s.drLeaves)) setLeaves(s.drLeaves)
       if (typeof s.drPaused === 'boolean') setPaused(s.drPaused)
       if (typeof s.drStep === 'number') setStep(s.drStep)
+      if (typeof s.drScene === 'string') setSceneId(sceneOf(s.drScene).id)
       setLoaded(true)
     })
     return () => unsub()
@@ -151,18 +302,20 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
       id: `dr${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       text: t, posX: 0, posY: 20 + Math.random() * 50,
       floating: false,
-      // Lanes stay near the middle third: the river narrows toward the horizon,
-      // so a leaf starting at the edge would drift outside the water.
-      lane: 38 + Math.random() * 24,
+      // The river narrows toward the horizon, so its lanes stay near the
+      // middle third; the open places use more of the width.
+      lane: scene.lanes[0] + Math.random() * (scene.lanes[1] - scene.lanes[0]),
     }
     write({ 'moduleState.drThought': t, 'moduleState.drLeaves': [...leaves, leaf] })
     logModuleEvent(sessionId, {
-      module: 'defusion-river',
+      module: 'calm-mind',
       type: 'thought_defused',
-      detail: `Practiced defusing the thought: "${t}"`,
+      detail: `Practiced defusing the thought: "${t}" (${scene.label})`,
     })
     if (!txt) setInput('')
-  }, [isT, input, leaves, write, sessionId])
+  }, [isT, input, leaves, write, sessionId, scene])
+
+  const chooseScene = useCallback((id: SceneId) => { if (isT) write({ 'moduleState.drScene': id }) }, [isT, write])
 
   const releaseAll = useCallback(() => { if (isT) write({ 'moduleState.drLeaves': [] }) }, [isT, write])
   const togglePause = useCallback(() => { if (isT) write({ 'moduleState.drPaused': !paused }) }, [isT, paused, write])
@@ -182,7 +335,7 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
      the prompt in the session's voice language. */
   const speakStep = useCallback((n: number, text = thought) => {
     const lang = voiceLangRef.current
-    const line = VOICE_LINES[lang].steps[n] ?? ''
+    const line = n === 0 ? scene.voiceRead[lang] : VOICE_LINES[lang].steps[n] ?? ''
     staadSpeak({ text: line, language: lang, type: 'instruction' })
     // Steps 1 and 2 are about the thought itself, so it's read after the prompt
     // as its own line (queued behind it). The thought is typed by the therapist
@@ -190,7 +343,7 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
     // staadVoice gives it the voice for its own script instead of having the
     // Hindi/Telugu voice mispronounce it as part of one mixed sentence.
     if (n <= 1 && text) staadSpeak({ text, language: lang, type: 'instruction' })
-  }, [thought])
+  }, [thought, scene])
 
   const spokenStepRef = useRef<number | null>(null)
   useEffect(() => {
@@ -237,35 +390,42 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
            as it goes — it used to slide flat across the screen from left to
            right, which read as a conveyor belt rather than a current.
            --lane / --dur are set per leaf. */
-        @keyframes dr-flow {
-          0%   { top: 92%; transform: translate(-50%,-50%) scale(1);    opacity: 0 }
-          9%   { top: 87%; transform: translate(-50%,-50%) scale(0.95); opacity: 1 }
+        @keyframes cm-flow {
+          0%   { top: 74%; transform: translate(-50%,-50%) scale(1);    opacity: 1 }
+          12%  { top: 70%; transform: translate(-50%,-50%) scale(0.9);  opacity: 1 }
           78%  { opacity: 1 }
           100% { top: 46%; transform: translate(-50%,-50%) scale(0.24); opacity: 0 }
         }
-        @keyframes dr-bob { 0%,100%{transform:translateY(0) rotate(-2deg)} 50%{transform:translateY(-6px) rotate(2deg)} }
-        @keyframes dr-ripple { 0%,100%{opacity:0.3} 50%{opacity:0.6} }
-        @keyframes dr-breathe { 0%,100%{transform:scale(1);opacity:0.5} 50%{transform:scale(1.25);opacity:0.9} }
+        /* Balloons rise straight up and out of the top of the frame. */
+        @keyframes cm-rise {
+          0%   { top: 74%; transform: translate(-50%,-50%) scale(1);   opacity: 1 }
+          80%  { opacity: 1 }
+          100% { top: -12%; transform: translate(-50%,-50%) scale(0.55); opacity: 0 }
+        }
+        @keyframes cm-sway { from { transform: translateX(-24px) } to { transform: translateX(24px) } }
+        @keyframes cm-bob { 0%,100%{transform:translateY(0) rotate(-2deg)} 50%{transform:translateY(-6px) rotate(2deg)} }
+        @keyframes cm-ripple { 0%,100%{opacity:0.3} 50%{opacity:0.6} }
+        @keyframes cm-breathe { 0%,100%{transform:scale(1);opacity:0.5} 50%{transform:scale(1.25);opacity:0.9} }
         /* Flowing water. The current runs away from the viewer, so the streaks
            scroll UP the frame (the same way the leaves travel) while the
            surface ripples drift sideways. */
-        @keyframes dr-current { from { background-position: 0 0, 0 0 } to { background-position: 0 -120px, 0 -60px } }
-        @keyframes dr-drift { from { transform: translateX(0) } to { transform: translateX(-50%) } }
-        @keyframes dr-drift-r { from { transform: translateX(-50%) } to { transform: translateX(0) } }
-        @keyframes dr-glint { 0%,100%{opacity:0;transform:scale(0.6)} 50%{opacity:0.9;transform:scale(1)} }
-        @keyframes dr-twinkle { 0%,100%{opacity:0.25;transform:scale(0.8)} 50%{opacity:1;transform:scale(1.15)} }
-        .dr-input::placeholder { color: #93a29a; }
-        .dr-input:focus { border-color: ${GREEN}; box-shadow: 0 0 0 3px rgba(31,122,68,0.14); }
-        .dr-cta:not(:disabled):hover { background: #1a6b3b; }
-        .dr-ghost:hover { border-color: ${GREEN}; color: ${GREEN}; }
-        .dr-link:hover { color: ${GREEN}; text-decoration: underline; }
+        @keyframes cm-current { from { background-position: 0 0, 0 0 } to { background-position: 0 -120px, 0 -60px } }
+        @keyframes cm-drift { from { transform: translateX(0) } to { transform: translateX(-50%) } }
+        @keyframes cm-drift-r { from { transform: translateX(-50%) } to { transform: translateX(0) } }
+        @keyframes cm-glint { 0%,100%{opacity:0;transform:scale(0.6)} 50%{opacity:0.9;transform:scale(1)} }
+        @keyframes cm-twinkle { 0%,100%{opacity:0.25;transform:scale(0.8)} 50%{opacity:1;transform:scale(1.15)} }
+        .cm-input::placeholder { color: #93a29a; }
+        .cm-input:focus { border-color: ${GREEN}; box-shadow: 0 0 0 3px rgba(31,122,68,0.14); }
+        .cm-cta:not(:disabled):hover { background: #1a6b3b; }
+        .cm-ghost:hover { border-color: ${GREEN}; color: ${GREEN}; }
+        .cm-link:hover { color: ${GREEN}; text-decoration: underline; }
       `}</style>
 
       {/* ---- Three-step instruction list ----
-          No hero title: ModuleStage already prints "Defusion River" and the
+          No hero title: ModuleStage already prints "Calm Mind" and the
           category line directly above this body. */}
       <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
-        {STEPS.map((s, i) => {
+        {[scene.text.readStep, STEPS[1], STEPS[2]].map((s, i) => {
           const active = step === i
           const { Icon, tint } = STEP_ICONS[i]
           return (
@@ -309,21 +469,17 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
         flex: 1, minHeight: 0, position: 'relative',
         borderRadius: 20, overflow: 'hidden',
         border: `1px solid ${BORDER}`,
-        /* Gradient underneath is the fallback if the scene PNG is slow or
-           missing — the copy stays dark-on-pale either way. */
-        backgroundColor: '#cfeaf7',
-        backgroundImage: `url("${DR_SCENE}"), linear-gradient(180deg, #d8f0fb 0%, #a9dcf2 48%, #6fc0e6 100%)`,
-        backgroundSize: 'cover, cover',
-        backgroundPosition: 'center center, center center',
-        backgroundRepeat: 'no-repeat, no-repeat',
+        ...scene.background,
       }}>
 
         {/* ===== Water layer: ripples, drifting leaves, sparkles. Sits behind
             every card so a leaf can float the full width of the scene. ===== */}
         <div aria-hidden style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none', overflow: 'hidden' }}>
+          <SceneBackdrop scene={scene.id} paused={paused} />
+
           {/* Moving water: a receding band of streaks flowing toward the
               horizon, trapezoid-clipped to the river's narrowing banks. */}
-          <div style={{
+          {scene.id === 'river' && <div style={{
             position: 'absolute', left: 0, right: 0, top: '44%', bottom: 0,
             clipPath: 'polygon(36% 0, 64% 0, 100% 100%, 0 100%)',
             WebkitMaskImage: 'linear-gradient(180deg, transparent 0%, #000 30%)',
@@ -332,33 +488,33 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
               'repeating-linear-gradient(180deg, rgba(255,255,255,0) 0 26px, rgba(255,255,255,0.22) 26px 29px, rgba(255,255,255,0) 29px 40px)',
               'repeating-linear-gradient(172deg, rgba(120,200,240,0) 0 14px, rgba(255,255,255,0.12) 14px 16px)',
             ].join(', '),
-            animation: 'dr-current 4s linear infinite',
+            animation: 'cm-current 4s linear infinite',
             animationPlayState: paused ? 'paused' : 'running',
-          }} />
+          }} />}
 
           {/* ripple lines across the water band, drifting with the surface */}
-          {[58, 68, 78, 88].map((top, i) => (
+          {scene.water && [58, 68, 78, 88].map((top, i) => (
             <div key={i} style={{
               position: 'absolute', top: `${top}%`, left: 0, width: '200%', height: 20,
-              animation: `${i % 2 ? 'dr-drift-r' : 'dr-drift'} ${14 + i * 4}s linear infinite`,
+              animation: `${i % 2 ? 'cm-drift-r' : 'cm-drift'} ${14 + i * 4}s linear infinite`,
               animationPlayState: paused ? 'paused' : 'running',
             }}>
               <svg width="100%" height="20" preserveAspectRatio="none" viewBox="0 0 1600 20"
-                style={{ display: 'block', animation: `dr-ripple ${3 + i}s ease-in-out infinite` }}>
+                style={{ display: 'block', animation: `cm-ripple ${3 + i}s ease-in-out infinite` }}>
                 <path d="M0,10 Q50,3 100,10 T200,10 T300,10 T400,10 T500,10 T600,10 T700,10 T800,10 T900,10 T1000,10 T1100,10 T1200,10 T1300,10 T1400,10 T1500,10 T1600,10" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth="1.6" />
               </svg>
             </div>
           ))}
 
           {/* sun glints catching the current */}
-          {[
+          {scene.water && [
             { l: 30, t: 72, d: '0s' }, { l: 62, t: 64, d: '1.3s' }, { l: 46, t: 84, d: '2.1s' },
             { l: 72, t: 90, d: '0.6s' }, { l: 22, t: 92, d: '1.8s' }, { l: 54, t: 56, d: '2.7s' },
           ].map((g, k) => (
             <span key={k} style={{
               position: 'absolute', left: `${g.l}%`, top: `${g.t}%`, width: 16, height: 3, borderRadius: 2,
               background: 'rgba(255,255,255,0.85)', boxShadow: '0 0 6px rgba(255,255,255,0.8)',
-              animation: 'dr-glint 3.2s ease-in-out infinite', animationDelay: g.d,
+              animation: 'cm-glint 3.2s ease-in-out infinite', animationDelay: g.d,
               animationPlayState: paused ? 'paused' : 'running',
             }} />
           ))}
@@ -380,9 +536,9 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
                 key={leaf.id}
                 style={leaf.floating
                   ? {
-                      position: 'absolute', left: `${lane}%`, top: '92%',
+                      position: 'absolute', left: `${lane}%`, top: '74%',
                       transform: 'translate(-50%,-50%)',
-                      animation: `dr-flow ${dur}s linear forwards`,
+                      animation: `${scene.motion === 'up' ? 'cm-rise' : 'cm-flow'} ${dur}s linear forwards`,
                       animationDelay: `${idx * 0.4}s`,
                       // Pausing must FREEZE the leaf where it is. This used to be
                       // `animation: none`, which tore the animation off the
@@ -392,50 +548,36 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
                       animationPlayState: paused ? 'paused' : 'running',
                     }
                   : {
-                      // Placed but not yet released: waiting at the near bank.
-                      position: 'absolute', left: `${lane}%`, top: '86%',
+                      // Placed but not yet released: waiting at the near bank,
+                      // high enough that the controls along the bottom never
+                      // cover the thought. Release starts from the same spot.
+                      position: 'absolute', left: `${lane}%`, top: '74%',
                       transform: 'translate(-50%,-50%)',
                     }}
               >
                 <div style={{
-                  animation: 'dr-bob 3s ease-in-out infinite',
+                  animation: 'cm-bob 3s ease-in-out infinite',
                   animationPlayState: paused ? 'paused' : 'running',
                   position: 'relative', width: w, height: h,
                 }}>
-                  {/* ripple rings the leaf sits inside */}
-                  <svg width={w * 1.3} height={h * 0.9} viewBox="0 0 190 62" style={{ position: 'absolute', left: w * -0.15, top: h * 0.56, opacity: 0.7 }}>
-                    <ellipse cx="95" cy="31" rx="88" ry="24" fill="none" stroke="rgba(255,255,255,0.55)" strokeWidth="1.6" />
-                    <ellipse cx="95" cy="31" rx="66" ry="17" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth="1.4" />
-                    <ellipse cx="95" cy="31" rx="44" ry="11" fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="1.2" />
-                  </svg>
+                  {/* ripple rings the carrier sits inside (water places only) */}
+                  {scene.water && (
+                    <svg width={w * 1.3} height={h * 0.9} viewBox="0 0 190 62" style={{ position: 'absolute', left: w * -0.15, top: h * 0.56, opacity: 0.7 }}>
+                      <ellipse cx="95" cy="31" rx="88" ry="24" fill="none" stroke="rgba(255,255,255,0.55)" strokeWidth="1.6" />
+                      <ellipse cx="95" cy="31" rx="66" ry="17" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth="1.4" />
+                      <ellipse cx="95" cy="31" rx="44" ry="11" fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="1.2" />
+                    </svg>
+                  )}
 
-                  {/* Leaf drawn to the delivered art's silhouette and palette:
-                      a broad blade with a pale rib and veins. */}
-                  <svg width={w} height={h} viewBox="0 0 185 120" style={{ position: 'absolute', inset: 0, filter: 'drop-shadow(0 6px 12px rgba(20,60,40,0.30))' }}>
-                    <defs>
-                      <linearGradient id={`dr-lg-${leaf.id}`} x1="0.1" y1="0" x2="0.75" y2="1">
-                        <stop offset="0%" stopColor="#A8D95F" />
-                        <stop offset="55%" stopColor="#7BC24E" />
-                        <stop offset="100%" stopColor="#4E9B3F" />
-                      </linearGradient>
-                    </defs>
-                    <path
-                      d="M12,74 C18,34 60,8 108,8 C146,8 172,26 178,50 C170,88 128,112 82,112 C46,112 18,98 12,74 Z"
-                      fill={`url(#dr-lg-${leaf.id})`} stroke="#37793A" strokeWidth="2.2"
-                    />
-                    <path d="M16,76 C60,66 128,40 176,50" stroke="rgba(255,255,255,0.62)" strokeWidth="2.6" fill="none" strokeLinecap="round" />
-                    <g stroke="rgba(255,255,255,0.34)" strokeWidth="1.7" fill="none" strokeLinecap="round">
-                      <path d="M52,71 C62,54 74,40 86,30" /><path d="M84,63 C94,48 108,34 120,26" />
-                      <path d="M116,55 C126,44 140,34 152,30" /><path d="M60,84 C74,78 92,68 104,58" />
-                      <path d="M96,92 C112,84 130,72 144,62" />
-                    </g>
-                  </svg>
+                  <CarrierArt carrier={scene.carrier} uid={leaf.id} w={w} h={h} />
 
                   {/* The thought itself. Dark ink with a light halo: the blade is
                       a bright yellow-green, so white type would disappear on it. */}
                   <div style={{
-                    position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: focus ? 22 : 17, fontWeight: 800, color: '#173D1C', textAlign: 'center',
+                    position: 'absolute', left: 0, right: 0,
+                    top: `${CARRIER_TEXT[scene.carrier].top}%`, bottom: `${CARRIER_TEXT[scene.carrier].bottom}%`,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontSize: focus ? 22 : 17, fontWeight: 800, color: CARRIER_TEXT[scene.carrier].color, textAlign: 'center',
                     padding: `0 ${Math.round(w * 0.17)}px`, lineHeight: 1.2,
                     textShadow: '0 1px 0 rgba(255,255,255,0.65), 0 0 10px rgba(255,255,255,0.5)',
                     wordBreak: 'break-word',
@@ -453,7 +595,7 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
                     <div key={k} style={{
                       position: 'absolute', left: sp.left, top: sp.top, width: sp.s, height: sp.s,
                       background: '#FFD766', borderRadius: 2,
-                      transform: 'rotate(45deg)', animation: `dr-twinkle 2.4s ease-in-out infinite`,
+                      transform: 'rotate(45deg)', animation: `cm-twinkle 2.4s ease-in-out infinite`,
                       animationDelay: sp.d, boxShadow: '0 0 6px rgba(255,215,102,0.9)',
                       animationPlayState: paused ? 'paused' : 'running',
                     }} />
@@ -495,7 +637,7 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
                 background: `radial-gradient(circle at 50% 40%, #ffffff 0%, ${MINT} 100%)`,
                 border: `1px solid ${MINT_LINE}`, boxShadow: '0 3px 10px rgba(20,45,32,0.14)',
               }}>
-                <LeafIcon size={21} color={GREEN} strokeWidth={2.1} />
+                <scene.CarrierIcon size={21} color={GREEN} strokeWidth={2.1} />
               </div>
 
               {/* Scroll container: keeps the card's own box unclipped. */}
@@ -513,7 +655,7 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
                 <>
                   <div style={{ position: 'relative' }}>
                     <textarea
-                      className="dr-input"
+                      className="cm-input"
                       value={input}
                       onChange={e => setInput(e.target.value.slice(0, MAX_CHARS))}
                       onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); placeLeaf() } }}
@@ -536,7 +678,7 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
                   </div>
 
                   <button
-                    className="dr-cta"
+                    className="cm-cta"
                     onClick={() => placeLeaf()}
                     disabled={!canSubmit}
                     style={{
@@ -551,14 +693,14 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
                       transition: 'background .15s, opacity .15s',
                     }}
                   >
-                    <LeafIcon size={17} color="#ffffff" strokeWidth={2.2} />
-                    Place on Leaf
+                    <scene.CarrierIcon size={17} color="#ffffff" strokeWidth={2.2} />
+                    Place on {capitalize(scene.carrier)}
                   </button>
 
                   {/* Keeps the original "duplicate thought" action reachable. */}
                   {!!thought && (
                     <button
-                      className="dr-link"
+                      className="cm-link"
                       onClick={() => placeLeaf(thought)}
                       style={{
                         width: '100%', marginTop: 7, padding: 0, border: 'none', background: 'none',
@@ -597,8 +739,8 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
                 Your thought will
               </div>
               {[
-                { Icon: LeafIcon, tint: '#2F8F4E', text: 'Be placed on a leaf' },
-                { Icon: Waves, tint: '#2F8F4E', text: 'Float down the river' },
+                { Icon: scene.CarrierIcon, tint: '#2F8F4E', text: `Be placed on a ${scene.carrier}` },
+                { Icon: Waves, tint: '#2F8F4E', text: scene.text.travel },
                 { Icon: Cloud, tint: '#6b7a72', text: 'Drift away and fade' },
               ].map(({ Icon, tint, text }) => (
                 <div key={text} style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 7 }}>
@@ -624,12 +766,12 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
               background: '#ffffff', border: `1px solid ${BORDER}`, borderRadius: 16,
               padding: '14px 14px 15px', boxShadow: CARD_SHADOW, textAlign: 'center',
             }}>
-              <LeafIcon size={18} color={GREEN} strokeWidth={2.1} />
+              <scene.CarrierIcon size={18} color={GREEN} strokeWidth={2.1} />
               <div style={{ fontSize: 17, fontWeight: 800, color: HEAD, margin: '4px 0 8px', lineHeight: 1.25 }}>
                 Watch it float…
               </div>
               <div style={{ fontSize: 16.5, lineHeight: 1.5, color: INK }}>
-                Let your thought float down the river. You don&apos;t have to hold on to it.
+                {scene.text.watch}
               </div>
             </div>
           </div>
@@ -651,8 +793,9 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
                 <div style={{ fontSize: 16.5, fontWeight: 800, color: HEAD, marginBottom: 7 }}>Help &amp; Tips</div>
                 {[
                   'Say the thought out loud, slowly: “I am having the thought that…”',
-                  'Notice the thought as an object on the water, not as a fact.',
-                  'Pause the river any time you want to sit with one leaf.',
+                  `Notice the thought as something on the ${scene.carrier}, not as a fact.`,
+                  scene.text.tip,
+                  'Change the place any time from the picker at the top right.',
                   'Release when you are ready — nothing is lost by letting go.',
                 ].map(t => (
                   <div key={t} style={{ display: 'flex', gap: 8, marginBottom: 6 }}>
@@ -665,14 +808,14 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
 
             {/* LEFT group */}
             <div style={{ flex: 1, minWidth: 0, display: 'flex', gap: 8 }}>
-              <button className="dr-ghost" onClick={() => setShowTips(v => !v)} style={{ ...btnStyle, background: showTips ? MINT : '#ffffff' }}>
+              <button className="cm-ghost" onClick={() => setShowTips(v => !v)} style={{ ...btnStyle, background: showTips ? MINT : '#ffffff' }}>
                 <HelpCircle size={15} strokeWidth={2.1} />
                 Help &amp; Tips
               </button>
               {isT && (
-                <button className="dr-ghost" onClick={togglePause} style={btnStyle}>
+                <button className="cm-ghost" onClick={togglePause} style={btnStyle}>
                   {paused ? <Play size={15} strokeWidth={2.2} /> : <Pause size={15} strokeWidth={2.2} />}
-                  {paused ? 'Resume River' : 'Pause River'}
+                  {paused ? scene.text.resume : scene.text.pause}
                 </button>
               )}
               {/* The shared toggle is styled for a dark surface, so it gets a
@@ -725,12 +868,12 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
             <div style={{ flex: 1, minWidth: 0, display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               {isT && (
                 <>
-                  <button className="dr-ghost" onClick={releaseAll} style={btnStyle}>
+                  <button className="cm-ghost" onClick={releaseAll} style={btnStyle}>
                     <Wind size={15} strokeWidth={2.1} />
                     Release
                   </button>
                   <button
-                    className="dr-cta"
+                    className="cm-cta"
                     onClick={advance}
                     style={{
                       ...btnStyle, border: 'none', background: GREEN, color: '#ffffff',
@@ -747,6 +890,50 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
           )}
         </div>
 
+        {/* Place picker — therapist only; the client's screen follows. */}
+        {isT && (
+          <div role="radiogroup" aria-label="Choose a place" style={{
+            position: 'absolute', top: 12, right: 12, zIndex: 2,
+            display: 'flex', gap: 4, padding: 4, borderRadius: 999,
+            background: 'rgba(255,255,255,0.94)', border: `1px solid ${BORDER}`, boxShadow: CARD_SHADOW,
+          }}>
+            {SCENES.map(sc => {
+              const active = sc.id === scene.id
+              return (
+                <button
+                  key={sc.id}
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => chooseScene(sc.id)}
+                  title={`Move to the ${sc.label.toLowerCase()}`}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 5,
+                    padding: '6px 12px', borderRadius: 999,
+                    border: `1.5px solid ${active ? GREEN : 'transparent'}`,
+                    background: active ? MINT : 'transparent',
+                    color: active ? HEAD : INK_SOFT, fontSize: 15, fontWeight: active ? 700 : 600,
+                    fontFamily: '"DM Sans", sans-serif', cursor: 'pointer', whiteSpace: 'nowrap',
+                  }}
+                >
+                  <span aria-hidden>{sc.emoji}</span>
+                  {sc.label}
+                </button>
+              )
+            })}
+            <span aria-hidden style={{ width: 1, margin: '4px 2px', background: BORDER }} />
+            <SoundButton on={soundOn} onToggle={toggleSound} />
+          </div>
+        )}
+        {/* The client has no picker, but can still switch the sound off. */}
+        {!isT && (
+          <div style={{
+            position: 'absolute', top: 12, right: 12, zIndex: 2, padding: 4, borderRadius: 999,
+            background: 'rgba(255,255,255,0.94)', border: `1px solid ${BORDER}`, boxShadow: CARD_SHADOW,
+          }}>
+            <SoundButton on={soundOn} onToggle={toggleSound} />
+          </div>
+        )}
+
         {/* Empty state — dark copy inside a near-opaque pill, never bare text
             over the artwork. */}
         {leaves.length === 0 && (
@@ -756,7 +943,7 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
             background: 'rgba(255,255,255,0.92)', border: `1px solid ${BORDER}`,
             boxShadow: CARD_SHADOW, fontSize: 16.5, fontWeight: 600, color: MUTED, whiteSpace: 'nowrap',
           }}>
-            {isT ? 'Place a thought on a leaf' : 'Watching the river…'}
+            {isT ? `Place a thought on a ${scene.carrier}` : scene.text.clientEmpty}
           </div>
         )}
       </div>
@@ -770,4 +957,203 @@ const btnStyle: React.CSSProperties = {
   background: '#ffffff', color: '#244a35', fontSize: 16.5, fontWeight: 600,
   cursor: 'pointer', whiteSpace: 'nowrap', fontFamily: '"DM Sans", sans-serif',
   boxShadow: CARD_SHADOW, transition: 'border-color .15s, color .15s, background .15s',
+}
+
+function SoundButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  return (
+    <button
+      onClick={onToggle}
+      aria-pressed={on}
+      aria-label={on ? 'Turn background sound off' : 'Turn background sound on'}
+      title={on ? 'Background sound on' : 'Background sound off'}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 5,
+        padding: '6px 11px', borderRadius: 999, border: '1.5px solid transparent',
+        background: on ? MINT : 'transparent', color: on ? HEAD : MUTED,
+        fontSize: 15, fontWeight: 600, fontFamily: '"DM Sans", sans-serif', cursor: 'pointer', whiteSpace: 'nowrap',
+      }}
+    >
+      {on ? <Volume2 size={15} strokeWidth={2.2} /> : <VolumeX size={15} strokeWidth={2.2} />}
+      Sound
+    </button>
+  )
+}
+
+const capitalize = (w: string) => w.charAt(0).toUpperCase() + w.slice(1)
+
+/* Where the thought's text sits on each carrier (percent of its box), and its
+   colour: always dark ink, since every carrier is drawn light or mid-tone. */
+const CARRIER_TEXT: Record<Carrier, { top: number; bottom: number; color: string }> = {
+  leaf: { top: 0, bottom: 0, color: '#173D1C' },
+  cloud: { top: 24, bottom: 10, color: '#1E3A57' },
+  boat: { top: 7, bottom: 50, color: '#1E3A57' },
+  balloon: { top: 6, bottom: 24, color: '#4A1410' },
+}
+
+/** The thing that carries a thought, drawn in a 185x120 box. */
+function CarrierArt({ carrier, uid, w, h }: { carrier: Carrier; uid: string; w: number; h: number }) {
+  const gid = `cm-g-${uid}`
+  const svg = (children: React.ReactNode, shadow: string) => (
+    <svg width={w} height={h} viewBox="0 0 185 120" style={{ position: 'absolute', inset: 0, overflow: 'visible', filter: `drop-shadow(${shadow})` }}>
+      {children}
+    </svg>
+  )
+  if (carrier === 'cloud') {
+    return svg(<>
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="100%" stopColor="#DCE9F5" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M38,106 C12,106 4,80 24,70 C14,48 36,28 60,38 C66,14 104,4 124,26 C142,12 172,26 168,54 C188,60 186,98 160,106 Z"
+        fill={`url(#${gid})`} stroke="rgba(110,140,175,0.55)" strokeWidth="2"
+      />
+      <path d="M40,96 C70,100 120,100 156,96" stroke="rgba(150,175,205,0.45)" strokeWidth="2" fill="none" strokeLinecap="round" />
+    </>, '0 8px 14px rgba(40,80,120,0.22)')
+  }
+  if (carrier === 'boat') {
+    return svg(<>
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#F6D9A8" />
+          <stop offset="100%" stopColor="#D9A35E" />
+        </linearGradient>
+      </defs>
+      {/* mast, a broad square sail the thought is written on, and a pennant */}
+      <line x1="92" y1="0" x2="92" y2="62" stroke="#7A5530" strokeWidth="3" strokeLinecap="round" />
+      <path
+        d="M28,8 C70,2 114,2 156,8 C162,26 162,44 156,62 C114,57 70,57 28,62 C22,44 22,26 28,8 Z"
+        fill="#FFFDF7" stroke="#9FB3C4" strokeWidth="1.8" strokeLinejoin="round"
+      />
+      <path d="M92,-6 L108,-2 L92,2 Z" fill="#E8646E" />
+      {/* hull */}
+      <path
+        d="M10,60 L175,60 C170,86 152,106 128,110 L58,110 C34,106 16,86 10,60 Z"
+        fill={`url(#${gid})`} stroke="#9A6B2F" strokeWidth="2.2" strokeLinejoin="round"
+      />
+      <path d="M16,68 L169,68" stroke="rgba(255,255,255,0.55)" strokeWidth="2.4" strokeLinecap="round" />
+    </>, '0 6px 10px rgba(20,50,80,0.28)')
+  }
+  if (carrier === 'balloon') {
+    return svg(<>
+      <defs>
+        <radialGradient id={gid} cx="0.38" cy="0.32" r="0.75">
+          <stop offset="0%" stopColor="#FFD3C8" />
+          <stop offset="60%" stopColor="#F79A86" />
+          <stop offset="100%" stopColor="#E0614D" />
+        </radialGradient>
+      </defs>
+      <ellipse cx="92" cy="50" rx="78" ry="47" fill={`url(#${gid})`} stroke="#C24E3D" strokeWidth="2" />
+      <ellipse cx="58" cy="28" rx="16" ry="8" fill="rgba(255,255,255,0.45)" transform="rotate(-20 58 28)" />
+      <path d="M86,96 L98,96 L92,103 Z" fill="#C24E3D" />
+      <path d="M92,103 C84,110 100,114 90,122 C84,128 96,132 92,140" stroke="#8A5A50" strokeWidth="1.6" fill="none" />
+    </>, '0 8px 12px rgba(120,40,30,0.25)')
+  }
+  // leaf: drawn to the delivered art's silhouette and palette, a broad blade with a pale rib and veins
+  return svg(<>
+    <defs>
+      <linearGradient id={gid} x1="0.1" y1="0" x2="0.75" y2="1">
+        <stop offset="0%" stopColor="#A8D95F" />
+        <stop offset="55%" stopColor="#7BC24E" />
+        <stop offset="100%" stopColor="#4E9B3F" />
+      </linearGradient>
+    </defs>
+    <path
+      d="M12,74 C18,34 60,8 108,8 C146,8 172,26 178,50 C170,88 128,112 82,112 C46,112 18,98 12,74 Z"
+      fill={`url(#${gid})`} stroke="#37793A" strokeWidth="2.2"
+    />
+    <path d="M16,76 C60,66 128,40 176,50" stroke="rgba(255,255,255,0.62)" strokeWidth="2.6" fill="none" strokeLinecap="round" />
+    <g stroke="rgba(255,255,255,0.34)" strokeWidth="1.7" fill="none" strokeLinecap="round">
+      <path d="M52,71 C62,54 74,40 86,30" /><path d="M84,63 C94,48 108,34 120,26" />
+      <path d="M116,55 C126,44 140,34 152,30" /><path d="M60,84 C74,78 92,68 104,58" />
+      <path d="M96,92 C112,84 130,72 144,62" />
+    </g>
+  </>, '0 6px 12px rgba(20,60,40,0.30)')
+}
+
+/** A small background cloud, for the open-air places. */
+function PuffCloud({ left, top, width, opacity = 0.9, dur, paused }: { left: string; top: string; width: number; opacity?: number; dur: number; paused: boolean }) {
+  return (
+    <div style={{
+      position: 'absolute', left, top, opacity,
+      animation: `cm-sway ${dur}s ease-in-out infinite alternate`,
+      animationPlayState: paused ? 'paused' : 'running',
+    }}>
+      <svg width={width} height={width * 0.5} viewBox="0 0 120 60">
+        <path d="M20,54 C4,54 2,36 16,32 C14,16 34,8 46,18 C54,2 84,2 90,20 C108,16 120,34 108,44 C116,54 104,56 100,54 Z" fill="#ffffff" />
+      </svg>
+    </div>
+  )
+}
+
+/** Scenery for the places without painted artwork; the river has its image. */
+function SceneBackdrop({ scene, paused }: { scene: SceneId; paused: boolean }) {
+  const sun = (left: string, top: string, size: number) => (
+    <div style={{
+      position: 'absolute', left, top, width: size, height: size, borderRadius: '50%',
+      background: 'radial-gradient(circle, #FFF6C9 0%, #FFE07A 45%, rgba(255,224,122,0) 72%)',
+    }} />
+  )
+  if (scene === 'sky') {
+    return (
+      <>
+        {sun('76%', '6%', 130)}
+        <PuffCloud left="8%" top="10%" width={150} dur={11} paused={paused} />
+        <PuffCloud left="44%" top="20%" width={110} opacity={0.75} dur={14} paused={paused} />
+        <PuffCloud left="64%" top="40%" width={90} opacity={0.6} dur={9} paused={paused} />
+        <PuffCloud left="18%" top="44%" width={80} opacity={0.55} dur={12} paused={paused} />
+        {/* distant hills on the horizon */}
+        <svg viewBox="0 0 400 60" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, bottom: 0, width: '100%', height: '16%' }}>
+          <path d="M0,40 C60,18 110,30 170,22 C230,14 300,34 400,20 L400,60 L0,60 Z" fill="#B9DDB0" />
+          <path d="M0,50 C80,36 150,48 230,40 C300,34 350,46 400,40 L400,60 L0,60 Z" fill="#94C98A" />
+        </svg>
+      </>
+    )
+  }
+  if (scene === 'ocean') {
+    return (
+      <>
+        {sun('62%', '18%', 120)}
+        <PuffCloud left="12%" top="8%" width={120} opacity={0.85} dur={13} paused={paused} />
+        <PuffCloud left="36%" top="22%" width={80} opacity={0.65} dur={10} paused={paused} />
+        {/* a far island and the shimmer of the horizon */}
+        <svg viewBox="0 0 200 30" preserveAspectRatio="none" style={{ position: 'absolute', left: '10%', top: '38.5%', width: '22%', height: '6%' }}>
+          <path d="M0,30 C30,10 60,4 90,12 C120,2 160,14 200,30 Z" fill="#6E9F8A" />
+        </svg>
+        <div style={{ position: 'absolute', left: 0, right: 0, top: '44%', height: 2, background: 'rgba(255,255,255,0.7)' }} />
+        {/* foam along the near shore */}
+        <svg viewBox="0 0 400 30" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, bottom: 0, width: '100%', height: '7%' }}>
+          <path d="M0,14 C25,4 50,24 75,14 C100,4 125,24 150,14 C175,4 200,24 225,14 C250,4 275,24 300,14 C325,4 350,24 375,14 C390,8 400,12 400,12 L400,30 L0,30 Z" fill="rgba(255,255,255,0.75)" />
+        </svg>
+      </>
+    )
+  }
+  if (scene === 'meadow') {
+    const flowers = [
+      { l: 8, b: 6, c: '#F27C9B' }, { l: 16, b: 14, c: '#FFD34E' }, { l: 27, b: 4, c: '#ffffff' },
+      { l: 38, b: 11, c: '#B18CF2' }, { l: 61, b: 5, c: '#FFD34E' }, { l: 70, b: 13, c: '#F27C9B' },
+      { l: 82, b: 7, c: '#ffffff' }, { l: 91, b: 15, c: '#B18CF2' }, { l: 50, b: 17, c: '#F27C9B' },
+    ]
+    return (
+      <>
+        {sun('6%', '6%', 130)}
+        <PuffCloud left="52%" top="8%" width={130} dur={12} paused={paused} />
+        <PuffCloud left="26%" top="24%" width={90} opacity={0.7} dur={10} paused={paused} />
+        {/* rolling hills */}
+        <svg viewBox="0 0 400 120" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, bottom: 0, width: '100%', height: '38%' }}>
+          <path d="M0,40 C70,10 140,30 210,22 C280,14 340,30 400,18 L400,120 L0,120 Z" fill="#A8D98A" />
+          <path d="M0,70 C90,46 170,66 250,54 C320,44 360,58 400,52 L400,120 L0,120 Z" fill="#7CC165" />
+        </svg>
+        {flowers.map((f, k) => (
+          <span key={k} style={{
+            position: 'absolute', left: `${f.l}%`, bottom: `${f.b}%`, width: 10, height: 10, borderRadius: '50%',
+            background: f.c, boxShadow: '0 0 0 3px rgba(255,255,255,0.35)',
+          }} />
+        ))}
+      </>
+    )
+  }
+  return null
 }

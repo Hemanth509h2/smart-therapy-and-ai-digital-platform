@@ -36,7 +36,7 @@ AVAILABLE_MODULES = [
     "social-story",
     "virtual-shop",
     "emotion-wheel",
-    "defusion-river",
+    "calm-mind",
     "thought-challenger",
     "micro-quest-board",
     "values-card-sort",

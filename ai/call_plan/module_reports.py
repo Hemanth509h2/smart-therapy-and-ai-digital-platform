@@ -27,6 +27,12 @@ DETAIL_SECTIONS = (8, 11)  # "Module selection criteria", "Safety considerations
 SKIP_SECTIONS = (12, 13)   # references and advantages don't help choose
 MAX_EXCERPT_CHARS = 900
 
+# Reports keep the name a module had when they were written; when a module is
+# renamed in the catalogue, list its old name here so its reports still match.
+REPORT_NAME_ALIASES = {
+    "calm-mind": ("Defusion River",),
+}
+
 
 def name_key(name):
     """'5-4-3-2-1 Grounding' and '5 4 3 2 1 grounding' match; reports use catalogue names."""
@@ -106,6 +112,10 @@ async def search(query_text, catalogue, env=os.environ):
     if not rag.is_configured(rag.APP_DB, env) or not query_text.strip():
         return []
     ids_by_name = {name_key(m["name"]): mid for mid, m in catalogue.items()}
+    for mid, names in REPORT_NAME_ALIASES.items():
+        if mid in catalogue:
+            for old in names:
+                ids_by_name.setdefault(name_key(old), mid)
     embedding = None
     if rag.can_embed(env):
         try:
@@ -128,7 +138,7 @@ async def search(query_text, catalogue, env=os.environ):
             continue
         out.append({
             "moduleId": ids_by_name[name_key(name)],
-            "moduleName": name,
+            "moduleName": catalogue[ids_by_name[name_key(name)]].get("name", name),
             "section": title,
             "text": _strip_header(text),
             "score": round(float(score), 3) if score is not None else None,

@@ -49,7 +49,7 @@ const moduleLoaders: Record<string, ModuleLoader> = {
 
   // General/CBT modules
   'emotion-wheel': () => import('@/components/modules/general/EmotionWheel').then(m => ({ default: m.default })),
-  'defusion-river': () => import('@/components/modules/general/DefusionRiver').then(m => ({ default: m.default })),
+  'calm-mind': () => import('@/components/modules/general/CalmMind').then(m => ({ default: m.default })),
   'thought-challenger': () => import('@/components/modules/general/ThoughtChallenger').then(m => ({ default: m.default })),
   'micro-quest-board': () => import('@/components/modules/general/MicroQuestBoard').then(m => ({ default: m.default })),
   'values-card-sort': () => import('@/components/modules/general/ValuesCardSort').then(m => ({ default: m.default })),
@@ -188,7 +188,7 @@ export const MODULE_METADATA: Record<string, {
   'virtual-shop': { title: 'Virtual Shop', subtitle: 'Money skills · daily living', icon: '🛒', label: 'Shop', category: 'id' },
 
   'emotion-wheel': { title: 'Emotion Wheel', subtitle: 'Emotion identification · granular awareness', icon: '🎡', label: 'Emotion', category: 'general' },
-  'defusion-river': { title: 'Defusion River', subtitle: 'Cognitive defusion · thought observation', icon: '🌊', label: 'Defusion', category: 'general' },
+  'calm-mind': { title: 'Calm Mind', subtitle: 'Cognitive defusion · thought observation', icon: '🌊', label: 'Calm Mind', category: 'general' },
   'thought-challenger': { title: 'Thought Challenger', subtitle: 'CBT · weighing the evidence for a thought', icon: '⚖️', label: 'Thoughts', category: 'general' },
   'micro-quest-board': { title: 'Micro Quest Board', subtitle: 'Behavioral activation · micro-goals', icon: '🗺️', label: 'Quests', category: 'general' },
   'values-card-sort': { title: 'Values Card Sort', subtitle: 'ACT · values clarification & commitment', icon: '🃏', label: 'Values', category: 'general' },
