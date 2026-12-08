@@ -9,7 +9,7 @@
 // Shows nothing while custom plans are switched off.
 import React, { useEffect, useState } from 'react';
 import { Btn } from '@/components/staad/parts';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, apiFetchCached } from '@/lib/api';
 import { caughtErrorMessage, toastApiError } from '@/lib/apiError';
 import { toast } from '@/components/practice/ui';
 import { bestOffer, offerEnds, type OfferView, type PlanOfferPrice } from '@/lib/offers';
@@ -64,7 +64,7 @@ export function CustomPlanBuilder({ onBuilt, label }: { onBuilt: (plan: BuiltPla
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    apiFetch('/api/plans/custom')
+    apiFetchCached('/api/plans/custom')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setConfig(d))
       .catch(() => setConfig(null));

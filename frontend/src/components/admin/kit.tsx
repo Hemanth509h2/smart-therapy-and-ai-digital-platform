@@ -16,6 +16,7 @@ import { toast } from '@/components/practice/ui';
 import { useAuthStore } from '@/store/useAuthStore';
 import { auth } from '@/lib/firebase';
 import { adminFetch, registerReauthPrompt } from '@/lib/adminApi';
+import { onApiCacheClear } from '@/lib/api';
 import { caughtErrorMessage } from '@/lib/apiError';
 import { usePageRefresh } from '@/lib/pageRefresh';
 import { adminRoleOf, canAdmin, type AdminPermission } from '@/lib/adminRoles';
@@ -217,37 +218,71 @@ function ReauthPrompt() {
 
 // ─── Data loading ────────────────────────────────────────────────────────────
 
+// Admin page data is shared across pages, so moving between admin pages
+// doesn't re-request what was just loaded. Data younger than ADMIN_FRESH_MS is
+// shown without a request; older data is shown at once and refreshed in the
+// background. Any write (apiFetch with POST/PATCH/PUT/DELETE) and the sidebar's
+// Refresh drop it all (onApiCacheClear); `reload()` always fetches.
+const ADMIN_FRESH_MS = 60_000;
+const adminCache = new Map<string, { at: number; data: unknown }>();
+onApiCacheClear(() => adminCache.clear());
+
 /**
  * GET an admin endpoint; refetches when `path` changes. `path` null = skip.
  * `action` names what failed in the error message, e.g. "load the sessions".
  */
 export function useAdminQuery<T = any>(path: string | null, action = 'load this page') {
-  const { role } = useAuthStore();
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { uid, role } = useAuthStore();
+  const key = path && uid ? `${uid}:${path}` : '';
+  const [data, setDataState] = useState<T | null>(() => ((key && adminCache.get(key)?.data) as T) ?? null);
+  const [loading, setLoading] = useState(() => !(key && adminCache.has(key)));
   const [error, setError] = useState('');
   const seq = useRef(0);
 
-  const load = useCallback(async () => {
-    if (!path || role !== 'ADMIN') return;
-    const mine = ++seq.current;
-    setLoading(true);
-    setError('');
-    try {
-      const d = await adminFetch<T>(path, { action });
-      if (mine === seq.current) setData(d);
-    } catch (e) {
-      if (mine === seq.current) setError(caughtErrorMessage(e, action));
-    } finally {
-      if (mine === seq.current) setLoading(false);
-    }
-  }, [path, role, action]);
+  const load = useCallback(
+    async (force: boolean) => {
+      if (!path || !key || role !== 'ADMIN') return;
+      const hit = adminCache.get(key);
+      if (hit) {
+        setDataState(hit.data as T);
+        setError('');
+        setLoading(false);
+        if (!force && Date.now() - hit.at < ADMIN_FRESH_MS) return;
+      }
+      const mine = ++seq.current;
+      // Cached data stays on screen while it refreshes.
+      if (!hit) setLoading(true);
+      setError('');
+      try {
+        const d = await adminFetch<T>(path, { action });
+        adminCache.set(key, { at: Date.now(), data: d });
+        if (mine === seq.current) setDataState(d);
+      } catch (e) {
+        if (mine === seq.current) setError(caughtErrorMessage(e, action));
+      } finally {
+        if (mine === seq.current) setLoading(false);
+      }
+    },
+    [path, key, role, action]
+  );
 
   useEffect(() => {
-    load();
+    load(false);
   }, [load]);
 
-  return { data, loading, error, reload: load, setData };
+  const reload = useCallback(() => load(true), [load]);
+
+  // A page editing its data in place: the cached copy no longer matches, so
+  // the next visit fetches it again.
+  const setData: React.Dispatch<React.SetStateAction<T | null>> = useCallback(
+    (v) => {
+      if (key) adminCache.delete(key);
+      setDataState(v);
+    },
+    [key]
+  );
+
+  return { data, loading, error, reload, setData };
 }
 
 /** Page / search / sort / filter state for a list page, serialised to a query string. */

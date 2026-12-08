@@ -1,7 +1,7 @@
 // Top-ups: extra sessions, clients, AI reports or transcription minutes a therapist buys when they
 // reach a plan limit. Backend: backend-express/src/lib/billing/topUps.ts,
 // routes/top-ups.ts and POST /api/payments/cashfree/top-up.
-import { apiFetch } from '@/lib/api';
+import { apiFetchCached } from '@/lib/api';
 import { apiErrorMessage } from '@/lib/apiError';
 
 import type { OfferView } from '@/lib/offers';
@@ -85,7 +85,7 @@ export interface TopUpState {
 }
 
 export async function fetchTopUps(): Promise<TopUpState> {
-  const res = await apiFetch('/api/top-ups');
+  const res = await apiFetchCached('/api/top-ups');
   if (!res.ok) throw new Error(await apiErrorMessage(res, 'load the top-ups'));
   return res.json();
 }

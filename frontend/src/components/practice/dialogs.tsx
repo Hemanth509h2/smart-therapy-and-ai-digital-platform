@@ -25,7 +25,7 @@ import {
   type PracticeClient,
   type PracticeSession,
 } from '@/lib/practice';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, apiFetchCached } from '@/lib/api';
 import { usePracticeData } from '@/hooks/usePracticeData';
 import { apiErrorMessage, caughtErrorMessage } from '@/lib/apiError';
 import { whatsappLink } from '@/lib/whatsapp';
@@ -1018,7 +1018,7 @@ export function NotesDrawer({
     if (!session) return;
     setDraft('');
     setLoading(true);
-    apiFetch(`/api/notes?sessionId=${session.id}`)
+    apiFetchCached(`/api/notes?sessionId=${session.id}`)
       .then(async (r) => {
         if (!r.ok) throw new Error(await apiErrorMessage(r, 'load the notes for this session'));
         return r.json();

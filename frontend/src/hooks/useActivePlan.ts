@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { apiFetch, promptForPlan } from '@/lib/api';
+import { apiFetchCached, promptForPlan } from '@/lib/api';
 import { useAuthStore } from '@/store/useAuthStore';
 
 /**
@@ -16,7 +16,7 @@ export function useActivePlan(therapistId: string | undefined): boolean | null {
   useEffect(() => {
     if (!therapistId) return;
     let cancelled = false;
-    apiFetch(`/api/subscriptions?therapistId=${encodeURIComponent(therapistId)}`)
+    apiFetchCached(`/api/subscriptions?therapistId=${encodeURIComponent(therapistId)}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && data) setActive(!!data.current);

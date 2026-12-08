@@ -80,7 +80,7 @@ async function request(input: RequestInfo | URL, init?: RequestInit) {
     }
     const method = (init?.method || 'GET').toUpperCase();
     // Any write may change what a cached read returned — drop them all.
-    if (method !== 'GET' && method !== 'HEAD') apiCache.clear();
+    if (method !== 'GET' && method !== 'HEAD') dropReadCaches();
     const res = await fetchWithRetry(`${API_URL}${input}`, { ...init, headers }, method);
     if (res.status === 402 || res.status === 403) announce(res);
     return res;
@@ -152,5 +152,20 @@ export async function apiFetchCached(url: string, ttlMs = 60_000): Promise<Respo
   return new Response(entry.body, { status: entry.status, statusText: entry.statusText })
 }
 
-/** Forget cached reads (e.g. on sign-out). */
-export const clearApiCache = () => apiCache.clear()
+// Other read caches (the admin pages' useAdminQuery) register here, so a write
+// or the Refresh button drops them together with apiFetchCached's.
+const cacheClearListeners = new Set<() => void>()
+
+/** Run `fn` whenever cached reads are dropped. Returns an unsubscribe. */
+export function onApiCacheClear(fn: () => void): () => void {
+  cacheClearListeners.add(fn)
+  return () => cacheClearListeners.delete(fn)
+}
+
+function dropReadCaches() {
+  apiCache.clear()
+  cacheClearListeners.forEach((fn) => fn())
+}
+
+/** Forget cached reads (e.g. on sign-out, or the sidebar's Refresh). */
+export const clearApiCache = () => dropReadCaches()

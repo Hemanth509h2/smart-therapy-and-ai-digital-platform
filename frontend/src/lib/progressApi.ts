@@ -1,5 +1,5 @@
 import { auth } from '@/lib/firebase';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, apiFetchCached } from '@/lib/api';
 import { apiErrorMessage } from '@/lib/apiError';
 
 /**
@@ -20,7 +20,10 @@ async function progressFetch(input: string, init: RequestInit = {}, action = 'lo
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await apiFetch(input, { ...init, headers });
+  // Reads are cached for a minute and shared between pages (any write clears
+  // the cache); writes go straight through.
+  const method = (init.method || 'GET').toUpperCase();
+  const res = method === 'GET' && !init.body ? await apiFetchCached(input) : await apiFetch(input, { ...init, headers });
   if (!res.ok) throw new Error(await apiErrorMessage(res, action));
   return res.json();
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { PanelTop } from 'lucide-react';
-import { Badge, Btn, CARD, Checkbox, cx, Field, Input, Modal, Textarea } from '@/components/admin/kit';
+import { Badge, Btn, CARD, Checkbox, cx, Field, Input, Modal, Textarea, useAdminQuery } from '@/components/admin/kit';
 import { adminFetch } from '@/lib/adminApi';
 import { caughtErrorMessage } from '@/lib/apiError';
 import { toast } from '@/components/practice/ui';
@@ -13,21 +13,16 @@ type State = { banner: Stored | null; live: boolean };
 
 /** Card on Admin → Messages: what the website banner shows now, with Edit / Remove. */
 export function BannerCard() {
-  const [state, setState] = useState<State | null>(null);
-  const [failed, setFailed] = useState(false);
+  // Shared admin cache (useAdminQuery), so revisiting Messages doesn't re-request it.
+  const { data: state, setData: setState, error: loadError, reload } = useAdminQuery<State>('/api/admin/banner', 'load the website banner');
+  const failed = !!loadError;
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
 
-  const load = () => {
-    setFailed(false);
-    adminFetch<State>('/api/admin/banner', { action: 'load the website banner' })
-      .then(setState)
-      .catch((e) => {
-        setFailed(true);
-        toast(caughtErrorMessage(e, 'load the website banner'), 'error');
-      });
-  };
-  useEffect(load, []);
+  const load = reload;
+  useEffect(() => {
+    if (loadError) toast(loadError, 'error');
+  }, [loadError]);
 
   const remove = async () => {
     setRemoving(true);
