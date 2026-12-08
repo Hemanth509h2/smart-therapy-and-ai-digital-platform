@@ -1,6 +1,6 @@
 import { Router } from 'express';
-import { prisma } from '@/lib/core/db';
-import { therapistIdForUser } from '@/lib/core/links';
+import { sessionTherapistStatus } from '@/lib/core/links';
+import { redisGet, redisKey, redisSetLater } from '@/lib/core/redis';
 import { requireAuth } from '@/lib/http/apiAuth';
 import { errorResponse, notYourProfile } from '@/lib/http/apiError';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
@@ -43,22 +43,23 @@ const fresh = (cache: Map<string, number>, key: string) => (cache.get(key) ?? 0)
 async function sessionTherapistCheck(uid: string, sessionId: string): Promise<'ok' | 'missing' | 'forbidden'> {
   const key = `${uid}|${sessionId}`;
   if (fresh(ownerCache, key)) return 'ok';
-  const [session, therapistId] = await Promise.all([
-    prisma.session.findUnique({ where: { id: sessionId }, select: { therapistId: true } }),
-    therapistIdForUser(uid),
-  ]);
-  if (!session) return 'missing';
-  if (!therapistId || session.therapistId !== therapistId) return 'forbidden';
-  remember(ownerCache, key, OWNER_TTL_MS);
-  return 'ok';
+  const status = await sessionTherapistStatus(uid, sessionId);
+  if (status === 'ok') remember(ownerCache, key, OWNER_TTL_MS);
+  return status;
 }
 
 // Same dev-only bypass as /api/stt-token, never in production.
 const sttTestMode = () => process.env.NEXT_PUBLIC_STT_TEST_MODE === 'true' && process.env.NODE_ENV !== 'production';
 
+// Memory, then Redis (shared by all instances), then Firestore. Only a yes
+// is cached, for CONSENT_TTL_MS.
 async function consented(sessionId: string): Promise<boolean> {
   if (sttTestMode() || fresh(consentCache, sessionId)) return true;
-  if (!(await checkAIConsent(sessionId))) return false;
+  const rk = redisKey('ai-consent', sessionId);
+  if ((await redisGet(rk)) !== '1') {
+    if (!(await checkAIConsent(sessionId))) return false;
+    redisSetLater(rk, '1', CONSENT_TTL_MS);
+  }
   remember(consentCache, sessionId, CONSENT_TTL_MS);
   return true;
 }

@@ -8,6 +8,7 @@ import { can, type AdminPermission } from '@/lib/admin/adminRoles';
 import { logPath, queryParams, reply } from '@/lib/http/reply';
 import { markAuthenticated } from '@/lib/http/accessLog';
 import { hit } from '@/lib/http/rateLimit';
+import { redisClaim, redisDel, redisGet, redisKey, redisSetLater } from '@/lib/core/redis';
 
 /**
  * Verifies the Firebase ID token sent by the client in the
@@ -54,14 +55,29 @@ function userThrottle(uid: string) {
 }
 
 // Account status is checked on every authenticated request, so cache it
-// briefly per process. Suspending calls invalidateAccountStatus() so the
-// instance that handled it applies it at once; others within STATUS_TTL_MS.
+// briefly: per process, then in Redis (shared by all instances), then
+// Postgres. Suspending calls invalidateAccountStatus(), which clears both, so
+// it applies at once; an instance's own memory copy within STATUS_TTL_MS.
+// If Redis can't be cleared at that moment, its copy expires within
+// STATUS_TTL_MS too.
 const STATUS_TTL_MS = 30_000;
 const LAST_SEEN_EVERY_MS = 5 * 60_000;
 const statusCache = new Map<string, { status: UserStatus | null; at: number; seenAt: number }>();
+const NO_USER = '-';
+const statusKey = (uid: string) => redisKey('auth-status', uid);
 
-export function invalidateAccountStatus(uid: string) {
+export async function invalidateAccountStatus(uid: string) {
   statusCache.delete(uid);
+  await redisDel(statusKey(uid));
+}
+
+async function loadStatus(uid: string): Promise<UserStatus | null> {
+  const cached = await redisGet(statusKey(uid));
+  if (typeof cached === 'string') return cached === NO_USER ? null : (cached as UserStatus);
+  const user = await prisma.user.findUnique({ where: { id: uid }, select: { status: true } });
+  const status = user?.status ?? null;
+  redisSetLater(statusKey(uid), status ?? NO_USER, STATUS_TTL_MS);
+  return status;
 }
 
 async function accountBlock(uid: string) {
@@ -69,8 +85,7 @@ async function accountBlock(uid: string) {
   let entry = statusCache.get(uid);
   if (!entry || now - entry.at > STATUS_TTL_MS) {
     try {
-      const user = await prisma.user.findUnique({ where: { id: uid }, select: { status: true } });
-      entry = { status: user?.status ?? null, at: now, seenAt: entry?.seenAt ?? 0 };
+      entry = { status: await loadStatus(uid), at: now, seenAt: entry?.seenAt ?? 0 };
       statusCache.set(uid, entry);
     } catch (err: any) {
       // Fail open: if the DB is unreachable the route's own queries fail too.
@@ -83,9 +98,17 @@ async function accountBlock(uid: string) {
   }
   if (entry.status && now - entry.seenAt > LAST_SEEN_EVERY_MS) {
     entry.seenAt = now;
-    background(prisma.user.update({ where: { id: uid }, data: { lastSeenAt: new Date() } }));
+    background(touchLastSeen(uid));
   }
   return null;
+}
+
+// At most one lastSeenAt write per user per LAST_SEEN_EVERY_MS across all
+// instances (Redis decides who writes); per instance when Redis can't answer.
+async function touchLastSeen(uid: string) {
+  const first = await redisClaim(redisKey('auth-seen', uid), LAST_SEEN_EVERY_MS);
+  if (first === false) return;
+  await prisma.user.update({ where: { id: uid }, data: { lastSeenAt: new Date() } });
 }
 
 /**

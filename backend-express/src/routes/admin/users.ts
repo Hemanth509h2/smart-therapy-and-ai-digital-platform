@@ -57,7 +57,7 @@ router.delete('/admin/users/:uid', handle(async (req, res) => {
     // 2. Everything else, in both databases and Firestore.
     const result = await deleteAccount(user.id);
     const { warnings = [], ...counts } = result ?? {};
-    invalidateAccountStatus(user.id);
+    await invalidateAccountStatus(user.id);
 
     await audit(req, auth, 'user.delete', { type: 'User', id: user.id }, {
       before: {
@@ -136,7 +136,7 @@ router.patch('/admin/users/:uid/status', handle(async (req, res) => {
           : { status: 'ACTIVE', suspendedAt: null, suspendReason: null },
       select: { id: true, status: true, suspendedAt: true, suspendReason: true },
     });
-    invalidateAccountStatus(user.id);
+    await invalidateAccountStatus(user.id);
 
     let roomsRevoked = 0;
     if (action === 'suspend') {

@@ -1,14 +1,16 @@
 import { createHash } from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { appDb } from '@/lib/core/db';
+import { redisKey, redisPipeline } from '@/lib/core/redis';
 import { safeErrorSummary } from '@/lib/http/apiError';
 
 /**
  * Fixed-window rate limiting, shared across server instances.
  *
- * Route limits (rejectIfLimited / limitByIp) count in the app database's
- * RateLimitBucket table, so on Vercel every function instance sees the same
- * total. Each hit is one atomic INSERT ... ON CONFLICT DO UPDATE. The key is
+ * Route limits (rejectIfLimited / limitByIp) count in Upstash Redis when it
+ * is configured (lib/core/redis.ts), else in the app database's
+ * RateLimitBucket table, so every server instance sees the same total. When
+ * Redis can't answer, the count falls back to the database. Each hit is one atomic INSERT ... ON CONFLICT DO UPDATE. The key is
  * stored only as a SHA-256 hash, so the table holds no uids or IP addresses.
  * Old buckets are deleted by the daily cleanup job.
  *
@@ -120,8 +122,8 @@ function sharedStoreFailureReason(err: unknown): string {
 }
 
 /**
- * Counts one hit across all instances. Falls back to this instance's
- * in-memory count when the database can't answer in time.
+ * Counts one hit across all instances: in Redis, else in the database, else
+ * (neither answering in time) in this instance's memory only.
  */
 export async function hitShared(opts: LimitOptions, key: string, now = Date.now()): Promise<LimitResult> {
   const local = hit(opts, key, now);
@@ -129,12 +131,19 @@ export async function hitShared(opts: LimitOptions, key: string, now = Date.now(
   if (local.limited) return local;
 
   const windowStartMs = Math.floor(now / opts.windowMs) * opts.windowMs;
+  const retryAfterSeconds = Math.max(1, Math.ceil((windowStartMs + opts.windowMs - now) / 1000));
+
+  // Redis first: one INCR per hit instead of a database write. The key is
+  // per window, so its lifetime only has to outlast the window.
+  const rk = redisKey('rl', opts.name, key, windowStartMs);
+  const r = await redisPipeline([['INCR', rk], ['PEXPIRE', rk, opts.windowMs + 60_000]]);
+  if (r && typeof r[0] === 'number') {
+    return { limited: r[0] > opts.limit, retryAfterSeconds };
+  }
+
   try {
     const count = await withTimeout(incrementShared(opts, key, new Date(windowStartMs)), DB_TIMEOUT_MS);
-    return {
-      limited: count > opts.limit,
-      retryAfterSeconds: Math.max(1, Math.ceil((windowStartMs + opts.windowMs - now) / 1000)),
-    };
+    return { limited: count > opts.limit, retryAfterSeconds };
   } catch (e) {
     if (now - lastDbErrorLog > 60_000) {
       lastDbErrorLog = now;

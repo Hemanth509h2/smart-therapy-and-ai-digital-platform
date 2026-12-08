@@ -1,6 +1,6 @@
 import { Router, type Request } from 'express';
 import { prisma, appDb } from '@/lib/core/db';
-import { therapistIdForUser, withTherapists } from '@/lib/core/links';
+import { sessionTherapistStatus, therapistIdForUser, withTherapists } from '@/lib/core/links';
 import { requireActivePlan } from '@/lib/billing/subscriptions';
 import { requirePlanQuota } from '@/lib/billing/planLimits';
 import { requireAuth } from '@/lib/http/apiAuth';
@@ -663,11 +663,8 @@ router.patch('/sessions/:sessionId/lobby', handle(async (req, res) => {
 async function requireSessionTherapist(request: Request, sessionId: string) {
   const auth = await requireAuth(request);
   if (!auth.ok) return auth;
-  const [session, therapistId] = await Promise.all([
-    prisma.session.findUnique({ where: { id: sessionId }, select: { therapistId: true } }),
-    therapistIdForUser(auth.uid),
-  ]);
-  if (!session || session.therapistId !== therapistId) {
+  // Cached in Redis when it passes: the lobby list is polled every few seconds.
+  if ((await sessionTherapistStatus(auth.uid, sessionId)) !== 'ok') {
     return { ok: false as const, response: notYourProfile('this session') };
   }
   return auth;
