@@ -48,8 +48,31 @@ const GROUPS: { title: string; description: string; fields: { key: string; label
       {
         key: 'billing.topUpApprovalBeforePayment',
         label: 'Admin approves top-ups before payment',
-        hint: 'Top-ups are extra sessions, clients or AI reports a professional buys at a plan limit (packs are set on Plans). On: you approve each request on Subscriptions, then they pay. Off: they pay straight away.',
+        hint: 'Top-ups are extra sessions, clients, AI reports or transcription minutes a professional buys at a plan limit (packs are set on Plans). On: you approve each request on Subscriptions, then they pay. Off: they pay straight away.',
       },
+    ],
+  },
+  {
+    title: 'Custom plans',
+    description: 'Professionals can build their own plan on the Plans page. Set a price for each item: their monthly price is worked out from these automatically (base fee + each item × its price), and checked again when they buy.',
+    fields: [
+      { key: 'billing.customPlan.enabled', label: 'Let professionals build their own plan', hint: 'Set the prices below first. Custom plans include every therapy tool.' },
+      { key: 'billing.customPlan.baseMonthlyInr', label: 'Base fee per month', unit: '₹' },
+      { key: 'billing.customPlan.sessionInr', label: 'Per session a month', unit: '₹' },
+      { key: 'billing.customPlan.clientInr', label: 'Per client', unit: '₹' },
+      { key: 'billing.customPlan.aiReportInr', label: 'Per AI session report a month', unit: '₹' },
+      { key: 'billing.customPlan.sttMinuteInr', label: 'Per live-transcription minute a month', unit: '₹' },
+      { key: 'billing.customPlan.ttsMonthlyInr', label: 'Voice (text-to-speech) per month', unit: '₹' },
+    ],
+  },
+  {
+    title: 'Custom top-ups',
+    description: 'Let professionals type their own top-up amount at a price per item. 0 = not offered for that item (the packs on Plans still are).',
+    fields: [
+      { key: 'billing.customTopUp.sessionInr', label: 'Per extra session', unit: '₹' },
+      { key: 'billing.customTopUp.clientInr', label: 'Per extra client', unit: '₹' },
+      { key: 'billing.customTopUp.aiReportInr', label: 'Per extra AI session report', unit: '₹' },
+      { key: 'billing.customTopUp.sttMinuteInr', label: 'Per extra transcription minute', unit: '₹' },
     ],
   },
   {
@@ -146,7 +169,7 @@ export default function AdminSettingsPage() {
                     const s = byKey.get(f.key);
                     if (!s) return null;
                     const locked = s.editable === false;
-                    const meta = (s.updatedAt ? `Last changed ${fmtDateTime(s.updatedAt)}${s.updatedBy ? ` by ${s.updatedBy}` : ''}` : 'Using the default') + (locked ? '. Only a super admin can change this' : '');
+                    const meta = (s.updatedAt ? `Last changed ${fmtDateTime(s.updatedAt)}${s.updatedBy ? ` by ${s.updatedBy}` : ''}` : 'Using the default') + (locked ? ". Your admin role can't change this" : '');
                     if (typeof s.default === 'boolean') {
                       return (
                         <div key={f.key} className="space-y-1">

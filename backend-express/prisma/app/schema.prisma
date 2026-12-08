@@ -44,6 +44,7 @@ enum TopUpKind {
   SESSIONS // extra sessions this calendar month
   CLIENTS // extra clients until the plan's period ends
   AI_REPORTS // extra AI session reports this calendar month
+  STT_MINUTES // extra live-transcription minutes this calendar month
 }
 
 enum TopUpStatus {
@@ -109,25 +110,34 @@ model ProfileAdmin {
 // priceMonthly is display-only. `toolQuota` caps how many therapy tools a plan
 // grants (null = all tools / unlimited).
 model Plan {
-  id                   String   @id @default(uuid())
-  name                 String   @unique
-  description          String?
-  priceMonthly         Int      @default(0) // INR per month; charged via Cashfree (0 = free, request-only)
-  durationMonths       Int      @default(1) // suggested default term length
-  toolQuota            Int? // null = unlimited (all tools); else max tools allowed
-  isActive             Boolean  @default(true)
-  sortOrder            Int      @default(0)
+  id                    String   @id @default(uuid())
+  name                  String   @unique
+  description           String?
+  priceMonthly          Int      @default(0) // INR per month; charged via Cashfree (0 = free, request-only)
+  durationMonths        Int      @default(1) // suggested default term length
+  toolQuota             Int? // null = unlimited (all tools); else max tools allowed
+  isActive              Boolean  @default(true)
+  sortOrder             Int      @default(0)
   // Bullet points shown on the therapist /plans card (empty = built-in list).
-  features             String[] @default([])
+  features              String[] @default([])
   // Usage limits per plan; null = unlimited. Documented in docx/PLANS.md.
-  maxClients           Int? // active clients at once
-  maxSessionsPerMonth  Int? // video sessions per calendar month
-  maxAiReportsPerMonth Int? // AI session analyses per calendar month
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  maxClients            Int? // active clients at once
+  maxSessionsPerMonth   Int? // video sessions per calendar month
+  maxAiReportsPerMonth  Int? // AI session analyses per calendar month
+  maxSttMinutesPerMonth Int? // live-transcription minutes per calendar month
+  // Spoken lines in modules and read-aloud translation (browser text-to-speech).
+  ttsIncluded           Boolean  @default(true)
+  // Set on a plan a therapist built for themselves on the Plans page (priced
+  // from the billing.customPlan.* settings). Only that therapist sees or buys
+  // it; it never appears in plan lists.
+  ownerTherapistId      String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
   subscriptions Subscription[]
   requests      SubscriptionRequest[]
+
+  @@index([ownerTherapistId])
 }
 
 // A therapist's active/historical subscription term. The current subscription is
@@ -179,6 +189,10 @@ model SubscriptionRequest {
   subtotal    Int?
   discount    Int?
   total       Int?
+  // The sale offer applied instead of a coupon (best discount wins), kept
+  // through approval even if the offer has ended by then.
+  offerId     String?
+  offerName   String?
   reviewedAt  DateTime?
   createdAt   DateTime         @default(now())
 
@@ -192,11 +206,11 @@ model SubscriptionRequest {
 // (ACTIVE, PAID, EXPIRED, TERMINATED, ...) and is only ever written from a
 // server-side Get Order call, never from what the browser reports.
 model Payment {
-  id             String    @id // Cashfree order_id
+  id             String     @id // Cashfree order_id
   userId         String // Firebase Auth UID of the payer
-  amount         Decimal   @db.Decimal(12, 2)
-  currency       String    @default("INR")
-  orderStatus    String    @default("ACTIVE")
+  amount         Decimal    @db.Decimal(12, 2)
+  currency       String     @default("INR")
+  orderStatus    String     @default("ACTIVE")
   environment    String // sandbox | production
   cfPaymentId    String?
   paymentStatus  String? // SUCCESS | FAILED | USER_DROPPED | ... (latest attempt)
@@ -208,12 +222,12 @@ model Payment {
   planId         String?
   therapistId    String?
   months         Int?
-  modules        String[]  @default([])
+  modules        String[]   @default([])
   // The approved request this pays for (approval-before-payment flow).
   requestId      String?
   // Set when the paid plan is activated; the unique claim on this column is
   // what stops duplicate webhooks from activating the same payment twice.
-  subscriptionId String?   @unique
+  subscriptionId String?    @unique
   // What a top-up payment buys (null for plan payments): set when the order
   // is created. topUpRequestId is the approved TopUp it pays for, if any.
   topUpKind      TopUpKind?
@@ -221,14 +235,17 @@ model Payment {
   topUpPackId    String?
   topUpRequestId String?
   // Set when the paid top-up starts: the unique claim, like subscriptionId.
-  topUpId        String?   @unique
+  topUpId        String?    @unique
   // Coupon applied at checkout; `amount` is already net of `discount`.
   couponId       String?
-  coupon         Coupon?   @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  coupon         Coupon?    @relation(fields: [couponId], references: [id], onDelete: SetNull)
   couponCode     String?
-  discount       Decimal?  @db.Decimal(12, 2)
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  // Sale offer applied instead of a coupon; `discount` is its amount then.
+  offerId        String?
+  offerName      String?
+  discount       Decimal?   @db.Decimal(12, 2)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
 
   @@index([userId])
   @@index([orderStatus, paidAt])
@@ -263,7 +280,11 @@ model TopUp {
   packId      String?
   kind        TopUpKind
   amount      Int
-  price       Int
+  price       Int // what the therapist pays (after any offer)
+  // Price before a sale offer, and the offer's name; null without one.
+  listPrice   Int?
+  offerId     String?
+  offerName   String?
   status      TopUpStatus      @default(PENDING)
   note        String?
   activatedAt DateTime?
@@ -273,6 +294,32 @@ model TopUp {
 
   @@index([therapistId, status, expiresAt])
   @@index([status])
+}
+
+// Sale offers: an automatic discount (no code) on plans, therapist-built
+// custom plans and/or top-ups between startsAt and endsAt. Admin-managed at
+// /admin/offers. When several apply, or a coupon is also entered, the biggest
+// discount wins (an offer beats an equal coupon, so no coupon use is spent).
+model Offer {
+  id                   String      @id @default(uuid())
+  name                 String // shown on the badge, e.g. "Diwali sale"
+  description          String?
+  type                 CouponType  @default(PERCENT)
+  discountValue        Int
+  // Catalog plans: planIds empty = every paid plan, when appliesToPlans.
+  appliesToPlans       Boolean     @default(true)
+  planIds              String[]    @default([])
+  appliesToCustomPlans Boolean     @default(false)
+  // Top-up kinds it discounts; empty = no top-ups.
+  topUpKinds           TopUpKind[] @default([])
+  startsAt             DateTime?
+  endsAt               DateTime?
+  isActive             Boolean     @default(true)
+  createdBy            String? // admin uid
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  @@index([isActive])
 }
 
 // Discount codes for paid plan checkout. Admin-managed. A redemption is a

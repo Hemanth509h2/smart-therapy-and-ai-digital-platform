@@ -130,6 +130,7 @@ router.get('/admin/subscriptions', handle(async (req, res) => {
       status: r.status,
       priceMonthly: r.plan.priceMonthly,
       couponCode: r.couponCode,
+      offerName: r.offerName,
       subtotal: r.subtotal ?? r.plan.priceMonthly * r.months,
       discount: r.discount ?? 0,
       total: r.total ?? r.plan.priceMonthly * r.months,
@@ -320,6 +321,8 @@ router.post('/admin/subscriptions/requests/:id', handle(async (request, res) => 
       therapistId: req.therapistId,
       couponCode: removeCoupon ? null : req.couponCode,
       excludeRequestId: req.id,
+      // The offer the therapist was shown stays, even if it has ended since.
+      keepOfferId: req.offerId,
     });
     if (!price.ok) {
       return res.status(400).json({ error: req.couponCode ? `Coupon ${req.couponCode}: ${price.error} Approve without the coupon, or reject.` : price.error });
@@ -328,6 +331,8 @@ router.post('/admin/subscriptions/requests/:id', handle(async (request, res) => 
     const pricing = {
       couponId: priced.coupon?.couponId ?? null,
       couponCode: priced.coupon?.couponCode ?? null,
+      offerId: priced.offer?.offerId ?? null,
+      offerName: priced.offer?.offerName ?? null,
       subtotal: priced.subtotal,
       discount: priced.discount,
       total: priced.total,

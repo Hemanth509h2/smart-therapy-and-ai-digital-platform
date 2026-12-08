@@ -14,12 +14,18 @@ import { adminFetch, inr, num } from '@/lib/adminApi';
 import { caughtErrorMessage } from '@/lib/apiError';
 import { toast } from '@/components/practice/ui';
 
-type Kind = 'SESSIONS' | 'CLIENTS' | 'AI_REPORTS';
-const KIND_LABEL: Record<Kind, string> = { SESSIONS: 'Sessions', CLIENTS: 'Clients', AI_REPORTS: 'AI reports' };
+type Kind = 'SESSIONS' | 'CLIENTS' | 'AI_REPORTS' | 'STT_MINUTES';
+const KIND_LABEL: Record<Kind, string> = {
+  SESSIONS: 'Sessions',
+  CLIENTS: 'Clients',
+  AI_REPORTS: 'AI reports',
+  STT_MINUTES: 'Transcription minutes',
+};
 const KIND_HINT: Record<Kind, string> = {
   SESSIONS: 'Extra sessions for the calendar month they are bought in.',
   CLIENTS: 'Extra clients until the professional’s plan term ends.',
   AI_REPORTS: 'Extra AI session reports for the calendar month they are bought in.',
+  STT_MINUTES: 'Extra live-transcription minutes for the calendar month they are bought in.',
 };
 
 interface Pack {

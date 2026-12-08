@@ -49,6 +49,7 @@ interface PlanRequest {
   status: 'PENDING' | 'AWAITING_PAYMENT';
   priceMonthly: number;
   couponCode: string | null;
+  offerName?: string | null;
   subtotal: number;
   discount: number;
   total: number;
@@ -413,6 +414,10 @@ function RequestPrice({ r }: { r: PlanRequest }) {
         <>
           <s style={{ color: 'var(--ink-muted)' }}>{inr(r.subtotal)}</s> <b>{r.total === 0 ? '₹0' : inr(r.total)}</b> with coupon <b>{r.couponCode}</b>
         </>
+      ) : r.offerName ? (
+        <>
+          <s style={{ color: 'var(--ink-muted)' }}>{inr(r.subtotal)}</s> <b>{r.total === 0 ? '₹0' : inr(r.total)}</b> with the <b>{r.offerName}</b> offer
+        </>
       ) : (
         <b>{r.total === 0 ? 'Free' : inr(r.total)}</b>
       )}
@@ -437,11 +442,20 @@ function ApproveModal({ request, onClose, onDone }: { request: PlanRequest | nul
   }, [request]);
 
   // The requested price; the server re-prices on approval (a different term
-  // changes the coupon discount too).
+  // changes the coupon or offer discount too). A request priced with a sale
+  // offer keeps it even if the offer has ended; removing a coupon lets any
+  // running offer apply instead, so that total is only known on approval.
   const termChanged = !!request && Number(months) !== request.months;
   const subtotal = request ? request.priceMonthly * Number(months) : 0;
   const withCoupon = !!request?.couponCode && !removeCoupon;
-  const total = !request ? 0 : !withCoupon ? subtotal : termChanged ? null : request.total;
+  const withOffer = !!request?.offerName && !request?.couponCode;
+  const total = !request
+    ? 0
+    : removeCoupon
+      ? null
+      : withCoupon || withOffer
+        ? termChanged ? null : request.total
+        : subtotal;
 
   const quota = request?.toolQuota ?? null;
   const toggle = (id: string) =>
@@ -508,6 +522,12 @@ function ApproveModal({ request, onClose, onDone }: { request: PlanRequest | nul
               </div>
               <Checkbox checked={removeCoupon} onChange={setRemoveCoupon} label="Approve without the coupon" />
             </>
+          )}
+          {withOffer && (
+            <div className="flex justify-between">
+              <span style={{ color: 'var(--ink-muted)' }}>{request.offerName} offer (kept even if it has ended)</span>
+              <span>{termChanged ? 'recalculated on approval' : `−${inr(request.discount)}`}</span>
+            </div>
           )}
           <div className="flex justify-between font-semibold">
             <span>They pay</span>

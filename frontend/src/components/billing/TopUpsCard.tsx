@@ -13,6 +13,7 @@ const ROWS: Array<{ key: LimitName; label: string; per: string }> = [
   { key: 'sessions', label: 'Sessions', per: 'this month' },
   { key: 'clients', label: 'Clients', per: 'in total' },
   { key: 'aiReports', label: 'AI session reports', per: 'this month' },
+  { key: 'sttMinutes', label: 'Transcription minutes', per: 'this month' },
 ];
 
 export function TopUpsCard({ reloadKey }: { reloadKey?: unknown }) {

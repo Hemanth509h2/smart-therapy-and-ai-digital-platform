@@ -1,6 +1,7 @@
 'use client';
 
-// Buy a top-up (extra sessions, clients or AI reports) from wherever the
+// Buy a top-up (extra sessions, clients, AI reports or transcription minutes,
+// as a pack or a custom amount at the admin's per-item price) from wherever the
 // therapist hit a plan limit. TopUpHost, mounted once in the root layout,
 // opens TopUpDialog when apiFetch announces a 402 PLAN_LIMIT_REACHED with
 // canTopUp (PLAN_LIMIT_EVENT); the Plans page opens it from its Top-ups card.
@@ -18,12 +19,13 @@ import { apiErrorMessage, caughtErrorMessage, toastApiError } from '@/lib/apiErr
 import { openCashfreeCheckout } from '@/lib/cashfree';
 import { fmtDate } from '@/lib/practice';
 import {
-  fetchTopUps, KIND_EXPIRY_NOTE, KIND_OF_LIMIT, KIND_TITLE, lastDay,
+  customTopUpPrice, fetchTopUps, KIND_EXPIRY_NOTE, KIND_OF_LIMIT, KIND_TITLE, KIND_UNIT, lastDay, TOP_UP_KINDS,
   type LimitName, type TopUpKind, type TopUpRow, type TopUpState,
 } from '@/lib/topUps';
+import { offerEnds, topUpOfferPrice } from '@/lib/offers';
 
-const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
-const KINDS: TopUpKind[] = ['SESSIONS', 'CLIENTS', 'AI_REPORTS'];
+const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const KINDS: TopUpKind[] = TOP_UP_KINDS;
 
 /** Asks the backend whether a top-up order was paid; true once it has started. */
 export async function confirmTopUpPayment(orderId: string): Promise<boolean> {
@@ -56,6 +58,9 @@ export function TopUpDialog({
   const [state, setState] = useState<TopUpState | null>(null);
   const [loadError, setLoadError] = useState('');
   const [packId, setPackId] = useState<string | null>(null);
+  // A custom amount of this kind is selected instead of a pack.
+  const [customKind, setCustomKind] = useState<TopUpKind | null>(null);
+  const [customAmount, setCustomAmount] = useState('10');
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -74,16 +79,35 @@ export function TopUpDialog({
   useEffect(() => {
     if (!open) return;
     setPackId(null);
+    setCustomKind(null);
     load().then((s) => {
       if (!s) return;
       const first = s.packs.find((p) => (!focusKind || p.kind === focusKind) && s.kinds[p.kind]?.available);
       setPackId(first?.id ?? null);
+      // No pack for it, but a custom amount is offered: start there.
+      if (!first) {
+        const k = (focusKind ? [focusKind] : KINDS).find((kk) => s.kinds[kk]?.custom);
+        if (k) setCustomKind(k);
+      }
     });
   }, [open, focusKind, load]);
 
   const kinds = focusKind ? [focusKind] : KINDS;
   const packs = state?.packs.filter((p) => kinds.includes(p.kind) && state.kinds[p.kind]?.available) ?? [];
-  const pack = packs.find((p) => p.id === packId) ?? null;
+  const customKinds = state ? kinds.filter((k) => state.kinds[k]?.custom) : [];
+  const rateOf = (k: TopUpKind) => state?.customRates?.[k] ?? 0;
+  const maxOf = (k: TopUpKind) => state?.customMax?.[k] ?? 0;
+  const amountNum = Number(customAmount);
+  const customValid = !!customKind && Number.isInteger(amountNum) && amountNum >= 1 && amountNum <= maxOf(customKind);
+  // A custom amount at the admin's rate, less the best running offer (as the server prices it).
+  const customPrice = (k: TopUpKind, n: number) => topUpOfferPrice(state?.offers ?? [], k, customTopUpPrice(rateOf(k), n));
+  const pack = customKind ? null : packs.find((p) => p.id === packId) ?? null;
+  // What would be bought: a pack, or a custom amount priced like the backend does.
+  const item = pack
+    ? { kind: pack.kind, price: pack.price, body: { packId: pack.id } as Record<string, unknown> }
+    : customKind && customValid
+      ? { kind: customKind, price: customPrice(customKind, amountNum).price, body: { kind: customKind, amount: amountNum } as Record<string, unknown> }
+      : null;
   const awaiting = state?.requests.filter((r) => kinds.includes(r.kind)) ?? [];
   const approval = !!state?.approvalRequired;
   const blocked = state ? kinds.map((k) => state.kinds[k]).find((k) => k && !k.available && k.reason)?.reason : null;
@@ -94,7 +118,7 @@ export function TopUpDialog({
   };
 
   // Checkout for a pack (pay now) or an approved request (topUpId).
-  const checkout = async (body: { packId?: string; topUpId?: string }) => {
+  const checkout = async (body: Record<string, unknown>) => {
     if (phone.replace(/\D/g, '').length < 10) {
       toast('Please enter a 10-digit phone number.', 'warning');
       return;
@@ -128,13 +152,13 @@ export function TopUpDialog({
   };
 
   const request = async () => {
-    if (!pack) return;
+    if (!item) return;
     setBusy(true);
     try {
       const res = await apiFetch('/api/top-ups', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ packId: pack.id }),
+        body: JSON.stringify(item.body),
       });
       if (!res.ok) await toastApiError(res, 'send the request');
       else toast("Request sent. We'll email you once an admin approves it; then you can pay.");
@@ -161,9 +185,9 @@ export function TopUpDialog({
   };
 
   const payable = awaiting.find((r) => r.status === 'AWAITING_PAYMENT');
-  const pendingSameKind = pack ? awaiting.some((r) => r.kind === pack.kind) : false;
-  const needsPhone = (!approval && !!pack) || !!payable;
-  const expiresAt = pack ? state?.kinds[pack.kind]?.expiresAt : null;
+  const pendingSameKind = item ? awaiting.some((r) => r.kind === item.kind) : false;
+  const needsPhone = (!approval && !!item) || !!payable;
+  const expiresAt = item ? state?.kinds[item.kind]?.expiresAt : null;
 
   return (
     <DsDialog
@@ -186,13 +210,13 @@ export function TopUpDialog({
               {busy ? 'Processing…' : `Pay ${inr(payable.price)}`}
             </button>
           ) : (
-            pack && (
+            item && (
               <button
                 className="ds-btn ds-btn-clay"
                 disabled={busy || (approval && pendingSameKind)}
-                onClick={() => (approval ? request() : checkout({ packId: pack.id }))}
+                onClick={() => (approval ? request() : checkout(item.body))}
               >
-                {busy ? 'Processing…' : approval ? 'Request approval' : `Pay ${inr(pack.price)}`}
+                {busy ? 'Processing…' : approval ? 'Request approval' : `Pay ${inr(item.price)}`}
               </button>
             )
           )}
@@ -221,7 +245,10 @@ export function TopUpDialog({
                   style={{ border: '1px solid var(--ds-border)' }}
                 >
                   <span className="min-w-0 flex-1">
-                    <b>{r.label}</b> · {inr(r.price)}
+                    <b>{r.label}</b> ·{' '}
+                    {r.listPrice != null && r.listPrice > r.price && <s style={{ marginRight: 4 }}>{inr(r.listPrice)}</s>}
+                    {inr(r.price)}
+                    {r.offerName ? ` (${r.offerName})` : ''}
                     <br />
                     <span style={{ color: 'var(--ds-muted)' }}>
                       {r.status === 'PENDING' ? 'Waiting for an admin to approve' : 'Approved — pay below to start it'}
@@ -239,14 +266,17 @@ export function TopUpDialog({
             <div className="space-y-2" role="radiogroup" aria-label="Top-up">
               <div className="eyebrow">Choose a top-up</div>
               {packs.map((p) => {
-                const on = p.id === packId;
+                const on = !customKind && p.id === packId;
                 return (
                   <button
                     key={p.id}
                     type="button"
                     role="radio"
                     aria-checked={on}
-                    onClick={() => setPackId(p.id)}
+                    onClick={() => {
+                      setPackId(p.id);
+                      setCustomKind(null);
+                    }}
                     className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14px] transition-colors"
                     style={{
                       border: `1.5px solid ${on ? 'var(--ds-clay)' : 'var(--ds-border)'}`,
@@ -261,7 +291,16 @@ export function TopUpDialog({
                           {KIND_TITLE[p.kind]}
                         </span>
                       )}
+                      {p.offerName && (
+                        <span className="block text-[12px]" style={{ color: 'var(--ds-clay-ink)' }}>
+                          {p.offerName}
+                          {offerEnds(p.offerEndsAt) ? ` · ${offerEnds(p.offerEndsAt)}` : ''}
+                        </span>
+                      )}
                     </span>
+                    {p.listPrice != null && p.listPrice > p.price && (
+                      <s style={{ color: 'var(--ds-muted)' }}>{inr(p.listPrice)}</s>
+                    )}
                     <b>{inr(p.price)}</b>
                   </button>
                 );
@@ -269,15 +308,81 @@ export function TopUpDialog({
             </div>
           )}
 
-          {pack && !payable && (
+          {!payable && customKinds.length > 0 && (
+            <div className="space-y-2">
+              <div className="eyebrow">Or choose your own amount</div>
+              {customKinds.map((k) => {
+                const on = customKind === k;
+                return (
+                  <div
+                    key={k}
+                    className="rounded-xl px-3 py-2.5 text-[14px]"
+                    style={{
+                      border: `1.5px solid ${on ? 'var(--ds-clay)' : 'var(--ds-border)'}`,
+                      background: on ? 'var(--ds-clay-soft)' : 'transparent',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => setCustomKind(k)}
+                      className="flex w-full items-center gap-3 text-left"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <b>{KIND_TITLE[k]}</b>
+                        <span style={{ color: 'var(--ds-muted)' }}> · {inr(rateOf(k))} per {KIND_UNIT[k][0]}</span>
+                      </span>
+                      {on && customValid && (() => {
+                        const list = customTopUpPrice(rateOf(k), amountNum);
+                        const sale = customPrice(k, amountNum);
+                        return (
+                          <span className="text-right">
+                            {sale.offer && <s style={{ color: 'var(--ds-muted)', marginRight: 6 }}>{inr(list)}</s>}
+                            <b>{inr(sale.price)}</b>
+                            {sale.offer && (
+                              <span className="block text-[12px]" style={{ color: 'var(--ds-clay-ink)' }}>{sale.offer.name}</span>
+                            )}
+                          </span>
+                        );
+                      })()}
+                    </button>
+                    {on && (
+                      <label className="mt-2 flex items-center gap-2">
+                        <span style={{ color: 'var(--ds-muted)' }}>How many {KIND_UNIT[k][1]}?</span>
+                        <input
+                          className="ds-input"
+                          type="number"
+                          min={1}
+                          max={maxOf(k)}
+                          step={1}
+                          inputMode="numeric"
+                          value={customAmount}
+                          onChange={(e) => setCustomAmount(e.target.value)}
+                          style={{ width: 120 }}
+                        />
+                      </label>
+                    )}
+                    {on && !customValid && (
+                      <span className="mt-1 block text-[12px]" style={{ color: 'var(--ds-red)' }}>
+                        Enter a whole number from 1 to {maxOf(k).toLocaleString('en-IN')}.
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {item && !payable && (
             <p className="lsub">
-              {KIND_EXPIRY_NOTE[pack.kind]}
+              {KIND_EXPIRY_NOTE[item.kind]}
               {expiresAt && <> Bought now, it can be used until <b>{fmtDate(lastDay(expiresAt))}</b>.</>} One-time
               purchase; it never renews.
             </p>
           )}
 
-          {!payable && packs.length === 0 && (
+          {!payable && packs.length === 0 && customKinds.length === 0 && (
             <p className="lsub">
               {blocked || 'No top-ups are on sale for this right now.'} You can also upgrade on the{' '}
               <a href="/plans" style={{ textDecoration: 'underline' }}>

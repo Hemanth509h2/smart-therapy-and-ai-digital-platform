@@ -162,6 +162,9 @@ model Session {
   scheduledAt        DateTime
   startedAt          DateTime?
   endedAt            DateTime?
+  // When live transcription was first started (the first /api/stt-token).
+  // Transcription minutes for the plan limit count from here to endedAt.
+  transcribedFrom    DateTime?
   confirmedByPatient Boolean          @default(false)
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
@@ -177,6 +180,7 @@ model Session {
   @@index([status, scheduledAt])
   @@index([startedAt])
   @@index([therapistId, createdAt]) // plan limits: sessions created this month
+  @@index([therapistId, transcribedFrom]) // plan limits: transcription minutes this month
   @@index([status, endedAt]) // usage and reports: completed sessions by end time
 }
 

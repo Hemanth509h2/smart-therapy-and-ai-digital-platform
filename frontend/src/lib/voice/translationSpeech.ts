@@ -22,7 +22,7 @@
 // staadCancel() also cuts a translated line short. Accepted: the line is
 // still on screen as a caption.
 
-import { normaliseForSpeech, type VoiceLanguage } from './staadVoice'
+import { isVoiceAllowed, normaliseForSpeech, type VoiceLanguage } from './staadVoice'
 import { isZonos3Active, speakZonos3, zonosVoiceForCaption } from './zonos3'
 
 const MAX_PENDING = 2
@@ -61,7 +61,7 @@ export function onTranslationSpeaking(listener: (speaking: boolean) => void): ()
 /** Queue a translated line in a two-letter caption language ('en', 'hi', ...). */
 export function speakTranslation(text: string, code: string): void {
   const clean = text.trim()
-  if (!clean || typeof window === 'undefined') return
+  if (!clean || typeof window === 'undefined' || !isVoiceAllowed()) return
   pending.push({ text: clean, code, at: Date.now() })
   while (pending.length > MAX_PENDING) pending.shift()
   next()

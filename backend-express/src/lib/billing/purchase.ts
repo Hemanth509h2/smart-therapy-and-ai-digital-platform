@@ -8,6 +8,7 @@
 import { randomUUID } from 'crypto';
 import type { Plan, Prisma } from '.prisma/app-client';
 import { applyCoupon, lockAndRecheckCoupon } from '@/lib/billing/coupons';
+import { bestPlanOffer, liveOffers } from '@/lib/billing/offers';
 import { activatePlan } from '@/lib/billing/subscriptions';
 import { PublicError } from '@/lib/http/apiError';
 
@@ -35,12 +36,21 @@ export const TERM_ERROR = 'Choose a monthly or 3-month term.';
 
 export interface Priced {
   subtotal: number;
+  /** The coupon's or the offer's amount: never both (they don't stack). */
   discount: number;
   total: number;
   coupon: { couponId: string; couponCode: string } | null;
+  offer: { offerId: string; offerName: string } | null;
+  /** A valid coupon was entered but the offer took at least as much off, so it wasn't used. */
+  couponSkipped?: boolean;
 }
 
-/** Prices `months` of `plan`, with the coupon if one is given. */
+/**
+ * Prices `months` of `plan`: the best running sale offer, or the coupon if
+ * one is given and it takes more off (the offer wins a tie, so no coupon use
+ * is spent). `keepOfferId`: the offer a request was priced with, honoured at
+ * approval even if it has ended since.
+ */
 export async function pricePurchase(opts: {
   plan: Plan;
   months: number;
@@ -49,17 +59,29 @@ export async function pricePurchase(opts: {
   excludeRequestId?: string;
   /** verifiedEmailOf(auth) when the therapist is the caller (email-bound coupons). */
   verifiedEmail?: string | null;
+  keepOfferId?: string | null;
 }): Promise<{ ok: true; priced: Priced } | { ok: false; error: string }> {
   const subtotal = opts.plan.priceMonthly * opts.months;
-  if (!opts.couponCode || !String(opts.couponCode).trim()) {
-    return { ok: true, priced: { subtotal, discount: 0, total: subtotal, coupon: null } };
-  }
+  const best = subtotal > 0 ? bestPlanOffer(await liveOffers(opts.keepOfferId), opts.plan, subtotal) : null;
+  const withOffer = (extra?: Partial<Priced>): Priced => ({
+    subtotal,
+    discount: best?.discount ?? 0,
+    total: subtotal - (best?.discount ?? 0),
+    coupon: null,
+    offer: best ? { offerId: best.offer.id, offerName: best.offer.name } : null,
+    ...extra,
+  });
+  if (!opts.couponCode || !String(opts.couponCode).trim()) return { ok: true, priced: withOffer() };
   if (subtotal <= 0) return { ok: false, error: 'Coupons only apply to paid plans.' };
   const r = await applyCoupon(opts.couponCode, opts);
   if (!r.ok) return r;
+  if (best && best.discount >= r.discount) return { ok: true, priced: withOffer({ couponSkipped: true }) };
   return {
     ok: true,
-    priced: { subtotal: r.subtotal, discount: r.discount, total: r.total, coupon: { couponId: r.coupon.id, couponCode: r.coupon.code } },
+    priced: {
+      subtotal: r.subtotal, discount: r.discount, total: r.total,
+      coupon: { couponId: r.coupon.id, couponCode: r.coupon.code }, offer: null,
+    },
   };
 }
 
@@ -123,7 +145,9 @@ export async function activateFreePurchase(
     subscriptionId,
   });
 
-  if (opts.priced.coupon) {
+  // A ₹0 Payment records the coupon use (counted toward its limits) or the
+  // offer that made the plan free.
+  if (opts.priced.coupon || opts.priced.offer) {
     await tx.payment.create({
       data: {
         id: `free_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -132,7 +156,7 @@ export async function activateFreePurchase(
         currency: 'INR',
         orderStatus: 'PAID',
         environment: 'none',
-        paymentMessage: 'No payment needed: ₹0 after coupon',
+        paymentMessage: `No payment needed: ₹0 after ${opts.priced.coupon ? 'coupon' : 'offer'}`,
         paidAt: new Date(),
         planId: opts.plan.id,
         therapistId: opts.therapistId,
@@ -140,8 +164,10 @@ export async function activateFreePurchase(
         modules: grantedModules,
         subscriptionId,
         requestId: opts.requestId ?? null,
-        couponId: opts.priced.coupon.couponId,
-        couponCode: opts.priced.coupon.couponCode,
+        couponId: opts.priced.coupon?.couponId ?? null,
+        couponCode: opts.priced.coupon?.couponCode ?? null,
+        offerId: opts.priced.offer?.offerId ?? null,
+        offerName: opts.priced.offer?.offerName ?? null,
         discount: opts.priced.discount,
       },
     });

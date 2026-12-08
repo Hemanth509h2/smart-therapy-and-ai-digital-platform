@@ -14,6 +14,7 @@ import { alertAdmins, deliver, notify } from '@/lib/email/notify';
 import { planCancelledEmail, planRequestReceivedEmail } from '@/lib/email/templates';
 import { planCancelledAlert, planRequestAlert } from '@/lib/email/templates';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { customPlanProblem } from '@/lib/billing/customPlan';
 
 export const router = Router();
 
@@ -82,6 +83,7 @@ router.get('/subscriptions', handle(async (req, res) => {
             modules: pending.modules,
             status: pending.status,
             couponCode: pending.couponCode,
+            offerName: pending.offerName,
             subtotal: pending.subtotal ?? pending.plan.priceMonthly * pending.months,
             discount: pending.discount ?? 0,
             total: pending.total ?? pending.plan.priceMonthly * pending.months,
@@ -196,6 +198,8 @@ router.post('/subscriptions/request', handle(async (req, res) => {
     if (!plan || !plan.isActive) {
       return res.status(404).json({ error: 'That plan is no longer available. Choose another plan on the Plans page.' });
     }
+    const custom = await customPlanProblem(plan, therapistId);
+    if (custom) return res.status(custom.status).json({ error: custom.error });
     if (existingPending) {
       return res.status(409).json({
           error:
@@ -243,6 +247,8 @@ router.post('/subscriptions/request', handle(async (req, res) => {
         note: note?.trim() || null,
         couponId: priced.coupon?.couponId ?? null,
         couponCode: priced.coupon?.couponCode ?? null,
+        offerId: priced.offer?.offerId ?? null,
+        offerName: priced.offer?.offerName ?? null,
         subtotal: priced.subtotal,
         discount: priced.discount,
         total: priced.total,

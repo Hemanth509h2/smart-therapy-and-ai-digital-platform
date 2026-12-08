@@ -24,6 +24,8 @@ interface Plan {
   maxClients: number | null;
   maxSessionsPerMonth: number | null;
   maxAiReportsPerMonth: number | null;
+  maxSttMinutesPerMonth: number | null;
+  ttsIncluded: boolean;
   subscriberCount: number;
   requestCount: number;
   pendingRequestCount: number;
@@ -46,10 +48,12 @@ const blankForm = {
   maxClients: '',
   maxSessionsPerMonth: '',
   maxAiReportsPerMonth: '',
+  maxSttMinutesPerMonth: '',
+  ttsIncluded: true,
 };
 type Form = typeof blankForm;
 
-type Limits = { maxClients: number | null; maxSessionsPerMonth: number | null; maxAiReportsPerMonth: number | null };
+type Limits = { maxClients: number | null; maxSessionsPerMonth: number | null; maxAiReportsPerMonth: number | null; maxSttMinutesPerMonth: number | null; ttsIncluded: boolean };
 
 const limitText = (n: number | null, unit: string, unlimited: string) =>
   n == null ? unlimited : `${n.toLocaleString('en-IN')} ${unit}`;
@@ -62,6 +66,8 @@ function builtInFeatures(toolQuota: number | null, limits: Limits) {
     limitText(limits.maxClients, limits.maxClients === 1 ? 'active client' : 'active clients', 'Unlimited clients'),
     limitText(limits.maxSessionsPerMonth, 'sessions a month', 'Unlimited sessions'),
     limitText(limits.maxAiReportsPerMonth, 'AI session reports a month', 'Unlimited AI session reports'),
+    limitText(limits.maxSttMinutesPerMonth, 'live-transcription minutes a month', 'Unlimited live transcription'),
+    ...(limits.ttsIncluded ? ['Voice: spoken modules and read-aloud translation'] : []),
     'Session notes',
     'Progress tracking with PDF/CSV export',
     'Monthly or 3-month terms',
@@ -128,6 +134,8 @@ export default function AdminPlansPage() {
                 <Stat label="Clients" value={p.maxClients == null ? 'Unlimited' : num(p.maxClients)} />
                 <Stat label="Sessions / mo" value={p.maxSessionsPerMonth == null ? 'Unlimited' : num(p.maxSessionsPerMonth)} />
                 <Stat label="AI reports / mo" value={p.maxAiReportsPerMonth == null ? 'Unlimited' : num(p.maxAiReportsPerMonth)} />
+                <Stat label="Transcription / mo" value={p.maxSttMinutesPerMonth == null ? 'Unlimited' : `${num(p.maxSttMinutesPerMonth)} min`} />
+                <Stat label="Voice (TTS)" value={p.ttsIncluded ? 'Included' : 'Not included'} />
                 <Stat label="Subscribers" value={num(p.subscriberCount)} />
                 <Stat label="Requests" value={p.pendingRequestCount ? `${num(p.requestCount)} (${num(p.pendingRequestCount)} pending)` : num(p.requestCount)} />
               </dl>
@@ -205,6 +213,8 @@ function toForm(p: Plan | 'new' | null): Form {
     maxClients: p.maxClients == null ? '' : String(p.maxClients),
     maxSessionsPerMonth: p.maxSessionsPerMonth == null ? '' : String(p.maxSessionsPerMonth),
     maxAiReportsPerMonth: p.maxAiReportsPerMonth == null ? '' : String(p.maxAiReportsPerMonth),
+    maxSttMinutesPerMonth: p.maxSttMinutesPerMonth == null ? '' : String(p.maxSttMinutesPerMonth),
+    ttsIncluded: p.ttsIncluded !== false,
   };
 }
 
@@ -230,6 +240,7 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
       ['maxClients', 'Client limit'],
       ['maxSessionsPerMonth', 'Sessions per month'],
       ['maxAiReportsPerMonth', 'AI reports per month'],
+      ['maxSttMinutesPerMonth', 'Transcription minutes per month'],
     ] as const;
     for (const [key, label] of limitFields) {
       const v = form[key].trim();
@@ -311,15 +322,17 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
             </Field>
           </div>
           <Field label="Usage limits" hint="Leave a box blank for unlimited.">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <LimitInput label="Active clients" value={form.maxClients} onChange={(v) => set('maxClients', v)} />
               <LimitInput label="Sessions / month" value={form.maxSessionsPerMonth} onChange={(v) => set('maxSessionsPerMonth', v)} />
               <LimitInput label="AI reports / month" value={form.maxAiReportsPerMonth} onChange={(v) => set('maxAiReportsPerMonth', v)} />
+              <LimitInput label="Live-transcription (STT) minutes / month" value={form.maxSttMinutesPerMonth} onChange={(v) => set('maxSttMinutesPerMonth', v)} />
             </div>
           </Field>
           <div className="flex flex-wrap gap-4">
             <Checkbox checked={form.unlimited} onChange={(v) => set('unlimited', v)} label="Unlimited (all tools)" />
             <Checkbox checked={form.isActive} onChange={(v) => set('isActive', v)} label="Active (visible to professionals)" />
+            <Checkbox checked={form.ttsIncluded} onChange={(v) => set('ttsIncluded', v)} label="Voice (TTS): spoken modules and read-aloud translation" />
           </div>
 
           <Field label={`Features (${custom.length}/${MAX_FEATURES})`} hint="Bullet points on the plan card. Leave empty to use the built-in list.">
@@ -386,6 +399,8 @@ function parseLimits(form: Form): Limits {
     maxClients: v(form.maxClients),
     maxSessionsPerMonth: v(form.maxSessionsPerMonth),
     maxAiReportsPerMonth: v(form.maxAiReportsPerMonth),
+    maxSttMinutesPerMonth: v(form.maxSttMinutesPerMonth),
+    ttsIncluded: form.ttsIncluded,
   };
 }
 

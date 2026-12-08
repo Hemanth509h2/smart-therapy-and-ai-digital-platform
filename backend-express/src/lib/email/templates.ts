@@ -252,13 +252,14 @@ export function planRequestDeclinedEmail(p: { firstName?: string | null; planNam
 
 export function paymentReceiptEmail(p: {
   firstName?: string | null; planName: string; months: number; amount: number;
-  discount?: number | null; couponCode?: string | null; orderId: string; paidAt: Date; periodEnd?: Date | null;
+  discount?: number | null; couponCode?: string | null; offerName?: string | null; orderId: string; paidAt: Date; periodEnd?: Date | null;
 }): EmailContent {
   const details: Array<[string, string]> = [
     ['Plan', p.planName],
     ['Term', plural(p.months, 'month')],
   ];
   if (p.couponCode) details.push(['Coupon', `${p.couponCode}${p.discount ? ` (−${formatInr(p.discount)})` : ''}`]);
+  else if (p.offerName) details.push(['Offer', `${p.offerName}${p.discount ? ` (−${formatInr(p.discount)})` : ''}`]);
   details.push(['Amount paid', formatInr(p.amount)], ['Order ID', p.orderId], ['Paid on', formatDateTimeIST(p.paidAt)]);
   if (p.periodEnd) details.push(['Plan ends', formatDateIST(p.periodEnd)]);
   return {

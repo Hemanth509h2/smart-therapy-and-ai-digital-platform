@@ -210,8 +210,9 @@ export function useSessionTranscription({
       // The relay verifies this token when its STT_TOKEN_SECRET is set.
       // Dev without a secret may proceed tokenless; production may not.
       let token = ''
-      // 401/403/404 (signed out, not this session's therapist) won't fix
-      // themselves; anything else (5xx, timeout, network) is retried.
+      // 401/403/404 (signed out, not this session's therapist) and 402 (the
+      // plan's transcription minutes are used up) won't fix themselves;
+      // anything else (5xx, timeout, network) is retried.
       let permanent = false
       try {
         const { auth } = await import('@/lib/firebase')
@@ -225,7 +226,7 @@ export function useSessionTranscription({
           signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
         })
         if (!res.ok) {
-          permanent = res.status === 401 || res.status === 403 || res.status === 404
+          permanent = res.status === 401 || res.status === 402 || res.status === 403 || res.status === 404
           throw new Error(await apiErrorMessage(res, 'start live transcription'))
         }
         const data = await res.json()

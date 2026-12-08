@@ -10,20 +10,23 @@ import { optStr, reqStr } from '@/lib/http/validate';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
 import { getSetting } from '@/lib/core/settings';
 import { currentPlanLimits, ownLimits, planUsage } from '@/lib/billing/planLimits';
-import { topUpBlockedReason, topUpExpiry, topUpLabel, TOP_UP_KINDS } from '@/lib/billing/topUps';
+import { CUSTOM_TOP_UP_MAX, customTopUpRates, resolveTopUpChoice, topUpBlockedReason, topUpExpiry, topUpLabel, TOP_UP_KINDS } from '@/lib/billing/topUps';
 import { alertAdmins } from '@/lib/email/notify';
+import { liveOffers, offerView, priceTopUpWithOffers } from '@/lib/billing/offers';
 import { topUpRequestAlert } from '@/lib/email/templates';
 
 export const router = Router();
 
 const serializeTopUp = (t: {
-  id: string; kind: string; amount: number; price: number; status: string;
-  activatedAt: Date | null; expiresAt: Date | null; createdAt: Date;
+  id: string; kind: string; amount: number; price: number; listPrice: number | null; offerName: string | null;
+  status: string; activatedAt: Date | null; expiresAt: Date | null; createdAt: Date;
 }) => ({
   id: t.id,
   kind: t.kind,
   amount: t.amount,
   price: t.price,
+  listPrice: t.listPrice,
+  offerName: t.offerName,
   label: topUpLabel(t.kind as any, t.amount),
   status: t.status,
   activatedAt: t.activatedAt,
@@ -44,7 +47,7 @@ router.get('/top-ups', handle(async (req, res) => {
     if (!therapist) return res.status(403).json({ error: 'Only therapists can buy top-ups.' });
 
     const now = new Date();
-    const [limits, usage, approvalRequired, packs, topUps] = await Promise.all([
+    const [limits, usage, approvalRequired, packs, topUps, customRates, offers] = await Promise.all([
       currentPlanLimits(therapist.id),
       planUsage(therapist.id),
       getSetting('billing.topUpApprovalBeforePayment'),
@@ -59,7 +62,10 @@ router.get('/top-ups', handle(async (req, res) => {
         },
         orderBy: { createdAt: 'desc' },
       }),
+      customTopUpRates(),
+      liveOffers(),
     ]);
+    const topUpOffers = offers.filter((o) => o.topUpKinds.length > 0);
 
     const own = limits ? ownLimits(limits) : null;
     const kinds = Object.fromEntries(
@@ -67,7 +73,9 @@ router.get('/top-ups', handle(async (req, res) => {
         TOP_UP_KINDS.map(async (kind) => {
           const reason = topUpBlockedReason(own, kind);
           const expiresAt = reason ? null : await topUpExpiry(appDb, therapist.id, kind, now);
-          return [kind, { available: !reason && packs.some((p) => p.kind === kind), reason, expiresAt }] as const;
+          // Buyable as a pack or, when the admin set a rate, as a custom amount.
+          const custom = !reason && customRates[kind] > 0;
+          return [kind, { available: !reason && (custom || packs.some((p) => p.kind === kind)), custom, reason, expiresAt }] as const;
         })
       )
     );
@@ -79,17 +87,30 @@ router.get('/top-ups', handle(async (req, res) => {
         clients: limits.maxClients,
         sessions: limits.maxSessionsPerMonth,
         aiReports: limits.maxAiReportsPerMonth,
+        sttMinutes: limits.maxSttMinutesPerMonth,
       },
+      ttsIncluded: limits?.ttsIncluded ?? true,
+      // INR per unit for a custom amount (0 = not offered) and the most allowed.
+      customRates,
+      customMax: CUSTOM_TOP_UP_MAX,
       usage,
       kinds,
-      packs: packs.map((p) => ({
-        id: p.id,
-        kind: p.kind,
-        amount: p.amount,
-        price: p.price,
-        name: p.name,
-        label: topUpLabel(p.kind, p.amount),
-      })),
+      // Running sale offers on top-ups (for custom amounts; packs come priced).
+      offers: topUpOffers.map(offerView),
+      packs: packs.map((p) => {
+        const sale = priceTopUpWithOffers(topUpOffers, p.kind, p.price);
+        return {
+          id: p.id,
+          kind: p.kind,
+          amount: p.amount,
+          price: sale.price,
+          listPrice: p.price,
+          offerName: sale.offer?.name ?? null,
+          offerEndsAt: sale.offer?.endsAt ?? null,
+          name: p.name,
+          label: topUpLabel(p.kind, p.amount),
+        };
+      }),
       active: topUps.filter((t) => t.status === 'ACTIVE').map(serializeTopUp),
       requests: topUps.filter((t) => t.status !== 'ACTIVE').map(serializeTopUp),
     });
@@ -98,15 +119,16 @@ router.get('/top-ups', handle(async (req, res) => {
   }
 }));
 
-// POST /api/top-ups — request a pack while 'billing.topUpApprovalBeforePayment'
-// is on. Body: { packId, note? }. One open request per kind at a time.
+// POST /api/top-ups — request a top-up while 'billing.topUpApprovalBeforePayment'
+// is on. Body: { packId, note? } or { kind, amount, note? } for a custom
+// amount. One open request per kind at a time.
 router.post('/top-ups', handle(async (req, res) => {
   try {
     const auth = await requireAuth(req);
     if (!auth.ok) return send(res, auth.response);
     if (await rejectIfLimited(res, { name: 'topup-request', limit: 10, windowMs: 60 * 60 * 1000 }, auth.uid,
       'Too many top-up requests. Wait a while and try again, or contact support.')) return;
-    const packId = reqStr(req.body.packId, 'The top-up', 100);
+    optStr(req.body.packId, 'The top-up', 100);
     const note = optStr(req.body.note, 'The note', 500);
 
     const therapist = await appDb.profileTherapist.findUnique({ where: { userId: auth.uid }, select: { id: true, firstName: true, lastName: true } });
@@ -115,8 +137,8 @@ router.post('/top-ups', handle(async (req, res) => {
       return res.status(409).json({ error: "Top-ups don't need approval right now: you can buy one straight away. Refresh the page." });
     }
 
-    const pack = await appDb.topUpPack.findUnique({ where: { id: packId } });
-    if (!pack || !pack.isActive) return res.status(404).json({ error: 'That top-up is no longer available. Refresh the page to see the current ones.' });
+    const pack = await resolveTopUpChoice(req.body);
+    if (!pack.ok) return res.status(pack.status).json({ error: pack.error });
     const limits = await currentPlanLimits(therapist.id);
     const blocked = topUpBlockedReason(limits && ownLimits(limits), pack.kind);
     if (blocked) return res.status(400).json({ error: blocked });
@@ -134,7 +156,14 @@ router.post('/top-ups', handle(async (req, res) => {
     }
 
     const topUp = await appDb.topUp.create({
-      data: { therapistId: therapist.id, packId: pack.id, kind: pack.kind, amount: pack.amount, price: pack.price, status: 'PENDING', note: note || null },
+      data: {
+        therapistId: therapist.id, packId: pack.packId, kind: pack.kind, amount: pack.amount, price: pack.price,
+        // The offer price is kept for this request through approval and payment.
+        listPrice: pack.offer ? pack.listPrice : null,
+        offerId: pack.offer?.offerId ?? null,
+        offerName: pack.offer?.offerName ?? null,
+        status: 'PENDING', note: note || null,
+      },
     });
     await alertAdmins('billing', topUpRequestAlert({
       therapistName: `${therapist.firstName} ${therapist.lastName}`.trim() || 'A therapist',

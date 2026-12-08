@@ -83,6 +83,8 @@ export async function createCashfreeOrder(opts: {
   /** A top-up purchase (lib/billing/topUps.ts); topUpRequestId when paying for an approved request. */
   topUp?: { therapistId: string; topUpKind: TopUpKind; topUpAmount: number; topUpPackId?: string | null; topUpRequestId?: string };
   coupon?: { couponId: string; couponCode: string; discount: number };
+  /** The sale offer that priced it (never together with a coupon). */
+  offer?: { offerId: string; offerName: string; discount: number };
 }) {
   // customer_id: 3-50 alphanumerics. order_id: 3-45 of [A-Za-z0-9_-].
   const customerId = `u${opts.uid.replace(/[^A-Za-z0-9]/g, '')}`.slice(0, 50).padEnd(3, '0');
@@ -100,6 +102,7 @@ export async function createCashfreeOrder(opts: {
       ...(opts.plan ?? {}),
       ...(opts.topUp ?? {}),
       ...(opts.coupon ?? {}),
+      ...(opts.offer ?? {}),
     },
   });
 
@@ -383,6 +386,7 @@ async function sendPaymentEmails(orderId: string, ok: boolean) {
             amount,
             discount: payment.discount != null ? Number(payment.discount) : null,
             couponCode: payment.couponCode,
+            offerName: payment.offerName,
             orderId: payment.id,
             paidAt: payment.paidAt ?? new Date(),
             periodEnd: subscription?.currentPeriodEnd ?? null,

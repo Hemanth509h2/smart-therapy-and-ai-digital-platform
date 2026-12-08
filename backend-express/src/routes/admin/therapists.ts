@@ -348,6 +348,9 @@ router.post('/admin/therapists/:id/grant', handle(async (req, res) => {
 
     const plan = planId ? await appDb.plan.findUnique({ where: { id: String(planId) } }) : null;
     if (!plan) return res.status(404).json({ error: "We couldn't find this plan. It may have been deleted." });
+    if (plan.ownerTherapistId && plan.ownerTherapistId !== therapist.id) {
+      return res.status(400).json({ error: 'That is another professional’s custom plan. Pick one of the regular plans.' });
+    }
 
     const months_ = Number(months);
     if (!Number.isInteger(months_) || months_ < 1 || months_ > 36) {

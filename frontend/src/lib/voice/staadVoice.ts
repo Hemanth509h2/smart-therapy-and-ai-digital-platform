@@ -584,8 +584,27 @@ function dispatch(options: SpeakOptions) {
  * The text is normalised for pronunciation (see normaliseForSpeech) and routed
  * to the voice matching its script, so modules can pass display strings as-is.
  */
+// The therapist's plan can leave voice (TTS) out; the session room sets this
+// from /api/livekit-token. Default on, so pages outside a session still speak.
+let voiceAllowed = true
+
+/** Turn spoken output on or off for this page (plan's "Voice (TTS)" switch). */
+export function setVoiceAllowed(allowed: boolean): void {
+  voiceAllowed = allowed
+  if (!allowed) staadCancel()
+}
+
+export function isVoiceAllowed(): boolean {
+  return voiceAllowed
+}
+
 export function staadSpeak(options: SpeakOptions): void {
   if (!options.text) return
+  if (!voiceAllowed) {
+    // Still tell a chaining caller the line "ended", so its flow moves on.
+    if (options.onEnd) setTimeout(options.onEnd, 0)
+    return
+  }
   const neural = isZonos3Active()
   if (!neural && !supported()) return
   const language = languageForScript(options.text, options.language)

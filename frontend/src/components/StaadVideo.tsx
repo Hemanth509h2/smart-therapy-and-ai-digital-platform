@@ -4,6 +4,7 @@ import {
   RoomAudioRenderer,
 } from '@livekit/components-react'
 import { apiFetch } from '@/lib/api';
+import { setVoiceAllowed } from '@/lib/voice/staadVoice';
 import { apiErrorMessage, networkErrorMessage } from '@/lib/apiError';
 
 // The server refused the video token (the message says why).
@@ -208,6 +209,8 @@ export default function StaadVideo({
             schedule(3000)
           } else if (d.token) {
             done = true
+            // The therapist's plan decides whether this room may speak (TTS).
+            setVoiceAllowed(d.features?.tts !== false)
             setWaiting(false)
             setToken(d.token)
             setRoomKey((k) => k + 1)
@@ -236,6 +239,9 @@ export default function StaadVideo({
       window.removeEventListener('focus', onVisible)
     }
   }, [sessionId, userName, role, attempt])
+
+  // Leaving the room: pages outside a session speak as usual again.
+  useEffect(() => () => setVoiceAllowed(true), [])
 
   const disconnect = useCallback(() => {
     room.disconnect()

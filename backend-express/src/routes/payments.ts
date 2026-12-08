@@ -13,7 +13,8 @@ import { getSetting } from '@/lib/core/settings';
 import { handle, send } from '@/lib/http/reply';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
 import { currentPlanLimits, ownLimits } from '@/lib/billing/planLimits';
-import { topUpBlockedReason, topUpLabel } from '@/lib/billing/topUps';
+import { resolveTopUpChoice, topUpBlockedReason, topUpLabel } from '@/lib/billing/topUps';
+import { customPlanProblem } from '@/lib/billing/customPlan';
 
 export const router = Router();
 
@@ -203,6 +204,7 @@ router.post('/payments/cashfree/subscription', handle(async (request, res) => {
           discount: req.discount ?? 0,
           total: req.total,
           coupon: req.couponId && req.couponCode ? { couponId: req.couponId, couponCode: req.couponCode } : null,
+          offer: req.offerId && req.offerName ? { offerId: req.offerId, offerName: req.offerName } : null,
         },
       };
     } else {
@@ -214,6 +216,8 @@ router.post('/payments/cashfree/subscription', handle(async (request, res) => {
       if (!plan || !plan.isActive) {
         return res.status(404).json({ error: 'That plan is no longer available. Choose another plan on the Plans page.' });
       }
+      const custom = await customPlanProblem(plan, therapist.id);
+      if (custom) return res.status(custom.status).json({ error: custom.error });
       if (plan.priceMonthly <= 0) {
         return res.status(400).json({ error: "This plan is free, so there's nothing to pay. Send a request for it instead." });
       }
@@ -260,9 +264,10 @@ router.post('/payments/cashfree/subscription', handle(async (request, res) => {
       customerName: `${therapist.firstName} ${therapist.lastName}`.trim(),
       customerEmail: auth.email,
       returnUrl: safeReturnUrl(returnUrl),
-      note: `${plan.name} plan, ${months_} month${months_ === 1 ? '' : 's'}${priced.coupon ? `, coupon ${priced.coupon.couponCode}` : ''}`,
+      note: `${plan.name} plan, ${months_} month${months_ === 1 ? '' : 's'}${priced.coupon ? `, coupon ${priced.coupon.couponCode}` : priced.offer ? `, offer ${priced.offer.offerName}` : ''}`,
       plan: { planId: plan.id, therapistId: therapist.id, months: months_, modules: purchase.modules, requestId: purchase.requestId },
       coupon: priced.coupon ? { ...priced.coupon, discount: priced.discount } : undefined,
+      offer: priced.offer ? { ...priced.offer, discount: priced.discount } : undefined,
     });
 
     return res.json(order);
@@ -286,7 +291,8 @@ router.post('/payments/cashfree/subscription', handle(async (request, res) => {
 // POST /api/payments/cashfree/top-up — start checkout for a top-up
 // (lib/billing/topUps.ts).
 //   Buy directly (only while 'billing.topUpApprovalBeforePayment' is off):
-//     { packId, customerPhone, returnUrl? }
+//     { packId, customerPhone, returnUrl? } or, for a custom amount,
+//     { kind, amount, customerPhone, returnUrl? } (priced at the admin's rate)
 //   Pay for an approved request: { topUpId, customerPhone, returnUrl? }
 // The price comes from the pack (or the approved request), never the body.
 // The top-up starts only once Cashfree reports the order PAID.
@@ -297,7 +303,7 @@ router.post('/payments/cashfree/top-up', handle(async (request, res) => {
     if (await rejectIfLimited(res, { name: 'payment-create', limit: 10, windowMs: 60 * 60 * 1000 }, auth.uid,
       'You have started several payments in the last hour. Please wait a little and try again.')) return;
 
-    const { packId, topUpId, customerPhone, returnUrl } = request.body;
+    const { packId, topUpId, customerPhone, returnUrl, kind, amount } = request.body;
     optStr(packId, 'The top-up', 100);
     optStr(topUpId, 'The top-up request', 100);
     optStr(customerPhone, 'The phone number', 20);
@@ -306,7 +312,10 @@ router.post('/payments/cashfree/top-up', handle(async (request, res) => {
     const therapist = await appDb.profileTherapist.findUnique({ where: { userId: auth.uid } });
     if (!therapist) return res.status(403).json({ error: 'Only therapists can buy top-ups.' });
 
-    let item: { kind: TopUpKind; amount: number; price: number; packId: string | null; requestId?: string };
+    let item: {
+      kind: TopUpKind; amount: number; price: number; packId: string | null; requestId?: string;
+      discount: number; offer: { offerId: string; offerName: string } | null;
+    };
     if (topUpId) {
       const t = await appDb.topUp.findUnique({ where: { id: String(topUpId) } });
       if (!t || t.therapistId !== therapist.id) {
@@ -317,16 +326,22 @@ router.post('/payments/cashfree/top-up', handle(async (request, res) => {
       }
       const alreadyPaid = await appDb.payment.count({ where: { topUpRequestId: t.id, orderStatus: 'PAID' } });
       if (alreadyPaid) return res.status(409).json({ error: 'This top-up has already been paid. Refresh the page.' });
-      item = { kind: t.kind, amount: t.amount, price: t.price, packId: t.packId, requestId: t.id };
+      // The price approved for the request, with the offer it was made under.
+      item = {
+        kind: t.kind, amount: t.amount, price: t.price, packId: t.packId, requestId: t.id,
+        discount: t.listPrice != null ? Math.max(0, t.listPrice - t.price) : 0,
+        offer: t.offerId && t.offerName ? { offerId: t.offerId, offerName: t.offerName } : null,
+      };
     } else {
       if (await getSetting('billing.topUpApprovalBeforePayment')) {
         return res.status(403).json({ error: 'Top-ups need an admin’s approval first. Send a request; you can pay once it is approved.' });
       }
-      const pack = packId ? await appDb.topUpPack.findUnique({ where: { id: String(packId) } }) : null;
-      if (!pack || !pack.isActive) {
-        return res.status(404).json({ error: 'That top-up is no longer available. Refresh the page to see the current ones.' });
-      }
-      item = { kind: pack.kind, amount: pack.amount, price: pack.price, packId: pack.id };
+      const choice = await resolveTopUpChoice({ packId, kind, amount });
+      if (!choice.ok) return res.status(choice.status).json({ error: choice.error });
+      item = {
+        kind: choice.kind, amount: choice.amount, price: choice.price, packId: choice.packId,
+        discount: choice.discount, offer: choice.offer,
+      };
     }
 
     const limits = await currentPlanLimits(therapist.id);
@@ -350,7 +365,7 @@ router.post('/payments/cashfree/top-up', handle(async (request, res) => {
       customerName: `${therapist.firstName} ${therapist.lastName}`.trim(),
       customerEmail: auth.email,
       returnUrl: safeReturnUrl(returnUrl),
-      note: `Top-up: ${topUpLabel(item.kind, item.amount)}`,
+      note: `Top-up: ${topUpLabel(item.kind, item.amount)}${item.offer ? `, offer ${item.offer.offerName}` : ''}`,
       topUp: {
         therapistId: therapist.id,
         topUpKind: item.kind,
@@ -358,6 +373,7 @@ router.post('/payments/cashfree/top-up', handle(async (request, res) => {
         topUpPackId: item.packId,
         topUpRequestId: item.requestId,
       },
+      offer: item.offer && item.discount > 0 ? { ...item.offer, discount: item.discount } : undefined,
     });
     return res.json(order);
   } catch (error: any) {

@@ -19,7 +19,8 @@ router.get('/admin/plans', handle(async (req, res) => {
     if (!auth.ok) return send(res, auth.response);
     const now = new Date();
     const [plans, subs, reqs, pending] = await Promise.all([
-      appDb.plan.findMany({ orderBy: [{ sortOrder: 'asc' }, { priceMonthly: 'asc' }] }),
+      // Catalog plans only: therapist-built custom plans (ownerTherapistId) aren't listed.
+      appDb.plan.findMany({ where: { ownerTherapistId: null }, orderBy: [{ sortOrder: 'asc' }, { priceMonthly: 'asc' }] }),
       appDb.subscription.groupBy({
         by: ['planId'],
         where: { status: 'ACTIVE', currentPeriodEnd: { gt: now } },
@@ -46,7 +47,7 @@ router.get('/admin/plans', handle(async (req, res) => {
 
 // POST /api/admin/plans — create a plan.
 // Body: { name, description?, priceMonthly?, durationMonths?, toolQuota?, sortOrder?, features?,
-//         maxClients?, maxSessionsPerMonth?, maxAiReportsPerMonth? }
+//         maxClients?, maxSessionsPerMonth?, maxAiReportsPerMonth?, maxSttMinutesPerMonth?, ttsIncluded? }
 // toolQuota / limits null or empty ⇒ unlimited. features: up to 10 card bullets.
 router.post('/admin/plans', handle(async (req, res) => {
   try {
@@ -78,6 +79,7 @@ router.post('/admin/plans', handle(async (req, res) => {
         sortOrder: Number(body.sortOrder) || 0,
         isActive: body.isActive === undefined ? true : Boolean(body.isActive),
         features: features ?? [],
+        ttsIncluded: body.ttsIncluded === undefined ? true : Boolean(body.ttsIncluded),
         ...limits,
       },
     });
@@ -112,6 +114,7 @@ router.patch('/admin/plans/:id', handle(async (req, res) => {
     if (body.durationMonths !== undefined) data.durationMonths = Number(body.durationMonths) === 3 ? 3 : 1;
     if (body.sortOrder !== undefined) data.sortOrder = Number(body.sortOrder) || 0;
     if (body.isActive !== undefined) data.isActive = Boolean(body.isActive);
+    if (body.ttsIncluded !== undefined) data.ttsIncluded = Boolean(body.ttsIncluded);
     if (body.toolQuota !== undefined) {
       const q = body.toolQuota;
       data.toolQuota = q === null || q === '' ? null : Math.max(1, Number(q));

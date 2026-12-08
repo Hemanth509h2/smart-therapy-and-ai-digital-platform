@@ -15,6 +15,8 @@ import { apiFetch, apiFetchCached, clearApiCache } from '@/lib/api';
 import { apiErrorMessage, caughtErrorMessage, toastApiError } from '@/lib/apiError';
 import { openCashfreeCheckout } from '@/lib/cashfree';
 import { TopUpsCard } from '@/components/billing/TopUpsCard';
+import { CustomPlanBuilder } from '@/components/billing/CustomPlanBuilder';
+import { offerEnds, type PlanOfferPrice } from '@/lib/offers';
 
 interface Plan {
   id: string;
@@ -27,6 +29,10 @@ interface Plan {
   maxClients?: number | null;
   maxSessionsPerMonth?: number | null;
   maxAiReportsPerMonth?: number | null;
+  maxSttMinutesPerMonth?: number | null;
+  ttsIncluded?: boolean;
+  /** Running sale price per term (months → price), or null. */
+  offer?: Record<string, PlanOfferPrice> | null;
 }
 interface Current {
   planName: string;
@@ -48,6 +54,7 @@ interface Pending {
   modules: string[];
   status: 'PENDING' | 'AWAITING_PAYMENT';
   couponCode: string | null;
+  offerName?: string | null;
   subtotal: number;
   discount: number;
   total: number;
@@ -59,6 +66,9 @@ interface AppliedCoupon {
   months: number;
   discount: number;
   total: number;
+  /** False when a running offer takes at least as much off: the coupon isn't spent. */
+  couponUsed: boolean;
+  offerName: string | null;
 }
 
 // Terms a plan can be bought for (6 and 12 months were removed).
@@ -75,6 +85,8 @@ const planFeatures = (p: Plan) => Array.isArray(p.features) && p.features.length
   limitText(p.maxClients, p.maxClients === 1 ? 'active client' : 'active clients', 'Unlimited clients'),
   limitText(p.maxSessionsPerMonth, 'sessions a month', 'Unlimited sessions'),
   limitText(p.maxAiReportsPerMonth, 'AI session reports a month', 'Unlimited AI session reports'),
+  limitText(p.maxSttMinutesPerMonth, 'live-transcription minutes a month', 'Unlimited live transcription'),
+  ...(p.ttsIncluded !== false ? ['Voice: spoken modules and read-aloud translation'] : []),
   'Session notes',
   'Progress tracking with PDF/CSV export',
   'Monthly or 3-month terms',
@@ -240,8 +252,17 @@ export default function PlansPage() {
         await toastApiError(res, 'apply that coupon');
       } else {
         const data = await res.json().catch(() => ({}));
-        setCoupon({ code: data.code, description: data.description, months: term, discount: data.discount, total: data.total });
-        if (term === months) toast(`Coupon ${data.code} applied.`); // not when re-pricing for a new term
+        const couponUsed = data.couponUsed !== false;
+        setCoupon({
+          code: data.code, description: data.description, months: term, discount: data.discount, total: data.total,
+          couponUsed, offerName: data.offerName ?? null,
+        });
+        // Not when re-pricing for a new term.
+        if (term === months) {
+          toast(couponUsed
+            ? `Coupon ${data.code} applied.`
+            : `The ${data.offerName ?? 'current'} offer already takes off as much or more, so your coupon isn't needed.`);
+        }
       }
     } catch (e) {
       toast(caughtErrorMessage(e, 'apply that coupon'), 'error');
@@ -438,7 +459,11 @@ export default function PlansPage() {
 
   const reqSubtotal = reqPlan ? reqPlan.priceMonthly * months : 0;
   const couponApplies = !!coupon && coupon.months === months;
-  const reqTotal = couponApplies ? coupon!.total : reqSubtotal;
+  // The sale price for this term, unless a coupon takes more off. With a
+  // coupon entered the server's price says which one won.
+  const reqOffer = reqPlan?.offer?.[String(months)] ?? null;
+  const reqTotal = couponApplies ? coupon!.total : reqOffer ? reqOffer.total : reqSubtotal;
+  const offerWins = !!reqOffer && !(couponApplies && coupon!.couponUsed);
   const reqIsPaid = !!reqPlan && reqPlan.priceMonthly > 0;
   // Pay straight away only while admins don't approve plans first.
   const payNow = reqIsPaid && !approvalRequired;
@@ -473,13 +498,13 @@ export default function PlansPage() {
               <>
                 Your request for <b>{pending.planName}</b> ({pending.months} month{pending.months === 1 ? '' : 's'}) was approved.
                 Pay <b>{inr(pending.total)}</b>
-                {pending.couponCode ? ` (coupon ${pending.couponCode} applied)` : ''} to start it.
+                {pending.couponCode ? ` (coupon ${pending.couponCode} applied)` : pending.offerName ? ` (${pending.offerName} offer applied)` : ''} to start it.
               </>
             ) : (
               <>
                 Your request for <b>{pending.planName}</b> ({pending.months} month{pending.months === 1 ? '' : 's'}
                 {pending.total > 0 ? `, ${inr(pending.total)}` : ''}
-                {pending.couponCode ? ` with coupon ${pending.couponCode}` : ''}) is with an admin for approval.
+                {pending.couponCode ? ` with coupon ${pending.couponCode}` : pending.offerName ? ` with the ${pending.offerName} offer` : ''}) is with an admin for approval.
                 {pending.total > 0 ? ' You can pay once it is approved.' : ''}
               </>
             )}
@@ -510,7 +535,9 @@ export default function PlansPage() {
         ) : (
           plans.map((p) => {
             const isCurrent = current?.planName === p.name;
-            const total = p.priceMonthly * term;
+            const listTotal = p.priceMonthly * term;
+            const sale = p.offer?.[String(term)] ?? null;
+            const total = sale ? sale.total : listTotal;
             return (
               <article key={p.id} className={cx('card plan', isCurrent ? 'card--lime' : 'card--flat')}>
                 {isCurrent && (
@@ -537,6 +564,17 @@ export default function PlansPage() {
                 {/* The large figure is what this term costs in total, so it
                     changes with the Monthly / 3 months chips. */}
                 <div>
+                  {sale && (
+                    <span className="badge" style={{ display: 'inline-block', marginBottom: 6, background: 'var(--ds-clay-soft)', color: 'var(--ds-clay-ink)' }}>
+                      {sale.name}
+                      {offerEnds(sale.endsAt) ? ` · ${offerEnds(sale.endsAt)}` : ''}
+                    </span>
+                  )}
+                  {sale && (
+                    <s className="lsub" style={{ display: 'block' }} aria-label={`was ${inr(listTotal)}`}>
+                      {inr(listTotal)}
+                    </s>
+                  )}
                   <span className="plan__price">{p.priceMonthly === 0 ? 'Free' : inr(total)}</span>
                   <div className="plan__per">
                     {p.priceMonthly === 0
@@ -574,6 +612,9 @@ export default function PlansPage() {
       </div>
 
       <BillingNote style={{ margin: '4px 0 0' }} />
+
+      {/* Hidden unless an admin switched custom plans on (Admin > Settings). */}
+      <CustomPlanBuilder onBuilt={openRequest} label={approvalRequired ? 'Request this plan' : 'Get this plan'} />
 
       <div className="cols">
         <div className="left">
@@ -843,15 +884,23 @@ export default function PlansPage() {
                     </button>
                   )}
                 </div>
-                {couponApplies && (
+                {couponApplies && coupon!.couponUsed && (
                   <p className="lsub" style={{ marginTop: 8 }}>
                     <b>{coupon!.code}</b> applied{coupon!.description ? ` — ${coupon!.description}` : ''}: −{inr(coupon!.discount)}
+                    {reqOffer ? ` (instead of the ${reqOffer.name} offer: offers and coupons don't combine)` : ''}
+                  </p>
+                )}
+                {offerWins && (
+                  <p className="lsub" style={{ marginTop: 8 }}>
+                    <b>{reqOffer!.name}</b> offer: −{inr(couponApplies ? coupon!.discount : reqOffer!.discount)}
+                    {offerEnds(reqOffer!.endsAt) ? ` · ${offerEnds(reqOffer!.endsAt)}` : ''}
+                    {couponApplies && !coupon!.couponUsed ? `. It takes off as much or more than ${coupon!.code}, so the coupon isn't used.` : ''}
                   </p>
                 )}
 
                 <p className="lsub" style={{ marginTop: 8 }}>
                   Total:{' '}
-                  {couponApplies && <s style={{ marginRight: 6 }}>{inr(reqSubtotal)}</s>}
+                  {reqTotal < reqSubtotal && <s style={{ marginRight: 6 }}>{inr(reqSubtotal)}</s>}
                   <b>{inr(reqTotal)}</b> for {months} month{months === 1 ? '' : 's'}
                   {reqTotal === 0 && ' — nothing to pay'}
                   {!payNow && reqTotal > 0 && ' — you pay after approval'}
@@ -885,9 +934,9 @@ export default function PlansPage() {
           <div className="space-y-4">
             <p className="lsub">
               {pending.months} month{pending.months === 1 ? '' : 's'} ·{' '}
-              {pending.couponCode && <s style={{ marginRight: 6 }}>{inr(pending.subtotal)}</s>}
+              {pending.discount > 0 && <s style={{ marginRight: 6 }}>{inr(pending.subtotal)}</s>}
               <b>{inr(pending.total)}</b>
-              {pending.couponCode ? ` with coupon ${pending.couponCode}` : ''}
+              {pending.couponCode ? ` with coupon ${pending.couponCode}` : pending.offerName ? ` with the ${pending.offerName} offer` : ''}
             </p>
             <BillingNote />
             {pending.total > 0 && (

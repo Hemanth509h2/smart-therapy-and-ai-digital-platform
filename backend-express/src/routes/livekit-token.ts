@@ -8,6 +8,7 @@ import { checkAIConsent } from '@/lib/sessions/transcript-store';
 import { isTranslationLanguage } from '@/lib/sessions/translationLanguages';
 import { handle, queryParams, send } from '@/lib/http/reply';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { currentPlanLimits } from '@/lib/billing/planLimits'
 
 export const router = Router();
 
@@ -125,5 +126,9 @@ router.get('/livekit-token', handle(async (req, res) => {
     roomAdmin: claimedRole === 'therapist',
   })
 
-  return res.json({ token: await at.toJwt() })
+  // Plan features both sides of the call need: voice (text-to-speech) in
+  // modules and translation is on the therapist's plan. Without a plan it
+  // stays on (the session couldn't have been opened by then anyway).
+  const [token, limits] = await Promise.all([at.toJwt(), currentPlanLimits(session.therapistId).catch(() => null)])
+  return res.json({ token, features: { tts: limits?.ttsIncluded ?? true } })
 }));
