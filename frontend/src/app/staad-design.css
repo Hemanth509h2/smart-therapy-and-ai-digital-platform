@@ -601,6 +601,27 @@ html[data-theme="dark"] .staad-ui .hero__dot{background:transparent;border:2px s
 
 .card--lime .plan__per{color:rgba(11,11,11,.72);}
 
+/* A plan on sale: offer chip, sale price with the list price struck beside it,
+   and what the therapist saves. */
+.plan--sale{box-shadow:inset 0 0 0 1.5px var(--ok);}
+
+.plan__offer{display:inline-flex;align-items:center;gap:6px;max-width:100%;margin-bottom:12px;padding:5px 12px;border-radius:999px;
+  background:var(--lime);color:#0b0b0b;font-size:12px;line-height:16px;font-weight:800;}
+
+.plan__offer--onlime{background:#0b0b0b;color:var(--lime);}
+
+.plan__offer-ends{font-weight:600;opacity:.75;white-space:nowrap;}
+
+.plan__pricerow{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;}
+
+.plan__was{font-family:var(--font-display);font-size:20px;line-height:24px;font-weight:400;color:var(--muted);text-decoration-thickness:1.5px;}
+
+.card--lime .plan__was{color:rgba(11,11,11,.6);}
+
+.plan__save{margin:8px 0 2px;font-size:12.5px;font-weight:800;color:var(--ok);}
+
+.card--lime .plan__save{color:#0b0b0b;}
+
 .plan__list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px;}
 
 .plan__list li{display:flex;align-items:flex-start;gap:10px;font-size:13px;line-height:19px;font-weight:600;color:var(--ink);}

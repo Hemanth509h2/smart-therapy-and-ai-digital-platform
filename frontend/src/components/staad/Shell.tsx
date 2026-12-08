@@ -36,6 +36,8 @@ interface NavItem {
   href: string;
   label: string;
   Icon: React.ComponentType<{ size?: number }>;
+  /** Other pages that light this entry up (an admin group's tabs). */
+  match?: string[];
 }
 
 const THERAPIST_NAV: NavItem[] = [
@@ -58,13 +60,13 @@ const AUTO_COLLAPSE_AT = 900;
  *  with the design's stroke weight (and keeps a stable component identity). */
 const adminIcons = new Map<string, NavItem['Icon']>();
 function adminNav(profile: any): NavItem[] {
-  return adminNavFor(profile).map(({ href, label, icon: Lucide }) => {
+  return adminNavFor(profile).map(({ href, label, icon: Lucide, match }) => {
     let Icon = adminIcons.get(href);
     if (!Icon) {
       Icon = ({ size = 20 }: { size?: number }) => <Lucide size={size} strokeWidth={1.8} />;
       adminIcons.set(href, Icon);
     }
-    return { href, label, Icon };
+    return { href, label, Icon, match };
   });
 }
 
@@ -104,8 +106,8 @@ export function StaadShell({ children, className }: { children: React.ReactNode;
   const nav = isAdmin ? adminNav(profile) : THERAPIST_NAV;
   const home = isAdmin ? '/admin' : '/';
   // Home routes match exactly; everything else also owns its sub-routes.
-  const isActive = (href: string) =>
-    href === home ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
+  const isActive = (href: string, match: string[] = [href]) =>
+    href === home ? pathname === href : match.some((m) => pathname === m || pathname.startsWith(`${m}/`));
 
   // Logout asks first (LogoutConfirm) so a stray click doesn't sign out.
   const [confirmLogout, setConfirmLogout] = useState(false);
@@ -152,8 +154,8 @@ export function StaadShell({ children, className }: { children: React.ReactNode;
         </div>
 
         <div className="sb-nav">
-          {nav.map(({ href, label, Icon }) => (
-            <Link key={href} href={href} className={`nav-item${isActive(href) ? ' active' : ''}`}>
+          {nav.map(({ href, label, Icon, match }) => (
+            <Link key={href} href={href} className={`nav-item${isActive(href, match) ? ' active' : ''}`}>
               <span className="nav-ic">
                 <Icon />
               </span>

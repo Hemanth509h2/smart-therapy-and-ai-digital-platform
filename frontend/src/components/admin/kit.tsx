@@ -7,7 +7,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { EmailAuthProvider, GoogleAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup } from 'firebase/auth';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Loader2, Lock, RefreshCw, Search, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -19,6 +19,7 @@ import { adminFetch, registerReauthPrompt } from '@/lib/adminApi';
 import { caughtErrorMessage } from '@/lib/apiError';
 import { usePageRefresh } from '@/lib/pageRefresh';
 import { adminRoleOf, canAdmin, type AdminPermission } from '@/lib/adminRoles';
+import { adminTabsFor } from '@/lib/adminNav';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -78,6 +79,7 @@ export function AdminPage({
           <ChevronLeft className="h-4 w-4" /> {back.label}
         </Link>
       )}
+      {allowed && <AdminGroupTabs />}
       <div className="phead">
         <div className="min-w-0">
           <div className="eyebrow">Admin</div>
@@ -100,6 +102,33 @@ export function AdminPage({
         <EmptyState icon={<Lock className="h-5 w-5" />} title="No access" body="Your admin role doesn't include this page. Ask a super admin if you need it." />
       )}
     </StaadShell>
+  );
+}
+
+/** Tabs across the pages of a sidebar group (ADMIN_GROUPS in
+ *  lib/adminNav.ts). Each tab is its own page. */
+function AdminGroupTabs() {
+  const { profile } = useAdmin();
+  const pathname = usePathname();
+  const tabs = adminTabsFor(profile, pathname);
+  if (!tabs) return null;
+  return (
+    <nav aria-label="Section" className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-full p-1" style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)' }}>
+      {tabs.map((t) => {
+        const on = t.href === pathname;
+        return (
+          <Link
+            key={t.href}
+            href={t.href}
+            aria-current={on ? 'page' : undefined}
+            className="whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-semibold transition-colors"
+            style={on ? { background: 'var(--sage)', color: 'var(--on-sage, #fff)' } : { color: 'var(--ink-muted)' }}
+          >
+            {t.label}
+          </Link>
+        );
+      })}
+    </nav>
   );
 }
 

@@ -16,6 +16,7 @@ import { apiErrorMessage, caughtErrorMessage, toastApiError } from '@/lib/apiErr
 import { openCashfreeCheckout } from '@/lib/cashfree';
 import { TopUpsCard } from '@/components/billing/TopUpsCard';
 import { CustomPlanBuilder } from '@/components/billing/CustomPlanBuilder';
+import { Tag } from 'lucide-react';
 import { offerEnds, type PlanOfferPrice } from '@/lib/offers';
 
 interface Plan {
@@ -539,7 +540,7 @@ export default function PlansPage() {
             const sale = p.offer?.[String(term)] ?? null;
             const total = sale ? sale.total : listTotal;
             return (
-              <article key={p.id} className={cx('card plan', isCurrent ? 'card--lime' : 'card--flat')}>
+              <article key={p.id} className={cx('card plan', isCurrent ? 'card--lime' : 'card--flat', sale && !isCurrent && 'plan--sale')}>
                 {isCurrent && (
                   <Notch width={52}>
                     <button
@@ -565,23 +566,32 @@ export default function PlansPage() {
                     changes with the Monthly / 3 months chips. */}
                 <div>
                   {sale && (
-                    <span className="badge" style={{ display: 'inline-block', marginBottom: 6, background: 'var(--ds-clay-soft)', color: 'var(--ds-clay-ink)' }}>
+                    <span className={cx('plan__offer', isCurrent && 'plan__offer--onlime')}>
+                      <Tag size={13} strokeWidth={2.2} aria-hidden />
                       {sale.name}
-                      {offerEnds(sale.endsAt) ? ` · ${offerEnds(sale.endsAt)}` : ''}
+                      {offerEnds(sale.endsAt) && <span className="plan__offer-ends">· {offerEnds(sale.endsAt)}</span>}
                     </span>
                   )}
-                  {sale && (
-                    <s className="lsub" style={{ display: 'block' }} aria-label={`was ${inr(listTotal)}`}>
-                      {inr(listTotal)}
-                    </s>
+                  <div className="plan__pricerow">
+                    <span className="plan__price">{p.priceMonthly === 0 ? 'Free' : inr(total)}</span>
+                    {sale && (
+                      <s className="plan__was" aria-label={`was ${inr(listTotal)}`}>
+                        {inr(listTotal)}
+                      </s>
+                    )}
+                  </div>
+                  {sale && sale.discount > 0 && (
+                    <div className="plan__save">
+                      You save {inr(sale.discount)}
+                      {listTotal > 0 ? ` (${Math.round((sale.discount / listTotal) * 100)}% off)` : ''}
+                    </div>
                   )}
-                  <span className="plan__price">{p.priceMonthly === 0 ? 'Free' : inr(total)}</span>
                   <div className="plan__per">
                     {p.priceMonthly === 0
                       ? 'no charge'
                       : term === 1
                         ? 'for 1 month · paid once, no auto-renewal'
-                        : `for ${term} months (${inr(p.priceMonthly)}/month) · paid once, no auto-renewal`}
+                        : `for ${term} months (${inr(Math.round(total / term))}/month) · paid once, no auto-renewal`}
                   </div>
                 </div>
 
