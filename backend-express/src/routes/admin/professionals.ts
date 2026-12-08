@@ -15,6 +15,7 @@ import { errorResponse, logError } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
 import { passwordPolicyError } from '@/lib/auth/passwordPolicy';
+import { professionalWelcomeEmail } from '@/lib/email/templates';
 
 export const router = Router();
 
@@ -354,28 +355,7 @@ async function sendWelcomeEmail(to: string, firstName: string, link: string, cre
     return false;
   }
   try {
-    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const by = createdBy ? ` by ${createdBy}` : '';
-    await sendMail('account', {
-      to,
-      subject: 'Your STAAD account is ready',
-      text: [
-        `Hi ${firstName},`,
-        '',
-        `A STAAD professional account has been created for you${by}.`,
-        `Set your password to sign in: ${link}`,
-        '',
-        `Then sign in with ${to}. If you weren't expecting this, you can ignore this email.`,
-      ].join('\n'),
-      html: `
-        <div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5">
-          <h2 style="margin:0 0 8px">Welcome to STAAD</h2>
-          <p>Hi ${esc(firstName)}, a STAAD professional account has been created for you${esc(by)}.</p>
-          <p><a href="${esc(link)}" style="display:inline-block;background:#4a7c59;color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none;font-weight:600">Set your password</a></p>
-          <p style="color:#6b7280;font-size:13px">Then sign in with ${esc(to)}. If you weren't expecting this, you can ignore this email.</p>
-        </div>
-      `,
-    });
+    await sendMail('account', { to, ...professionalWelcomeEmail({ to, firstName, link, createdBy }) });
     return true;
   } catch (e: any) {
     logError('Professional welcome email failed', e);

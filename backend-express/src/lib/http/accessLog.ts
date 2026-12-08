@@ -49,7 +49,8 @@ function recordFor(req: Request, res: Response) {
   // The route template, not the raw URL, so ids and query strings (which can
   // carry tokens) stay out of the route column.
   const route = `${req.baseUrl}${typeof req.route?.path === 'string' ? req.route.path : ''}` || 'unmatched';
-  const firstParam = Object.values(req.params ?? {})[0];
+  // A `token` param is a secret (invite links), not a resource id: don't keep it.
+  const firstParam = Object.entries(req.params ?? {}).find(([name]) => name !== 'token')?.[1];
   const resourceId = typeof firstParam === 'string' ? firstParam.slice(0, 200) : null;
   const status = res.statusCode;
 
@@ -90,8 +91,8 @@ function write(data: NonNullable<ReturnType<typeof recordFor>>): Promise<void> {
 /**
  * Express middleware: records authenticated API calls.
  *
- * The row is written BEFORE the response is ended: res.end is held until the
- * insert finishes (at most WRITE_WAIT_MS). On Vercel a function may be frozen
+ * On Vercel the row is written BEFORE the response is ended: res.end is held
+ * until the insert finishes (at most WRITE_WAIT_MS). On Vercel a function may be frozen
  * as soon as its response is sent, so a write started after the response
  * (on 'finish') can be lost, and this log is a compliance record. The cost is
  * one small insert of latency on calls that aren't collapsed as repeats.
@@ -111,6 +112,15 @@ export function accessLog(req: Request, res: Response, next: NextFunction) {
     }
     const data = recordFor(req, res);
     if (!data) {
+      state = 'ended';
+      return (end as Function).apply(this, args);
+    }
+    // Only Vercel can freeze the function once the response is sent. On
+    // Workers write() keeps the insert alive (waitUntil) and on Node it simply
+    // runs on (flushAccessLog covers shutdown), so the response isn't held
+    // for a database round trip there.
+    if (!process.env.VERCEL) {
+      void write(data);
       state = 'ended';
       return (end as Function).apply(this, args);
     }

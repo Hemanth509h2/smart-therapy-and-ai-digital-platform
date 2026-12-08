@@ -12,7 +12,8 @@ const dist = path.join(__dirname, '../../dist');
 const fmt = require(path.join(dist, 'lib/email/format.js'));
 const { renderEmail } = require(path.join(dist, 'lib/email/layout.js'));
 const t = require(path.join(dist, 'lib/email/templates.js'));
-const a = require(path.join(dist, 'lib/email/alerts.js'));
+// Admin alerts live in templates.ts too.
+const a = t;
 const notify = require(path.join(dist, 'lib/email/notify.js'));
 
 // Loading the modules reads the local .env; start from a clean slate after it.
@@ -72,6 +73,7 @@ const builders = {
   alertRequest: () => a.planRequestAlert({ therapistName: EVIL, planName: EVIL, months: 1, total: 999, needsApproval: true, ...leak }),
   alertPaid: () => a.paymentAlert({ ok: true, therapistName: EVIL, planName: EVIL, amount: 999, orderId: EVIL, ...leak }),
   alertPayFailed: () => a.paymentAlert({ ok: false, therapistName: EVIL, planName: EVIL, amount: 999, orderId: EVIL, ...leak }),
+  alertDuplicate: () => a.duplicatePaymentAlert({ therapistName: EVIL, what: EVIL, amount: 999, orderId: EVIL, reason: EVIL, ...leak }),
   alertCancelled: () => a.planCancelledAlert({ therapistName: EVIL, planName: EVIL, endsAt: when, undone: false, ...leak }),
   alertEnded: () => a.plansEndedSummaryAlert({ at: when, items: [{ therapistName: EVIL, planName: EVIL, toFreeTier: true }], ...leak }),
   alertDeleted: () => a.accountDeletedAlert({ name: EVIL, email: EVIL, at: when, ...leak }),

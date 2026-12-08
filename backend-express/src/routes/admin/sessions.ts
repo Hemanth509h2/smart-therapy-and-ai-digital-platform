@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { Prisma, type SessionStatus } from '@prisma/client';
 import { prisma, appDb } from '@/lib/core/db';
 import { requireAdmin } from '@/lib/http/apiAuth';
+import { audit } from '@/lib/admin/audit';
+import { can } from '@/lib/admin/adminRoles';
 import { daysAgo, listParams } from '@/lib/admin/adminList';
 import { therapistsById } from '@/lib/core/links';
 import { errorResponse } from '@/lib/http/apiError';
@@ -143,11 +145,20 @@ router.get('/admin/sessions', handle(async (req, res) => {
       const flagTherapists = await therapistsById(sessions.map((s) => s.therapistId), { firstName: true, lastName: true });
       const byId = new Map(sessions.map((s) => [s.id, s]));
       const emails = new Map(ackUsers.map((u) => [u.id, u.email]));
+      // `detail` is the AI's clinical risk text from the session and `note`
+      // the reviewing admin's: patient data, so only for roles with phi.read,
+      // and each reveal is audited like the other PHI views.
+      const showPhi = can(auth.adminRole, 'phi.read');
+      if (showPhi && flags.length) {
+        await audit(req, auth, 'phi.reveal', { type: 'RiskFlag' }, { after: { scope: 'sessions.risk', ids: flags.map((f) => f.id) } });
+      }
       return res.json({
         flags: flags.map((f) => {
           const s = byId.get(f.sessionId);
           return {
             ...f,
+            detail: showPhi ? f.detail : null,
+            note: showPhi ? f.note : null,
             sessionDate: s?.startedAt ?? s?.scheduledAt ?? null,
             therapistId: s?.therapistId ?? f.therapistId,
             therapist: therapistName(s && flagTherapists.get(s.therapistId)),

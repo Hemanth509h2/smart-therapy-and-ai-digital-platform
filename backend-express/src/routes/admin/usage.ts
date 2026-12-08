@@ -52,10 +52,9 @@ router.get('/admin/usage', handle(async (req, res) => {
     // Every query starts at once; the two that need another's result chain off
     // it. Patient-side data (sessions, reports, messages, clients) lives in the
     // HIPAA database.
-    const transcribedP = appDb.usageEvent.findMany({
+    const transcribedP = appDb.usageEvent.groupBy({
+      by: ['sessionId'],
       where: { type: 'TRANSCRIPTION', sessionId: { not: null }, createdAt: { gte: since }, ...tracked },
-      distinct: ['sessionId'],
-      select: { sessionId: true },
     });
 
     const [

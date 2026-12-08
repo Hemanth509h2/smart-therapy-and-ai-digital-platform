@@ -10,9 +10,9 @@ import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { appDb } from '@/lib/core/db';
 import { activatePlan } from '@/lib/billing/subscriptions';
 import { closeOpenRequests } from '@/lib/billing/purchase';
-import { alertAdmins, notify } from '@/lib/email/notify';
+import { alertAdmins, deliver, notify } from '@/lib/email/notify';
 import { paymentFailedEmail, paymentReceiptEmail, topUpFailedEmail, topUpReceiptEmail } from '@/lib/email/templates';
-import { paymentAlert, topUpPaymentAlert } from '@/lib/email/alerts';
+import { duplicatePaymentAlert, paymentAlert, topUpPaymentAlert } from '@/lib/email/templates';
 import { activatePaidTopUp, topUpLabel } from '@/lib/billing/topUps';
 import type { TopUpKind } from '.prisma/app-client';
 import { emailForUser, therapistContact } from '@/lib/email/recipients';
@@ -193,8 +193,12 @@ export async function syncCashfreeOrder(orderId: string, opts: { fromWebhook?: b
       failedAttempt = claim.count === 1;
     }
 
-    await appDb.payment.update({
-      where: { id: orderId },
+    // Only a PAID result may write over the row unconditionally. Anything else
+    // is written only while the row is still not PAID: a browser poll that
+    // read the order before the webhook marked it PAID must not take it back
+    // to ACTIVE (that would also free a coupon use, which counts PAID rows).
+    await appDb.payment.updateMany({
+      where: orderStatus === 'PAID' ? { id: orderId } : { id: orderId, orderStatus: { not: 'PAID' } },
       data: {
         orderStatus,
         cfPaymentId: latest ? String(latest.cf_payment_id) : existing.cfPaymentId,
@@ -218,8 +222,17 @@ export async function syncCashfreeOrder(orderId: string, opts: { fromWebhook?: b
       const expectedAmount = Math.round(Number(existing.amount) * 100);
       if (paidAmount === expectedAmount && order.order_currency === existing.currency) {
         // An order buys a plan or a top-up; each activation is a no-op for the other.
-        const activated = (await activatePaidPlan(orderId)) || Boolean(await activatePaidTopUp(orderId));
-        if (activated) await sendPaymentEmails(orderId, true);
+        let activated = await activatePaidPlan(orderId);
+        if (!activated) {
+          const topUp = await activatePaidTopUp(orderId);
+          activated = Boolean(topUp);
+          if (topUp?.duplicate) {
+            await alertDuplicatePayment(orderId, topUp.therapistId, `${topUp.label} top-up`, topUp.amount,
+              'The top-up request this order paid for had already started, so a second top-up was started for it.');
+          }
+        }
+        // deliver() caps the wait, so slow SMTP can't hold up the webhook's 200.
+        if (activated) await deliver(sendPaymentEmails(orderId, true));
       } else {
         console.error(
           `[cashfree] order ${orderId} is PAID but does not match the stored order ` +
@@ -227,7 +240,7 @@ export async function syncCashfreeOrder(orderId: string, opts: { fromWebhook?: b
         );
       }
     }
-    if (failedAttempt) await sendPaymentEmails(orderId, false);
+    if (failedAttempt) await deliver(sendPaymentEmails(orderId, false));
   }
 
   return { order, payments, existing };
@@ -241,20 +254,53 @@ export async function syncCashfreeOrder(orderId: string, opts: { fromWebhook?: b
  * webhook retry or status check tries again.
  */
 async function activatePaidPlan(orderId: string): Promise<boolean> {
-  return appDb.$transaction(async (tx) => {
+  const result = await appDb.$transaction(async (tx) => {
     const payment = await tx.payment.findUnique({ where: { id: orderId } });
-    if (!payment?.planId || !payment.therapistId || !payment.months || payment.subscriptionId) return false;
+    if (!payment?.planId || !payment.therapistId || !payment.months || payment.subscriptionId) return null;
 
     const subscriptionId = randomUUID();
     const claimed = await tx.payment.updateMany({
       where: { id: orderId, subscriptionId: null },
       data: { subscriptionId },
     });
-    if (claimed.count === 0) return false;
+    if (claimed.count === 0) return null;
 
     // Honour the purchase even if the plan was deactivated after checkout.
     const plan = await tx.plan.findUnique({ where: { id: payment.planId } });
     if (!plan) throw new Error(`Plan ${payment.planId} for paid order ${orderId} no longer exists`);
+
+    // Two orders for one purchase (a double click, or a second checkout after
+    // closing the first) can both be paid. The money is taken either way, so
+    // the payment is still honoured below, but admins are told so they can
+    // refund. For an approved request, only the first payment moves it from
+    // AWAITING_PAYMENT (the conditional update is the claim; a concurrent one
+    // waits on the row lock and then sees APPROVED).
+    let duplicate: string | null = null;
+    if (payment.requestId) {
+      const { count } = await tx.subscriptionRequest.updateMany({
+        where: { id: payment.requestId, status: 'AWAITING_PAYMENT' },
+        data: { status: 'APPROVED', modules: payment.modules },
+      });
+      if (count === 0) {
+        duplicate = 'The plan request this order paid for had already been paid for or closed.';
+        await tx.subscriptionRequest.updateMany({
+          where: { id: payment.requestId },
+          data: { status: 'APPROVED', modules: payment.modules },
+        });
+      }
+    } else {
+      const recent = await tx.payment.count({
+        where: {
+          id: { not: orderId },
+          therapistId: payment.therapistId,
+          planId: payment.planId,
+          orderStatus: 'PAID',
+          subscriptionId: { not: null },
+          paidAt: { gte: new Date(Date.now() - 60 * 60 * 1000) },
+        },
+      });
+      if (recent > 0) duplicate = 'Another payment for the same plan by this therapist was activated in the last hour.';
+    }
 
     await activatePlan(tx, {
       therapistId: payment.therapistId,
@@ -264,18 +310,28 @@ async function activatePaidPlan(orderId: string): Promise<boolean> {
       subscriptionId,
     });
 
-    // The approved request this paid for is done; close any other open one,
-    // so approving it later can't replace the plan that was just paid for.
-    if (payment.requestId) {
-      await tx.subscriptionRequest.updateMany({
-        where: { id: payment.requestId },
-        data: { status: 'APPROVED', modules: payment.modules },
-      });
-    }
+    // Close any other open request, so approving it later can't replace the
+    // plan that was just paid for.
     await closeOpenRequests(tx, payment.therapistId, payment.requestId);
     console.log(`[cashfree] order ${orderId} paid — activated ${plan.name} for therapist ${payment.therapistId}`);
-    return true;
+    return { duplicate, therapistId: payment.therapistId, what: `${plan.name} plan`, amount: Number(payment.amount) };
   });
+  if (!result) return false;
+  if (result.duplicate) await alertDuplicatePayment(orderId, result.therapistId, result.what, result.amount, result.duplicate);
+  return true;
+}
+
+/** Emails admins about a payment that may be a second charge. Never throws. */
+export async function alertDuplicatePayment(orderId: string, therapistId: string, what: string, amount: number, reason: string) {
+  console.warn(`[cashfree] order ${orderId}: possible duplicate payment (${reason})`);
+  try {
+    const contact = await therapistContact(therapistId);
+    await deliver(alertAdmins('billing', duplicatePaymentAlert({
+      therapistName: contact?.fullName ?? 'A therapist', what, amount, orderId, reason,
+    })));
+  } catch (e) {
+    console.error(`[cashfree] duplicate payment alert for ${orderId} not sent`, e);
+  }
 }
 
 /**

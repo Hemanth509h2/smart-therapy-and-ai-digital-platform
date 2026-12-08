@@ -3,7 +3,7 @@ import { prisma, appDb } from '@/lib/core/db';
 import { requireActivePlan } from '@/lib/billing/subscriptions';
 import { requireTherapist } from '@/lib/http/progressAuth';
 import { alertAdmins, deliver } from '@/lib/email/notify';
-import { safetyFlagAlert } from '@/lib/email/alerts';
+import { safetyFlagAlert } from '@/lib/email/templates';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
 import { optStr, strList } from '@/lib/http/validate';
 import { callAIService } from '@/lib/ai-service';

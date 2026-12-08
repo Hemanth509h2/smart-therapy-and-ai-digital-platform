@@ -196,7 +196,7 @@ export default function DashboardPage() {
           <Btn icon={<IconCalendarPlus />} href="/schedule">
             Schedule Session
           </Btn>
-          <Btn icon={<IconPlus />} variant="primary" onClick={() => setStart({ open: true })}>
+          <Btn icon={<IconPlus />} variant="primary" onClick={() => planGate('start a session', () => setStart({ open: true }))}>
             New Session
           </Btn>
         </div>
@@ -394,7 +394,7 @@ export default function DashboardPage() {
                     items={[
                       { label: 'View client', onClick: () => actions.viewClient(c.id) },
                       { label: 'Book a session', onClick: () => openBook(c.id) },
-                      { label: 'Start a session', onClick: () => setStart({ open: true, clientId: c.id }) },
+                      { label: 'Start a session', onClick: () => planGate('start a session', () => setStart({ open: true, clientId: c.id })) },
                     ]}
                   />
                 }

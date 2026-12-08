@@ -94,6 +94,23 @@ router.get('/payments/cashfree/order/:orderId', handle(async (req, res) => {
       return res.status(404).json({ error: "We couldn't find that payment. If money was taken, contact support with your order ID." });
     }
 
+    if (await rejectIfLimited(res, { name: 'payment-status', limit: 60, windowMs: 60_000 }, auth.uid)) return;
+
+    // Paid and already activated: nothing left to sync, so answer from the row
+    // without two Cashfree calls (they count against the merchant's API limit).
+    if (payment.orderStatus === 'PAID' && (payment.subscriptionId || payment.topUpId)) {
+      return res.json({
+        orderId: payment.id,
+        orderStatus: 'PAID',
+        orderAmount: Number(payment.amount),
+        orderCurrency: payment.currency,
+        purpose: payment.topUpKind ? 'topup' : payment.planId ? 'plan' : null,
+        planActivated: Boolean(payment.subscriptionId),
+        topUpActivated: Boolean(payment.topUpId),
+        payments: [],
+      });
+    }
+
     const { order, payments } = await syncCashfreeOrder(req.params.orderId);
     const saved = await appDb.payment.findUnique({ where: { id: req.params.orderId } });
 

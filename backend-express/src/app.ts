@@ -8,6 +8,7 @@ import { logPath, send } from '@/lib/http/reply';
 import { accessLog } from '@/lib/http/accessLog';
 import { assignRequestId, requestContext, requestIdOf } from '@/lib/http/requestId';
 import { ipBaseline } from '@/lib/http/rateLimit';
+import { isWorkers } from '@/lib/core/runtime';
 
 /**
  * Which proxies to believe for X-Forwarded-For / -Proto (req.ip, req.protocol),
@@ -24,7 +25,11 @@ import { ipBaseline } from '@/lib/http/rateLimit';
  */
 export function trustProxySetting(env = process.env): boolean | number | string {
   const raw = env.TRUST_PROXY?.trim();
-  if (!raw) return env.VERCEL ? 1 : false;
+  // Cloudflare Workers: worker/index.ts always replaces X-Forwarded-For with
+  // cf-connecting-ip, so one trusted hop is the visitor's real address.
+  // Without this every visitor shares one req.ip, and the per-IP limits
+  // become one global bucket.
+  if (!raw) return env.VERCEL || isWorkers() ? 1 : false;
   const lower = raw.toLowerCase();
   if (lower === 'false' || lower === 'off' || lower === 'no') return false;
   if (lower === 'true' || lower === 'on' || lower === 'yes') return 1;
@@ -35,6 +40,9 @@ export function trustProxySetting(env = process.env): boolean | number | string 
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
+  // No ETags: responses are no-store, so hashing every body for one only
+  // costs CPU (per-request CPU is what the Workers plan limits).
+  app.set('etag', false);
   // See trustProxySetting: off unless configured (or on Vercel), so a client
   // reaching the backend directly can't pick req.ip with X-Forwarded-For.
   app.set('trust proxy', trustProxySetting());
@@ -54,6 +62,10 @@ export function createApp() {
       'Referrer-Policy': 'no-referrer',
       'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+      // Responses carry account and patient data: never store them in a
+      // browser or proxy cache. A route that is safe to cache (GET /banner)
+      // sets its own Cache-Control, which replaces this one.
+      'Cache-Control': 'no-store',
     });
     next();
   });

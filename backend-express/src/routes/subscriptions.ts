@@ -12,7 +12,7 @@ import { adminOverride } from '@/lib/http/adminAccess';
 import { verifiedEmailOf } from '@/lib/billing/coupons';
 import { alertAdmins, deliver, notify } from '@/lib/email/notify';
 import { planCancelledEmail, planRequestReceivedEmail } from '@/lib/email/templates';
-import { planCancelledAlert, planRequestAlert } from '@/lib/email/alerts';
+import { planCancelledAlert, planRequestAlert } from '@/lib/email/templates';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
@@ -201,7 +201,7 @@ router.post('/subscriptions/request', handle(async (req, res) => {
           error:
             existingPending.status === 'AWAITING_PAYMENT'
               ? 'You have an approved plan waiting for payment. Pay for it or withdraw it first.'
-              : 'You already have a pending req awaiting admin approval.',
+              : 'You already have a pending request awaiting admin approval.',
         });
     }
 

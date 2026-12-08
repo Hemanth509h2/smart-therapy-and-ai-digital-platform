@@ -26,11 +26,13 @@ export async function adminOverride(
   target: { type: string; id?: string | null },
   detail: Record<string, unknown> = {}
 ): Promise<boolean> {
-  const user = await prisma.user.findUnique({ where: { id: actor.uid }, select: { role: true } });
+  const [user, admin] = await Promise.all([
+    prisma.user.findUnique({ where: { id: actor.uid }, select: { role: true } }),
+    appDb.profileAdmin.findUnique({ where: { userId: actor.uid }, select: { adminRole: true } }),
+  ]);
   if (user?.role !== 'ADMIN') return false;
   // Admins created before roles existed have no ProfileAdmin row: treat as
   // SUPER_ADMIN, matching requireAdmin and the column default.
-  const admin = await appDb.profileAdmin.findUnique({ where: { userId: actor.uid }, select: { adminRole: true } });
   const adminRole: AdminRole = admin?.adminRole ?? 'SUPER_ADMIN';
   if (!can(adminRole, permission)) {
     console.warn(`[auth] 403 ${logPath(req)} — admin ${actor.uid} (${adminRole}) lacks ${permission}`);

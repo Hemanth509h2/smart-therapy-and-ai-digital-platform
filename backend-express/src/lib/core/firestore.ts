@@ -1,4 +1,5 @@
 import { googleAccessToken, projectId } from '@/lib/core/google';
+import { emulatorHostFor } from '@/lib/core/runtime';
 
 // Firestore over its REST API instead of firebase-admin, whose gRPC transport
 // doesn't run on Cloudflare Workers. It covers the part of the firebase-admin
@@ -191,7 +192,7 @@ function resourceUrl(name: string, action?: string, query?: URLSearchParams) {
 }
 
 async function request<T>(method: string, pathAndQuery: string, body?: unknown): Promise<T> {
-  const emulator = process.env.FIRESTORE_EMULATOR_HOST;
+  const emulator = emulatorHostFor('FIRESTORE_EMULATOR_HOST');
   const base = emulator ? `http://${emulator}/v1` : 'https://firestore.googleapis.com/v1';
   const token = emulator ? 'owner' : await googleAccessToken();
   const res = await fetch(`${base}/${pathAndQuery}`, {

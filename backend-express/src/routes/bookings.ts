@@ -70,7 +70,8 @@ router.get('/bookings', handle(async (req, res) => {
         where: { clientId },
         orderBy: { dateTime: 'asc' },
       });
-      return res.json({ bookings: await withTherapists(bookings) });
+      // Clients see this list: names only, not the whole therapist profile.
+      return res.json({ bookings: await withTherapists(bookings, { firstName: true, lastName: true }) });
     }
 
     return res.status(400).json({ error: 'Choose whose bookings to show.' });

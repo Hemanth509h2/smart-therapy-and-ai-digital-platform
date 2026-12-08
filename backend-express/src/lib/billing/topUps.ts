@@ -112,8 +112,12 @@ export function topUpBlockedReason(limits: PlanLimits | null, kind: TopUpKind): 
  * conditional update on Payment.topUpId lets exactly one caller (webhook or
  * status check) claim the payment; any failure rolls the claim back.
  * Returns the started TopUp's id, or null when there was nothing to do.
+ * `duplicate` is true when the order paid for a request that had already
+ * started (a second charge an admin may need to refund).
  */
-export async function activatePaidTopUp(orderId: string): Promise<string | null> {
+export async function activatePaidTopUp(orderId: string): Promise<{
+  topUpId: string; duplicate: boolean; therapistId: string; label: string; amount: number;
+} | null> {
   return appDb.$transaction(async (tx) => {
     const payment = await tx.payment.findUnique({ where: { id: orderId } });
     if (!payment?.topUpKind || !payment.topUpAmount || !payment.therapistId || payment.topUpId) return null;
@@ -161,6 +165,12 @@ export async function activatePaidTopUp(orderId: string): Promise<string | null>
       });
     }
     console.log(`[cashfree] order ${orderId} paid — started ${payment.topUpKind} top-up (+${payment.topUpAmount}) for therapist ${payment.therapistId}`);
-    return topUpId;
+    return {
+      topUpId,
+      duplicate: Boolean(payment.topUpRequestId) && !useRequest,
+      therapistId: payment.therapistId,
+      label: topUpLabel(payment.topUpKind, payment.topUpAmount),
+      amount: Number(payment.amount),
+    };
   });
 }

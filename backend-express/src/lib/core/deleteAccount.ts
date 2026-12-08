@@ -26,7 +26,7 @@ export async function deleteAccount(uid: string) {
   let removedClients: { id: string; userId: string }[] = [];
   if (therapistId) {
     const [sessionClients, inviteClients] = await Promise.all([
-      prisma.session.findMany({ where: { therapistId }, select: { clientId: true }, distinct: ['clientId'] }),
+      prisma.session.groupBy({ by: ['clientId'], where: { therapistId } }),
       prisma.invite.findMany({ where: { therapistId, claimedClientId: { not: null } }, select: { claimedClientId: true } }),
     ]);
     const ids = [...sessionClients.map((s) => s.clientId), ...inviteClients.map((i) => i.claimedClientId!)];
@@ -37,10 +37,9 @@ export async function deleteAccount(uid: string) {
     // A placeholder that also had sessions with someone else stays.
     const shared = new Set(
       (
-        await prisma.session.findMany({
+        await prisma.session.groupBy({
+          by: ['clientId'],
           where: { clientId: { in: candidates.map((c) => c.id) }, therapistId: { not: therapistId } },
-          select: { clientId: true },
-          distinct: ['clientId'],
         })
       ).map((s) => s.clientId)
     );

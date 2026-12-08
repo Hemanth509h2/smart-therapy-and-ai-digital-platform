@@ -9,6 +9,7 @@ import { appUrl } from '@/lib/core/app-url';
 import { errorResponse } from '@/lib/http/apiError';
 import { handle, queryParams, send } from '@/lib/http/reply';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { adminInviteEmail } from '@/lib/email/templates';
 
 export const router = Router();
 
@@ -130,30 +131,8 @@ async function sendInviteEmail(to: string, adminRole: AdminRole, link: string, i
     return false;
   }
   try {
-    const role = ROLE_LABELS[adminRole];
-    const by = invitedBy ? ` by ${invitedBy}` : '';
-    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    await sendMail('account', {
-      to,
-      subject: 'You have been invited to the STAAD admin portal',
-      text: [
-        `You have been invited${by} to join the STAAD admin portal as ${role}.`,
-        '',
-        `Accept the invite: ${link}`,
-        '',
-        `Sign in (or create an account) with ${to} to accept. The link expires in 7 days.`,
-        "If you weren't expecting this, you can ignore this email.",
-      ].join('\n'),
-      html: `
-        <div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5">
-          <h2 style="margin:0 0 8px">STAAD admin invite</h2>
-          <p>You have been invited${esc(by)} to join the STAAD admin portal as <strong>${role}</strong>.</p>
-          <p><a href="${esc(link)}" style="display:inline-block;background:#4a7c59;color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none;font-weight:600">Accept invite</a></p>
-          <p style="color:#6b7280;font-size:13px">Sign in (or create an account) with ${esc(to)} to accept. The link expires in 7 days.
-          If you weren't expecting this, you can ignore this email.</p>
-        </div>
-      `,
-    });
+    const email = adminInviteEmail({ to, roleLabel: ROLE_LABELS[adminRole], link, invitedBy });
+    await sendMail('account', { to, ...email });
     return true;
   } catch (e: any) {
     console.error('Admin invite email failed:', e?.message);

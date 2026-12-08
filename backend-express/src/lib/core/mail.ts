@@ -46,11 +46,6 @@ export async function defaultMailFrom(): Promise<string> {
   return defaultFromOf(await mailOverrides());
 }
 
-/** The sender address used for a kind of email. */
-export async function mailFrom(kind: MailKind): Promise<string> {
-  return fromOf(kind, await mailOverrides());
-}
-
 // SMTP time limits. nodemailer's defaults (2 min to connect, 30 s greeting,
 // 10 min socket idle) would let one stuck Zoho connection hold a request, or
 // a Vercel function, far past its limit. Override with SMTP_TIMEOUT_MS

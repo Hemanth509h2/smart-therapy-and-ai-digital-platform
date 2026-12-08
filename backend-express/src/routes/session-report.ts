@@ -60,11 +60,21 @@ router.get('/session-report', handle(async (req, res) => {
       return res.status(403).json({ error: "Only the session's therapist or client can view this report." })
     }
 
-    const report = await prisma.sessionReport.findFirst({ where })
-    // Stats live in Firestore, saved when the report was generated.
-    const stats = report ? await getReportStats(sessionId) : null
-    // The generation job's state (see POST), for the therapist's browser to poll.
-    const job = user.role === 'THERAPIST' ? await getReportJob(sessionId).catch(() => null) : null
+    const isTherapist = user.role === 'THERAPIST' && !!therapistId
+    const [report, ownsSession] = await Promise.all([
+      prisma.sessionReport.findFirst({ where }),
+      // The job state is only for the session's own therapist (another
+      // therapist must not learn it exists, its timing or its error).
+      isTherapist
+        ? prisma.session.count({ where: { id: sessionId, therapistId: therapistId! } }).then((n) => n > 0)
+        : false,
+    ])
+    // Stats live in Firestore, saved when the report was generated; the job
+    // state (see POST) is for the therapist's browser to poll.
+    const [stats, job] = await Promise.all([
+      report ? getReportStats(sessionId) : null,
+      ownsSession ? getReportJob(sessionId).catch(() => null) : null,
+    ])
     return res.json({ report, stats, job })
   } catch (e: any) {
     return send(res, errorResponse(e, 'session-report get'))

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { prisma, appDb } from '@/lib/core/db';
 import { errorResponse } from '@/lib/http/apiError';
-import { ageFrom, doctorClientsWhere, getDoctorSessions } from '@/lib/automation/sessions';
+import { ageFrom, doctorClientsWhere, getDoctorSessions, getSessionsByDoctor } from '@/lib/automation/sessions';
 import { dateTimeLabel, addDays, istDateString, daysBetween, isValidDateString } from '@/lib/automation/time';
 import { requireDoctorByPhone, doctorSummary } from '@/lib/automation/doctor';
 import type { SessionStatus } from '@prisma/client';
@@ -234,9 +234,11 @@ router.get('/automation/doctors/schedule', handle(async (req, res) => {
       },
     })
 
+    // One query for every doctor's sessions (was one per doctor).
+    const byDoctor = await getSessionsByDoctor(doctors.map((d) => d.id), date, date, ['SCHEDULED', 'ACTIVE'])
     const result = []
     for (const d of doctors) {
-      const sessions = await getDoctorSessions(d.id, date, date, ['SCHEDULED', 'ACTIVE'])
+      const sessions = byDoctor.get(d.id) ?? []
       const summary = doctorSummary(d)
       result.push({
         doctor: summary,

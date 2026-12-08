@@ -323,6 +323,7 @@ model UsageEvent {
   @@index([therapistId, createdAt])
   @@index([type, createdAt])
   @@index([createdAt])
+  @@index([sessionId]) // admin session list and usage: events of given sessions
 }
 
 // Admin-editable app settings (feature flags, retention, contact details).
@@ -419,4 +420,34 @@ model RateLimitBucket {
 
   @@id([name, key, windowStart])
   @@index([windowStart])
+}
+
+// Outgoing email queue (lib/email/queue.ts). notify() and alertAdmins() insert
+// a row and a small drain sends the most urgent ones right away; failures are
+// retried with backoff by later drains (after each new email, the email
+// automation's 15-minute tick and the daily jobs). Lower `priority` goes
+// first. `html`/`text` are blanked once a job is SENT or FAILED, and the daily
+// cleanup deletes old rows. Never used for secrets (password reset links,
+// sign-up codes): those are sent directly and stored nowhere.
+model MailJob {
+  id            String    @id @default(uuid())
+  kind          String // MailKind: which From address to use
+  priority      Int
+  tag           String? // template tag, for logs (no personal data)
+  to            String
+  subject       String
+  html          String
+  text          String
+  replyTo       String?
+  headers       Json?
+  status        String    @default("PENDING") // PENDING | SENDING | SENT | FAILED
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now())
+  lockedUntil   DateTime?
+  lastError     String?
+  createdAt     DateTime  @default(now())
+  sentAt        DateTime?
+
+  @@index([status, priority, nextAttemptAt])
+  @@index([createdAt])
 }

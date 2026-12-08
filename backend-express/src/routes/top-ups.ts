@@ -12,7 +12,7 @@ import { getSetting } from '@/lib/core/settings';
 import { currentPlanLimits, ownLimits, planUsage } from '@/lib/billing/planLimits';
 import { topUpBlockedReason, topUpExpiry, topUpLabel, TOP_UP_KINDS } from '@/lib/billing/topUps';
 import { alertAdmins } from '@/lib/email/notify';
-import { topUpRequestAlert } from '@/lib/email/alerts';
+import { topUpRequestAlert } from '@/lib/email/templates';
 
 export const router = Router();
 

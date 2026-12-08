@@ -78,14 +78,17 @@ const LIMITS_SELECT = { name: true, maxClients: true, maxSessionsPerMonth: true,
 
 /** Limits of the therapist's active plan, or null without one. */
 export async function currentPlanLimits(therapistId: string): Promise<PlanLimits | null> {
-  const sub = await appDb.subscription.findFirst({
-    where: { therapistId, status: 'ACTIVE', currentPeriodEnd: { gt: new Date() } },
-    orderBy: { startedAt: 'desc' },
-    select: { plan: { select: LIMITS_SELECT } },
-  });
+  // Independent reads: run them together (one round trip instead of two).
+  const [sub, topUps] = await Promise.all([
+    appDb.subscription.findFirst({
+      where: { therapistId, status: 'ACTIVE', currentPeriodEnd: { gt: new Date() } },
+      orderBy: { startedAt: 'desc' },
+      select: { plan: { select: LIMITS_SELECT } },
+    }),
+    activeTopUpTotals([therapistId]),
+  ]);
   if (!sub) return null;
-  const topUps = (await activeTopUpTotals([therapistId])).get(therapistId);
-  return effective(sub.plan, topUps);
+  return effective(sub.plan, topUps.get(therapistId));
 }
 
 /** Active plan limits for many therapists at once (admin views). */
@@ -137,6 +140,21 @@ export async function planUsage(therapistId: string): Promise<PlanUsage> {
 
 export type CountedLimit = 'clients' | 'sessions'
 
+/** One therapist's usage of one limit, counted the same way as planUsageFor. */
+async function countUsage(therapistId: string, kind: CountedLimit): Promise<number> {
+  if (kind === 'sessions') {
+    return prisma.session.count({
+      where: { therapistId, createdAt: { gte: istMonthStart() }, status: { not: 'CANCELLED' } },
+    })
+  }
+  const [row] = await prisma.$queryRaw<{ n: number }[]>(Prisma.sql`
+    SELECT count(DISTINCT "clientId")::int AS n FROM (
+      SELECT "clientId" FROM "Session" WHERE "therapistId" = ${therapistId}
+      UNION SELECT id AS "clientId" FROM "ProfileClient" WHERE "therapistId" = ${therapistId}
+    ) c`)
+  return row?.n ?? 0
+}
+
 /**
  * Hard limit for clients and sessions: call BEFORE creating one. Returns a
  * 402 PLAN_LIMIT_REACHED to send back when the therapist's plan has no room
@@ -151,7 +169,8 @@ export async function requirePlanQuota(
   const limits = await currentPlanLimits(therapistId)
   const max = kind === 'clients' ? limits?.maxClients : limits?.maxSessionsPerMonth
   if (!limits || max == null) return null
-  const used = (await planUsage(therapistId))[kind]
+  // Only the count being checked (planUsage would also run the other two).
+  const used = await countUsage(therapistId, kind)
   if (used < max) return null
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
   const canTopUp = !opts.forPatient && (await topUpAvailable(limits, KIND_OF_LIMIT[kind]))
@@ -184,9 +203,11 @@ export async function requireAiReportQuota(therapistId: string, sessionId: strin
   const max = limits?.maxAiReportsPerMonth;
   if (!limits || max == null) return null;
   const monthStart = istMonthStart();
-  const existing = await prisma.sessionReport.findUnique({ where: { sessionId }, select: { generatedAt: true } });
+  const [existing, used] = await Promise.all([
+    prisma.sessionReport.findUnique({ where: { sessionId }, select: { generatedAt: true } }),
+    prisma.sessionReport.count({ where: { therapistId, generatedAt: { gte: monthStart } } }),
+  ]);
   if (existing && existing.generatedAt >= monthStart) return null;
-  const used = await prisma.sessionReport.count({ where: { therapistId, generatedAt: { gte: monthStart } } });
   if (used < max) return null;
   const canTopUp = await topUpAvailable(limits, 'AI_REPORTS');
   return reply(

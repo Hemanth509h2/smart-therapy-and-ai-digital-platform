@@ -8,6 +8,7 @@ import { errorResponse } from '@/lib/http/apiError';
 import type { Role } from '@prisma/client';
 import { handle, send } from '@/lib/http/reply';
 import { passwordPolicyError } from '@/lib/auth/passwordPolicy';
+import { optStr } from '@/lib/http/validate';
 
 export const router = Router();
 
@@ -82,7 +83,9 @@ router.post('/admin/admins', handle(async (req, res) => {
     const stepUp = requireRecentLogin(auth);
     if (stepUp) return send(res, stepUp);
 
-    const { email: rawEmail, password, firstName, lastName, adminRole } = req.body;
+    const { email: rawEmail, password, adminRole } = req.body;
+    const firstName = optStr(req.body.firstName, 'First name', 80);
+    const lastName = optStr(req.body.lastName, 'Last name', 80);
     const email = typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : '';
     if (!email) {
       return res.status(400).json({ error: "Enter the new admin's email address." });
@@ -100,13 +103,24 @@ router.post('/admin/admins', handle(async (req, res) => {
 
     let uid: string;
     let createdFirebaseUser = false;
-    try {
-      const existing = await firebaseAdminAuth.getUserByEmail(email);
-      uid = existing.uid;
+    const existing = await firebaseAdminAuth.getUserByEmail(email).catch((e: any) => {
+      if (e?.code === 'auth/user-not-found') return null;
+      throw e;
+    });
+    if (existing) {
+      // Never set a password on, or promote, someone else's existing sign-in:
+      // that would hand the admin a therapist's or client's account (and its
+      // patient data) without proof they own the email. Those people get an
+      // admin invite, which they accept while signed in as themselves.
       if (password) {
-        await firebaseAdminAuth.updateUser(uid, { password });
+        return res.status(409).json({ error: 'An account already exists for this email, so its password can’t be set here. Send an admin invite instead.' });
       }
-    } catch {
+      const current = await prisma.user.findUnique({ where: { id: existing.uid }, select: { role: true } });
+      if (current && current.role !== 'ADMIN') {
+        return res.status(409).json({ error: 'This email belongs to a therapist or client account. Send an admin invite instead, so they accept it themselves.' });
+      }
+      uid = existing.uid;
+    } else {
       if (!password) {
         return res.status(400).json({ error: 'Enter a password for the new admin.' });
       }

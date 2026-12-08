@@ -30,6 +30,7 @@ import { Sparkles } from 'lucide-react';
 import { SESSION_KIND, downloadFile, fmtListDate, fmtSessionNo, fmtTime, fullName, hasDocs, initials, sessionDuration, sessionNumbers, sessionState, toCsv, type PracticeSession } from '@/lib/practice';
 import { useErrorToast } from '@/components/practice/useErrorToast';
 import { toast } from '@/components/practice/ui';
+import { usePlanGate } from '@/hooks/useActivePlan';
 
 type Tab = 'all' | 'completed' | 'upcoming' | 'notes-pending';
 const GRID = '1.9fr 1fr 1fr 1.1fr 150px';
@@ -50,6 +51,8 @@ function SessionsInner() {
   const loading = !(ready.sessions && ready.bookings);
   useErrorToast(error, refresh);
   const actions = useSessionActions(refresh);
+  const planGate = usePlanGate();
+  const openStart = () => planGate('start a session', () => setStartOpen(true));
 
   const [tab, setTab] = useState<Tab>('all');
   const [search, setSearch] = useState('');
@@ -133,7 +136,7 @@ function SessionsInner() {
       <PageHeadSessions
         monthLabel={monthLabel}
         onExport={exportCsv}
-        onNew={() => setStartOpen(true)}
+        onNew={openStart}
         canExport={filtered.length > 0}
       />
 
@@ -202,7 +205,7 @@ function SessionsInner() {
                 }
                 action={
                   rows.length === 0 ? (
-                    <Btn icon={<IconPlus />} variant="primary" onClick={() => setStartOpen(true)}>
+                    <Btn icon={<IconPlus />} variant="primary" onClick={openStart}>
                       New Session
                     </Btn>
                   ) : (

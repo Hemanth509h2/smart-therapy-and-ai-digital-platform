@@ -124,7 +124,8 @@ router.get('/sessions', handle(async (req, res) => {
         where: { clientId },
         orderBy: { scheduledAt: 'desc' },
       });
-      return res.json({ sessions: await withTherapists(sessions) });
+      // Clients see this list: names only, not the whole therapist profile.
+      return res.json({ sessions: await withTherapists(sessions, { firstName: true, lastName: true }) });
     }
 
     return res.status(400).json({ error: 'Choose whose sessions to show.' });
@@ -635,10 +636,12 @@ router.patch('/sessions/:sessionId/lobby', handle(async (req, res) => {
       // session as soon as it sees it was admitted.
       await provisionSessionDocs(req.params.sessionId, { extraUids: [uid] });
       await setLobbyStatus(req.params.sessionId, uid, 'admitted');
-    } else if (action === 'remove') {
+    } else if (action === 'remove' || entry.status === 'admitted') {
+      // 'deny' on someone already admitted is a removal too: they must lose
+      // the Firestore access and the call, not just change status.
       // Status first: from here on /api/livekit-token refuses this uid, so the
       // guest can't reconnect while being kicked.
-      await setLobbyStatus(req.params.sessionId, uid, 'removed');
+      await setLobbyStatus(req.params.sessionId, uid, action === 'remove' ? 'removed' : 'denied');
       await revokeSessionUid(req.params.sessionId, uid);
       const kicked = await removeParticipantByUid(req.params.sessionId, uid, entry.name).catch((e) => {
         console.error('[lobby remove] LiveKit removal failed:', (e as Error).message);

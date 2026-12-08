@@ -4,13 +4,14 @@ import { prisma, appDb } from '@/lib/core/db';
 import { audit } from '@/lib/admin/audit';
 import { FREE_TIER_ACCESS, daysUntil, resolveCurrent } from '@/lib/billing/subscriptions';
 import { usersById } from '@/lib/core/links';
-import { handle, queryParams } from '@/lib/http/reply';
-import { logError, safeErrorSummary } from '@/lib/http/apiError';
-import { escapeHtml, safeHref } from '@/lib/http/html';
+import { handle, queryParams, send } from '@/lib/http/reply';
+import { logError, safeErrorSummary, errorResponse } from '@/lib/http/apiError';
 import { hasCronSecret } from '@/lib/http/secrets';
 import { alertAdmins, isEmailAddress, sendServiceEmail } from '@/lib/email/notify';
 import { planEndedEmail } from '@/lib/email/templates';
-import { jobFailedAlert, plansEndedSummaryAlert } from '@/lib/email/alerts';
+import { jobFailedAlert, plansEndedSummaryAlert } from '@/lib/email/templates';
+import { planEndingReminderEmail } from '@/lib/email/templates';
+import { drainMailQueueFor } from '@/lib/email/queue';
 
 export const router = Router();
 
@@ -64,6 +65,20 @@ const jsonField = (value: unknown, key: string) =>
 //    left on a current term — once per term + period end + window, tracked
 //    in AuditLog.
 // ?dryRun=1 reports what it would do without writing or emailing.
+// GET /api/cron/mail-queue — sends queued emails that are due, most urgent
+// first, for up to ~20 s (lib/email/queue.ts). For a scheduler that can run
+// every minute (the Docker cron); answers counts only.
+router.get('/cron/mail-queue', handle(async (req, res) => {
+  if (!hasCronSecret(req)) {
+    return res.status(401).json({ error: 'Only the scheduled mail job can run this.' });
+  }
+  try {
+    return res.json(await drainMailQueueFor(20_000));
+  } catch (error) {
+    return send(res, errorResponse(error, 'cron mail queue'));
+  }
+}));
+
 router.get('/cron/subscriptions', handle(async (req, res) => {
   if (!hasCronSecret(req)) {
     return res.status(401).json({ error: 'Only the scheduled subscription job can run this.' });
@@ -172,7 +187,7 @@ router.get('/cron/subscriptions', handle(async (req, res) => {
         try {
           await withTimeout(sendMail('billing', {
             to,
-            ...reminderEmail(sub.therapist.firstName, sub.plan.name, sub.currentPeriodEnd, days, plansUrl),
+            ...planEndingReminderEmail({ firstName: sub.therapist.firstName, planName: sub.plan.name, end: sub.currentPeriodEnd, days, url: plansUrl }),
           }), SEND_TIMEOUT_MS, 'reminder email');
           await audit(req, SYSTEM, 'subscription.reminder', { type: 'Subscription', id: sub.id }, {
             after: { kind, periodEnd: sub.currentPeriodEnd.toISOString(), daysLeft: days, to },
@@ -303,32 +318,3 @@ async function endedNotices(req: Request, now: Date, opts: { dryRun: boolean; sm
   return result;
 }
 
-const esc = escapeHtml;
-
-function reminderEmail(firstName: string, planName: string, end: Date, days: number, url: string | null) {
-  const when = days <= 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`;
-  const endText = end.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
-  const name = firstName?.trim() || 'there';
-  const text = [
-    `Hi ${name},`,
-    '',
-    `Your STAAD ${planName} plan ends ${when} (${endText}).`,
-    'To keep your therapy tools without a break, request a renewal from the Plans page in STAAD.',
-    ...(url ? [url] : []),
-    '',
-    'If you have already arranged a renewal, you can ignore this email.',
-    '',
-    '— Team STAAD',
-  ].join('\n');
-  const html = `
-    <div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5">
-      <p>Hi ${esc(name)},</p>
-      <p>Your STAAD <strong>${esc(planName)}</strong> plan ends <strong>${esc(when)}</strong> (${esc(endText)}).</p>
-      <p>To keep your therapy tools without a break, request a renewal from the Plans page in STAAD.</p>
-      ${url && safeHref(url) ? `<p><a href="${safeHref(url)}" style="display:inline-block;background:#4a7c6b;color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none;font-weight:600">Renew my plan</a></p>` : ''}
-      <p style="color:#6b7280;font-size:13px">If you have already arranged a renewal, you can ignore this email.</p>
-      <p>— Team STAAD</p>
-    </div>
-  `;
-  return { subject: `Your STAAD ${planName} plan ends ${when}`, text, html };
-}

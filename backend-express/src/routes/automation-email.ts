@@ -8,6 +8,7 @@ import { istDateString, istRange, isValidDateString } from '@/lib/automation/tim
 import { mailConfigured } from '@/lib/core/mail';
 import { emailLink } from '@/lib/email/format';
 import { sendServiceEmail } from '@/lib/email/notify';
+import { drainMailQueueFor } from '@/lib/email/queue';
 import { clientEmails, therapistContact } from '@/lib/email/recipients';
 import { dailyScheduleEmail, sessionReminderEmail } from '@/lib/email/templates';
 import type { EmailContent } from '@/lib/email/layout';
@@ -71,6 +72,22 @@ async function sendOnce(key: string, targetType: string, recipients: string[], c
   }
 }
 
+// ---- mail queue ----------------------------------------------------------------
+
+// POST /api/automation/email/mail-queue
+// Sends queued emails that are due (retries after an SMTP failure), most
+// urgent first, for up to ~20 s. Called on the email automation Worker's
+// 15-minute tick (lib/email/queue.ts). Answers counts only.
+router.post('/automation/email/mail-queue', handle(async (req, res) => {
+  try {
+    const denied = rejectUnlessAutomation(req);
+    if (denied) return send(res, denied);
+    return res.json(await drainMailQueueFor(20_000));
+  } catch (error: any) {
+    return send(res, errorResponse(error, 'automation mail queue'));
+  }
+}));
+
 // ---- 01: daily schedule --------------------------------------------------------
 
 // GET /api/automation/email/daily-schedule[?date=YYYY-MM-DD]
@@ -83,10 +100,9 @@ router.get('/automation/email/daily-schedule', handle(async (req, res) => {
     if (!isValidDateString(date)) return res.status(400).json({ error: 'Give the date in YYYY-MM-DD format.' });
 
     const { start, end } = istRange(date);
-    const rows = await prisma.session.findMany({
+    const rows = await prisma.session.groupBy({
+      by: ['therapistId'],
       where: { status: { in: ['SCHEDULED', 'ACTIVE'] }, scheduledAt: { gte: start, lt: end } },
-      distinct: ['therapistId'],
-      select: { therapistId: true },
     });
     const doctorIds = rows.map((r) => r.therapistId).filter(Boolean);
     return res.json({ date, count: doctorIds.length, doctorIds });

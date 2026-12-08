@@ -20,6 +20,7 @@ import {
 } from '@/lib/core/mailSettings';
 import { getSetting, SETTING_DEFAULTS } from '@/lib/core/settings';
 import { renderEmail } from '@/lib/email/layout';
+import { mailTestEmail } from '@/lib/email/templates';
 
 export const router = Router();
 
@@ -181,15 +182,7 @@ router.post('/admin/mail/test', handle(async (req, res) => {
       return res.status(429).json({ error: "You've sent a lot of test emails. Wait a few minutes and try again." });
     }
 
-    const message = renderEmail({
-      tag: 'admin.mail-test',
-      subject: `Test email: ${kind}`,
-      audience: 'admin',
-      paragraphs: [
-        `This is a test of the "${kind}" sender from Admin > Mail.`,
-        'If you can read this, the address is allowed to send through the mail server.',
-      ],
-    }, await supportEmail());
+    const message = renderEmail(mailTestEmail({ kind }), await supportEmail());
 
     try {
       const info = await sendMail(kind, { to: auth.email!, subject: message.subject, html: message.html, text: message.text, ...(from ? { from } : {}) });

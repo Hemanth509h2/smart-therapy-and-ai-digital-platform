@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { clientOfTherapist } from '@/lib/core/ownership';
 import { randomUUID } from 'crypto';
 import { prisma, appDb } from '@/lib/core/db';
 import { requireAuth } from '@/lib/http/apiAuth';
@@ -143,10 +144,12 @@ router.get('/clients', handle(async (req, res) => {
       select: { id: true, clientId: true, scheduledAt: true, status: true },
     });
 
-    // Clients of this therapist: directly added ones PLUS any linked via sessions.
+    // Clients of this therapist: directly added ones PLUS unassigned ones
+    // linked via sessions. A client an admin assigned to another therapist is
+    // not listed here any more (same rule as clientOfTherapist).
     const sessionClientIds = [...new Set(sessions.map((s) => s.clientId))];
     const clients = await prisma.profileClient.findMany({
-      where: { OR: [{ therapistId }, { id: { in: sessionClientIds } }] },
+      where: { OR: [{ therapistId }, { therapistId: null, id: { in: sessionClientIds } }] },
       include: { user: { select: { email: true } } },
     });
 
@@ -191,12 +194,11 @@ const isPlaceholder = (userId: string) => userId.startsWith('client:') || userId
  *  in one of their sessions) and the therapist may change it. Otherwise the
  *  error response to send. */
 async function editableClient(clientId: string, therapistId: string, action: string) {
-  const client = await prisma.profileClient.findUnique({ where: { id: clientId } });
-  const onCaseload =
-    client &&
-    (client.therapistId === therapistId ||
-      (await prisma.session.count({ where: { clientId, therapistId } })) > 0);
-  if (!client || !onCaseload) return { error: notYourProfile('this client') };
+  // Same rule as everywhere else (lib/core/ownership.ts): a client assigned to
+  // a therapist belongs to that therapist only. A past session no longer gives
+  // edit or delete rights once an admin has moved the client to someone else.
+  const client = await clientOfTherapist(therapistId, clientId);
+  if (!client) return { error: notYourProfile('this client') };
   if (!isPlaceholder(client.userId)) {
     return {
       error: reply(

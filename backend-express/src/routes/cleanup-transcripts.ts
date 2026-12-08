@@ -8,7 +8,8 @@ import { logError, safeErrorSummary } from '@/lib/http/apiError';
 import { hasCronSecret } from '@/lib/http/secrets';
 import { alertAdmins } from '@/lib/email/notify';
 import { ACCESS_LOG_DAYS } from '@/lib/http/accessLog';
-import { jobFailedAlert } from '@/lib/email/alerts';
+import { jobFailedAlert } from '@/lib/email/templates';
+import { pruneMailQueue } from '@/lib/email/queue'
 
 export const router = Router();
 
@@ -82,6 +83,11 @@ router.get('/cleanup-transcripts', handle(async (req, res) => {
         where: { windowStart: { lt: new Date(Date.now() - RATE_LIMIT_BUCKET_DAYS * DAY_MS) } },
       }),
     ])
+    // Sent and failed emails older than 30 days (their text is already blanked).
+    const mailJobsDeleted = await pruneMailQueue().catch((e) => {
+      logError('cleanup-transcripts mail queue prune', e)
+      return 0
+    })
 
     const result = {
       success: true,
@@ -90,6 +96,7 @@ router.get('/cleanup-transcripts', handle(async (req, res) => {
       cronRunsDeleted: cronRuns.count,
       accessLogsDeleted: accessLogs.count,
       rateLimitBucketsDeleted: rateLimitBuckets.count,
+      mailJobsDeleted,
       retentionHours: hours,
       cutoff: cutoff.toDate().toISOString(),
     }

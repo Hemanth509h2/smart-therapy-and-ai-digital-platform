@@ -14,6 +14,27 @@ export function isWorkers(): boolean {
   return typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
 }
 
+const emulatorRefusals = new Set<string>();
+
+/**
+ * A Firebase emulator address from the environment, or undefined. Production
+ * (NODE_ENV=production, Vercel or Workers) never uses one: talking to an
+ * emulator means accepting unsigned sign-in tokens, so a stray variable would
+ * let anyone sign in as anyone. Same rule as AUTH_DISABLED (apiAuth.ts).
+ */
+export function emulatorHostFor(name: 'FIREBASE_AUTH_EMULATOR_HOST' | 'FIRESTORE_EMULATOR_HOST'): string | undefined {
+  const host = process.env[name];
+  if (!host) return undefined;
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL || isWorkers()) {
+    if (!emulatorRefusals.has(name)) {
+      emulatorRefusals.add(name);
+      console.error(`[firebase] ${name} is ignored in production. Remove it from the environment.`);
+    }
+    return undefined;
+  }
+  return host;
+}
+
 export interface RequestScope {
   /** Lazily created per-request values (the Prisma clients). */
   values: Map<string, unknown>;

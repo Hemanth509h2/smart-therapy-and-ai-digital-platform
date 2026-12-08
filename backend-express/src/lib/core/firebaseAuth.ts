@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, decodeJwt, errors as joseErrors, jwtVerify, SignJWT, type JWTPayload } from 'jose';
 import { clientEmail, googleAccessToken, projectId, serviceAccountKey } from '@/lib/core/google';
+import { emulatorHostFor } from '@/lib/core/runtime';
 
 // Firebase Auth admin operations over Google's REST API (Identity Toolkit)
 // instead of firebase-admin, which doesn't run on Cloudflare Workers. The
@@ -58,7 +59,7 @@ const ERROR_CODES: Record<string, string> = {
   INSUFFICIENT_PERMISSION: 'auth/insufficient-permission',
 };
 
-const emulatorHost = () => process.env.FIREBASE_AUTH_EMULATOR_HOST;
+const emulatorHost = () => emulatorHostFor('FIREBASE_AUTH_EMULATOR_HOST');
 
 async function call<T>(action: string, body: Record<string, unknown>): Promise<T> {
   const emulator = emulatorHost();

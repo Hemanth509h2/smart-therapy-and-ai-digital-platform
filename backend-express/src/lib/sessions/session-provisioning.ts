@@ -1,6 +1,7 @@
 import { FieldValue } from '@/lib/core/firestore'
 import { adminDb } from '@/lib/core/firebaseAdmin'
 import { appDb, prisma } from '@/lib/core/db'
+import { closeRoom } from '@/lib/sessions/livekit-room'
 
 /**
  * Server-side provisioning of a session's Firestore documents.
@@ -194,7 +195,9 @@ export async function markSessionEnded(sessionId: string): Promise<void> {
       {
         status: 'ended',
         endedAt: new Date().toISOString(),
-        'timestamps.updatedAt': new Date().toISOString(),
+        // Nested, not 'timestamps.updatedAt': set() keys are field names, so a
+        // dotted key would create a top-level field with a dot in its name.
+        timestamps: { updatedAt: new Date().toISOString() },
       },
       { merge: true }
     )
@@ -205,11 +208,15 @@ export async function markSessionEnded(sessionId: string): Promise<void> {
   // Give the listeners a moment to receive the 'ended' snapshot first: a
   // listener that loses read access gets an error, not the last change.
   await new Promise((resolve) => setTimeout(resolve, ENDED_NOTICE_MS))
-  try {
-    await pruneToTherapist(sessionId)
-  } catch (e) {
-    console.warn('[session-provisioning] pruning allowedUids failed (non-fatal):', (e as Error).message)
-  }
+  await Promise.all([
+    pruneToTherapist(sessionId).catch((e) => {
+      console.warn('[session-provisioning] pruning allowedUids failed (non-fatal):', (e as Error).message)
+    }),
+    // Everyone has seen 'ended' by now: close the call so no old token can rejoin it.
+    closeRoom(sessionId).catch((e) => {
+      console.warn('[session-provisioning] closing the LiveKit room failed (non-fatal):', (e as Error).message)
+    }),
+  ])
 }
 
 /** Reduce a session's allowedUids to its therapist alone. */

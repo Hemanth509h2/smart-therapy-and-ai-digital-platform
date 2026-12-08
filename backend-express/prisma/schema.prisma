@@ -172,6 +172,7 @@ model Session {
   @@index([scheduledAt])
   @@index([status, scheduledAt])
   @@index([startedAt])
+  @@index([therapistId, createdAt]) // plan limits: sessions created this month
 }
 
 // End-of-session AI clinical report. One per session. Generated from the full
@@ -346,6 +347,7 @@ model WhatsAppMessage {
   @@index([clientId])
   @@index([therapistId])
   @@index([status, nextAttemptAt])
+  @@index([createdAt]) // daily cleanup deletes by age
 }
 
 model SupportTicket {
@@ -400,7 +402,7 @@ model AuditLog {
   @@index([createdAt])
   @@index([actorUid])
   @@index([targetType, targetId])
-  @@index([action])
+  @@index([action, createdAt]) // also serves lookups by action alone
 }
 
 // Security access log (DPDP Rules 2025, rule 6: keep logs that let us detect

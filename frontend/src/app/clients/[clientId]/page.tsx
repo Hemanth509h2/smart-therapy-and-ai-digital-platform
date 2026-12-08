@@ -67,6 +67,7 @@ import {
   type PracticeSession,
 } from '@/lib/practice';
 import { useErrorToast } from '@/components/practice/useErrorToast';
+import { usePlanGate } from '@/hooks/useActivePlan';
 
 interface SessionNote {
   id: string;
@@ -147,6 +148,7 @@ export default function ClientProfilePage() {
   const { sessions, bookings, clients, ready, error, refresh } = usePracticeData();
   useErrorToast(error, refresh);
   const actions = useSessionActions(refresh);
+  const planGate = usePlanGate();
 
   const [tab, setTab] = useState<Tab>('overview');
   const [addOpen, setAddOpen] = useState(false);
@@ -282,7 +284,7 @@ export default function ClientProfilePage() {
   const startSession = () => {
     if (live) actions.enter(live);
     else if (next?.status === 'ACTIVE') actions.enter(next);
-    else setStartOpen(true);
+    else planGate('start a session', () => setStartOpen(true));
   };
 
   return (

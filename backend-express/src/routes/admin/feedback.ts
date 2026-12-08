@@ -9,6 +9,8 @@ import { handle, send } from '@/lib/http/reply';
 
 export const router = Router();
 
+const MAX_MERGED_ROWS = 5000;
+
 // ---- /api/admin/feedback -------------------------------------------------------
 
 // GET /api/admin/feedback — bug reports (support tickets from the top bar's
@@ -24,7 +26,9 @@ router.get('/admin/feedback', handle(async (req, res) => {
 
     const { sp, page, pageSize, q } = listParams(req, { sortable: ['createdAt'], defaultSort: 'createdAt' });
     const type = sp.get('type') === 'bug' || sp.get('type') === 'session' ? sp.get('type') : 'all';
-    const upTo = page * pageSize;
+    // The two lists are merged in memory, so each read takes the first
+    // page × pageSize rows: capped, so a huge ?page can't load whole tables.
+    const upTo = Math.min(page * pageSize, MAX_MERGED_ROWS);
 
     const bugWhere: Prisma.SupportTicketWhereInput = {
       category: 'Bug report',

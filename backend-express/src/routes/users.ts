@@ -13,7 +13,7 @@ import { recordConsent, setMarketingOptIn } from '@/lib/core/consent';
 import { exportAccount } from '@/lib/core/exportAccount';
 import { alertAdmins, deliver, notify } from '@/lib/email/notify';
 import { accountDeletedEmail, dataExportEmail, termsAcceptedEmail, unsubscribedEmail, welcomeEmail } from '@/lib/email/templates';
-import { accountDeletedAlert, newTherapistAlert } from '@/lib/email/alerts';
+import { accountDeletedAlert, newTherapistAlert } from '@/lib/email/templates';
 import { needsEmailCode } from '@/lib/auth/signupCode';
 
 export const router = Router();

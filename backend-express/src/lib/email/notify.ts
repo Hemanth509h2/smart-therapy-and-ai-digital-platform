@@ -5,6 +5,7 @@ import { logError } from '@/lib/http/apiError';
 import { hit } from '@/lib/http/rateLimit';
 import { background } from '@/lib/core/runtime';
 import { renderEmail, type EmailContent } from './layout';
+import { queueMail } from './queue';
 
 /**
  * Sending service emails without ever breaking the action that caused them.
@@ -40,12 +41,18 @@ export async function sendServiceEmail(kind: MailKind, to: string, content: Emai
   await sendMail(kind, { to: to.trim(), subject: message.subject, html: message.html, text: message.text });
 }
 
-/** Sends one service email. Resolves (never rejects) once sent, skipped or failed. */
+/**
+ * Queues one service email (lib/email/queue.ts): it goes out within seconds,
+ * most urgent kinds first, and is retried if SMTP fails. Resolves (never
+ * rejects) once this request's send attempt is done, skipped or failed.
+ * For emails whose sender must know the outcome, use sendServiceEmail().
+ */
 export async function notify(kind: MailKind, to: string | null | undefined, content: EmailContent): Promise<void> {
   try {
     if (!mailConfigured()) return;
     if (!isEmailAddress(to)) return;
-    await sendServiceEmail(kind, to, content);
+    const message = renderEmail(content, await supportEmail());
+    await queueMail(kind, { to, subject: message.subject, html: message.html, text: message.text, tag: content.tag });
   } catch (e) {
     logError(`email ${content.tag} not sent`, e);
   }

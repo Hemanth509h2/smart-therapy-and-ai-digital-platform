@@ -23,6 +23,7 @@ import { MODULE_CATEGORIES, resolveAllowedModuleIds } from '@/lib/modules';
 import { MODULE_DETAILS, type Approach } from '@/lib/moduleDetails';
 import { useModuleSettings } from '@/hooks/useModuleSettings';
 import { useActivePlan } from '@/hooks/useActivePlan';
+import { promptForPlan } from '@/lib/api';
 import { useErrorToast } from '@/components/practice/useErrorToast';
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -91,6 +92,11 @@ function ModulesInner() {
   // loading) counts as allowed; /modules/try checks again.
   const hasPlan = useActivePlan(isTherapist ? profile?.id : undefined);
   const canOpenAlone = isTherapist && hasPlan !== false;
+  // Using a module in a session starts one: with no active plan, offer a plan instead.
+  const openLaunch = (m: { id: string; name: string }) =>
+    hasPlan === false
+      ? promptForPlan('You need an active plan to start a session. Choose a plan to continue.')
+      : setLaunch(m);
 
   const [filter, setFilter] = useState('All');
   const [search, setSearch] = useState('');
@@ -174,7 +180,7 @@ function ModulesInner() {
         </div>
         <div className="phead__acts">
           {isTherapist && (
-            <Btn icon={<IconPlus />} variant="primary" onClick={() => setLaunch({ id: '', name: '' })}>
+            <Btn icon={<IconPlus />} variant="primary" onClick={() => openLaunch({ id: '', name: '' })}>
               Start a Session
             </Btn>
           )}
@@ -227,7 +233,7 @@ function ModulesInner() {
                           : canOpenAlone
                             // Opens the module on its own, no session needed.
                             ? router.push(`/modules/try/${m.id}`)
-                            : setLaunch({ id: m.id, name: m.name })
+                            : openLaunch({ id: m.id, name: m.name })
                       }
                     >
                       <IconArrowRightXs />
@@ -283,7 +289,7 @@ function ModulesInner() {
                       <Btn
                         sm
                         icon={<IconSessions />}
-                        onClick={() => setLaunch({ id: m.id, name: m.name })}
+                        onClick={() => openLaunch({ id: m.id, name: m.name })}
                         aria-label={`Use in session: ${m.name}`}
                       >
                         Use in session

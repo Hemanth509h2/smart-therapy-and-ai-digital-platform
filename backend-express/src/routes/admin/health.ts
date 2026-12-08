@@ -31,7 +31,7 @@ router.get('/admin/health', handle(async (req, res) => {
 
     const checks = await Promise.all([checkDb(), checkAppDb(), checkLiveKit(), ...(await checkAiService()), checkAutomation(), checkSmtp(), checkFirebase()]);
 
-    const jobs = await appDb.cronRun.findMany({ distinct: ['job'], select: { job: true } });
+    const jobs = await appDb.cronRun.groupBy({ by: ['job'] });
     const names = Array.from(new Set(['cleanup-transcripts', ...jobs.map((j) => j.job)]));
     const cron = await Promise.all(
       names.map(async (job) => ({

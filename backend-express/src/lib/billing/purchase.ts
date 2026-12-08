@@ -9,6 +9,7 @@ import { randomUUID } from 'crypto';
 import type { Plan, Prisma } from '.prisma/app-client';
 import { applyCoupon, lockAndRecheckCoupon } from '@/lib/billing/coupons';
 import { activatePlan } from '@/lib/billing/subscriptions';
+import { PublicError } from '@/lib/http/apiError';
 
 /**
  * Terms a therapist can buy a plan for: monthly or 3 months (6- and 12-month
@@ -96,6 +97,17 @@ export async function activateFreePurchase(
     requestId?: string;
   }
 ) {
+  // Claim the request first: the conditional update locks its row, so when two
+  // ₹0 submits for one approved request run at once, the second waits, finds
+  // it APPROVED and fails here instead of starting a second subscription.
+  if (opts.requestId) {
+    const { count } = await tx.subscriptionRequest.updateMany({
+      where: { id: opts.requestId, status: { in: ['PENDING', 'AWAITING_PAYMENT'] } },
+      data: { status: 'APPROVED', reviewedAt: new Date() },
+    });
+    if (!count) throw new PublicError('This plan request has already been processed. Refresh the page to see your plan.', 409);
+  }
+
   // Pricing checked the coupon's uses outside this transaction; check again
   // under the lock before recording this use.
   if (opts.priced.coupon) {
@@ -138,7 +150,7 @@ export async function activateFreePurchase(
   if (opts.requestId) {
     await tx.subscriptionRequest.update({
       where: { id: opts.requestId },
-      data: { status: 'APPROVED', reviewedAt: new Date(), modules: grantedModules },
+      data: { modules: grantedModules },
     });
   }
   await closeOpenRequests(tx, opts.therapistId, opts.requestId);

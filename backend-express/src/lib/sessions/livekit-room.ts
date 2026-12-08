@@ -35,3 +35,21 @@ export async function removeParticipantByUid(room: string, uid: string, fallback
   await Promise.all(matches.map((p) => svc.removeParticipant(room, p.identity)))
   return matches.length
 }
+
+/**
+ * Close the session's call room, disconnecting everyone still in it. Called
+ * when the session ends: tokens stay valid for hours, and LiveKit would
+ * otherwise let anyone still holding one rejoin (it creates the room again on
+ * join only for a token holder, which /api/livekit-token stops issuing once
+ * the session is over). A room that is already gone is not an error.
+ */
+export async function closeRoom(room: string): Promise<void> {
+  const svc = roomService()
+  if (!svc) return
+  try {
+    await svc.deleteRoom(room)
+  } catch (e) {
+    const msg = (e as Error).message || ''
+    if (!/not ?found|does not exist/i.test(msg)) throw e
+  }
+}

@@ -4,6 +4,7 @@
 //
 //   01 daily schedule email   DailyScheduleWorkflow   cron tick at 01:30 UTC (07:00 India time)
 //   02 session reminder email RemindersWorkflow       every 15 minutes
+//   mail queue                POST /api/automation/email/mail-queue on the same tick
 //
 // HTTP routes:
 //   GET  /                         {"status":"ok"}
@@ -11,6 +12,7 @@
 //   POST /run/reminders            run 02 now   } for testing
 import type { Env } from './env';
 import { isAlreadyExists, json, safeEqual } from './lib/util';
+import { backend } from './lib/backend';
 
 export { DailyScheduleWorkflow } from './workflows/daily-schedule';
 export { RemindersWorkflow } from './workflows/reminders';
@@ -41,6 +43,13 @@ async function startScheduled(controller: ScheduledController, env: Env) {
   const minute = at.toISOString().slice(0, 16).replace(/[^0-9]/g, ''); // YYYYMMDDHHMM
   const jobs = [startOnce(env.REMINDERS, `reminders-${minute}`)];
   if (at.getUTCHours() === 1 && at.getUTCMinutes() === 30) jobs.push(startOnce(env.DAILY_SCHEDULE, `daily-${minute.slice(0, 8)}`));
+  // The same tick also sends queued emails that are due (retries after an SMTP
+  // failure; lib/email/queue.ts in the backend). A plain call, not a
+  // workflow: the queue itself keeps the retry state.
+  jobs.push(backend(env, 'email/mail-queue', { method: 'POST' }).then(({ status, body }) => {
+    if (status >= 400) console.error(`[cron] mail queue drain answered ${status}`);
+    else if (body?.sent || body?.failed) console.log(`[cron] mail queue: ${body.sent} sent, ${body.retrying} to retry, ${body.failed} failed`);
+  }));
   const results = await Promise.allSettled(jobs);
   for (const r of results) if (r.status === 'rejected') console.error(`[cron] could not start a workflow: ${r.reason}`);
 }

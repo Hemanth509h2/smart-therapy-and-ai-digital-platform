@@ -176,13 +176,15 @@ function ComposeModal({ kind, open, onClose }: { kind: Kind; open: boolean; onCl
   const send = async () => {
     setSending(true);
     try {
-      const res = await adminFetch<{ ok: boolean; sent: number; recipients: number; failures: string[] }>(copy.endpoint, {
+      const res = await adminFetch<{ ok: boolean; sent: number; queued?: boolean; recipients: number; failures: string[] }>(copy.endpoint, {
         method: 'POST',
         json: kind === 'alert' ? { audience, subject, body, ...(audience === 'selected' ? { userIds: picked.map((p) => p.id) } : {}) } : { subject, body },
         action: `send the ${copy.noun}`,
       });
       if (res.ok) {
-        toast(`${kind === 'alert' ? 'System alert' : 'Announcement'} emailed to ${users(res.sent)}.`);
+        const what = kind === 'alert' ? 'System alert' : 'Announcement';
+        // Queued: the server sends them over the next few minutes, more urgent mail first.
+        toast(res.queued ? `${what} is being emailed to ${users(res.sent)}.` : `${what} emailed to ${users(res.sent)}.`);
         setSubject('');
         setBody('');
         setAudience(null);

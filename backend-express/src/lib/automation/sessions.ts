@@ -20,25 +20,47 @@ export async function getDoctorSessions(
   to: string,
   statuses: SessionStatus[] = ['SCHEDULED', 'ACTIVE', 'COMPLETED']
 ): Promise<SessionRow[]> {
+  return (await getSessionsByDoctor([doctorId], from, to, statuses)).get(doctorId) ?? []
+}
+
+/**
+ * The sessions of many doctors at once, keyed by doctor id (one query instead
+ * of one per doctor). Doctors without sessions in the range are missing.
+ */
+export async function getSessionsByDoctor(
+  doctorIds: string[],
+  from: string,
+  to: string,
+  statuses: SessionStatus[] = ['SCHEDULED', 'ACTIVE', 'COMPLETED']
+): Promise<Map<string, SessionRow[]>> {
+  const out = new Map<string, SessionRow[]>()
+  if (!doctorIds.length) return out
   const { start, end } = istRange(from, to)
   const rows = await prisma.session.findMany({
-    where: { therapistId: doctorId, status: { in: statuses }, scheduledAt: { gte: start, lt: end } },
+    where: { therapistId: { in: doctorIds }, status: { in: statuses }, scheduledAt: { gte: start, lt: end } },
     orderBy: { scheduledAt: 'asc' },
     select: {
       id: true,
+      therapistId: true,
       status: true,
       scheduledAt: true,
       client: { select: { id: true, firstName: true, lastName: true } },
     },
   })
-  return rows.map((s) => ({
-    id: s.id,
-    status: s.status,
-    scheduledAt: s.scheduledAt.toISOString(),
-    date: new Date(s.scheduledAt.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10),
-    time: timeLabel(s.scheduledAt),
-    client: { id: s.client.id, name: `${s.client.firstName} ${s.client.lastName}`.trim() },
-  }))
+  for (const s of rows) {
+    const row: SessionRow = {
+      id: s.id,
+      status: s.status,
+      scheduledAt: s.scheduledAt.toISOString(),
+      date: new Date(s.scheduledAt.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10),
+      time: timeLabel(s.scheduledAt),
+      client: { id: s.client.id, name: `${s.client.firstName} ${s.client.lastName}`.trim() },
+    }
+    const list = out.get(s.therapistId)
+    if (list) list.push(row)
+    else out.set(s.therapistId, [row])
+  }
+  return out
 }
 
 /** Clients that belong to a doctor: added directly, or linked through a session. */

@@ -10,6 +10,7 @@ import { mailConfigured, sendMail } from '@/lib/core/mail';
 import { can } from '@/lib/admin/adminRoles';
 import { handle, send } from '@/lib/http/reply';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { adminMessageEmail } from '@/lib/email/templates';
 
 export const router = Router();
 
@@ -409,7 +410,6 @@ router.post('/admin/therapists/:id/grant', handle(async (req, res) => {
 
 // ---- /api/admin/therapists/:id/message -----------------------------------------
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // POST /api/admin/therapists/[id]/message — email the therapist from the
 // admin portal (support follow-up). Body: { subject, body }. Needs the
@@ -443,9 +443,7 @@ router.post('/admin/therapists/:id/message', handle(async (req, res) => {
     await sendMail('account', {
       to,
       replyTo: auth.email || undefined,
-      subject: subj,
-      text,
-      html: `<div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5"><p style="white-space:pre-wrap">${esc(text)}</p></div>`,
+      ...adminMessageEmail({ subject: subj, text }),
     });
 
     await audit(req, auth, 'therapist.message', { type: 'ProfileTherapist', id: therapist.id }, { after: { to, subject: subj } });

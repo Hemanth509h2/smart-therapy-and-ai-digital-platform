@@ -171,6 +171,8 @@ services:
   # backend-express/vercel.json does on Vercel (keep the two in step):
   #   02:00 UTC  /api/cleanup-transcripts  deletes old transcripts (patient data)
   #   02:30 UTC  /api/cron/subscriptions   ends expired plans, sends reminders
+  #   every min  /api/cron/mail-queue      sends queued emails that are due (retries);
+  #                                         only errors are logged
   # A plain Alpine container with busybox crond: nothing to build, ~2 MB RAM.
   # Failures show in: docker compose logs cron   (lines contain ERROR)
   # Run a job now:    docker compose exec cron staad-job /api/cleanup-transcripts
@@ -211,6 +213,7 @@ services:
         printf '%s\n' \
           '0 2 * * * /usr/local/bin/staad-job /api/cleanup-transcripts >/proc/1/fd/1 2>/proc/1/fd/2' \
           '30 2 * * * /usr/local/bin/staad-job /api/cron/subscriptions >/proc/1/fd/1 2>/proc/1/fd/2' \
+          '* * * * * /usr/local/bin/staad-job /api/cron/mail-queue >/dev/null 2>/proc/1/fd/2' \
           > /etc/crontabs/root
         [ -n "$$CRON_SECRET" ] || echo "[cron] ERROR CRON_SECRET is not set: the daily jobs will not run." >&2
         echo "[cron] scheduled: 02:00 UTC cleanup-transcripts, 02:30 UTC cron/subscriptions"

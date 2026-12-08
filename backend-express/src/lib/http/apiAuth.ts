@@ -185,7 +185,11 @@ export async function requireAdmin(request: Request, permission?: AdminPermissio
   const auth = await requireAuth(request);
   if (!auth.ok) return auth;
 
-  const user = await prisma.user.findUnique({ where: { id: auth.uid }, select: { role: true } });
+  // Two databases, independent reads: one round trip instead of two.
+  const [user, admin] = await Promise.all([
+    prisma.user.findUnique({ where: { id: auth.uid }, select: { role: true } }),
+    appDb.profileAdmin.findUnique({ where: { userId: auth.uid }, select: { adminRole: true } }),
+  ]);
   if (user?.role !== 'ADMIN') {
     console.warn(`[auth] 403 ${logPath(request)} — uid ${auth.uid} is not an ADMIN`);
     return {
@@ -195,7 +199,6 @@ export async function requireAdmin(request: Request, permission?: AdminPermissio
   }
   // Admins created before roles existed have no ProfileAdmin row: treat as
   // SUPER_ADMIN, matching the column default.
-  const admin = await appDb.profileAdmin.findUnique({ where: { userId: auth.uid }, select: { adminRole: true } });
   const adminRole: AdminRole = admin?.adminRole ?? 'SUPER_ADMIN';
   if (permission && !can(adminRole, permission)) {
     return {

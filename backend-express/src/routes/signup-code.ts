@@ -34,6 +34,9 @@ const ipLimit = limitByIp(
 );
 const RESEND_LIMIT = { name: 'signup-code-resend', limit: 1, windowMs: RESEND_MS };
 const SEND_LIMIT = { name: 'signup-code-send', limit: 6, windowMs: 60 * 60 * 1000 };
+// Per address too: deleting and recreating a Firebase account gives a new uid
+// (fresh per-uid limits) but the same victim inbox.
+const SEND_EMAIL_LIMIT = { name: 'signup-code-email', limit: 6, windowMs: 60 * 60 * 1000 };
 const VERIFY_LIMIT = { name: 'signup-code-verify', limit: 10, windowMs: 15 * 60 * 1000 };
 
 const MINUTES = Math.round(CODE_TTL_MS / 60_000);
@@ -60,6 +63,7 @@ router.post('/auth/signup-code/send', ipLimit, handle(async (req, res) => {
     }
     if (await rejectIfLimited(res, RESEND_LIMIT, uid, 'Wait a few seconds before asking for another code.')) return;
     if (await rejectIfLimited(res, SEND_LIMIT, uid, 'Too many codes requested. Wait a while and try again.')) return;
+    if (await rejectIfLimited(res, SEND_EMAIL_LIMIT, email.toLowerCase(), 'Too many codes requested. Wait a while and try again.')) return;
 
     const code = newCode();
     const { challenge } = issueChallenge(uid, email, code);

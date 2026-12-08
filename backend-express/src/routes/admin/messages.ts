@@ -1,17 +1,18 @@
 import { Router } from 'express';
-import { mailConfigured, pooledMailTransport, sendMail } from '@/lib/core/mail';
+import { mailConfigured, pooledMailTransport, sendMail, type MailKind } from '@/lib/core/mail';
 import { prisma, appDb } from '@/lib/core/db';
 import { appUrl } from '@/lib/core/app-url';
 import { unsubscribeConfigured, unsubscribeToken } from '@/lib/core/consent';
 import { requireAdmin, requireRecentLogin } from '@/lib/http/apiAuth';
 import { audit } from '@/lib/admin/audit';
-import { errorResponse } from '@/lib/http/apiError';
+import { errorResponse, logError } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
-import { escapeHtml } from '@/lib/http/html';
 import { getSetting, SETTING_DEFAULTS } from '@/lib/core/settings';
 import { renderEmail } from '@/lib/email/layout';
 import type { Role } from '@prisma/client';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { broadcastEmail, systemAlertEmail } from '@/lib/email/templates';
+import { queueMany, type QueuedMail } from '@/lib/email/queue';
 
 export const router = Router();
 
@@ -64,42 +65,32 @@ router.post('/admin/messages/broadcast', handle(async (req, res) => {
     if (!unsubscribeConfigured()) {
       return res.status(503).json({ error: "Unsubscribe links can't be signed because UNSUBSCRIBE_SECRET isn't set on the server, so nothing was sent." });
     }
-    // Pooled: one connection reused for every recipient.
-    const transporter = pooledMailTransport();
-
     const recipients = await optedInRecipients();
     const site = appUrl(req);
     // One-click unsubscribe (RFC 8058) is POSTed by the mail provider straight
     // to this API, so it uses this server's own address.
     const api = `${req.protocol}://${req.get('host')}`;
-    const bodyHtml = escapeHtml(text);
 
-    const { sent, failures } = await sendEach(recipients, 'Broadcast', async (r) => {
+    const mails = recipients.map((r) => {
       const qs = `u=${encodeURIComponent(r.id)}&t=${unsubscribeToken(r.id)}`;
       const pageUrl = `${site}/unsubscribe?${qs}`;
       const oneClickUrl = `${api}/api/unsubscribe?${qs}`;
-      const footer = `You are receiving this because you opted in to STAAD product updates. Unsubscribe: ${pageUrl} (or turn off Marketing emails in Profile).`;
-      const html =
-        `<div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5;white-space:pre-wrap">${bodyHtml}</div>` +
-        `<p style="font-family:system-ui,Arial,sans-serif;color:#4b5563;font-size:12px;margin-top:24px">You are receiving this because you opted in to STAAD product updates. ` +
-        `<a href="${escapeHtml(pageUrl)}" style="color:#4b5563">Unsubscribe</a> or turn off Marketing emails in Profile.</p>`;
-      await sendMail('marketing', {
+      return {
         to: r.email,
-        subject,
-        text: `${text}\n\n--\n${footer}`,
-        html,
+        tag: 'admin.broadcast',
+        ...broadcastEmail({ subject, text, unsubscribeUrl: pageUrl }),
         headers: {
           'List-Unsubscribe': `<${oneClickUrl}>`,
           'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
         },
-      }, transporter);
+      };
     });
-    transporter.close();
+    const { sent, failures, queued } = await queueOrSend('marketing', mails, 'Broadcast');
 
     await audit(req, auth, 'broadcast.send', { type: 'Broadcast' }, {
-      after: { audience: 'opted-in-therapists', subject, recipients: recipients.length, sent, failed: failures.length },
+      after: { audience: 'opted-in-therapists', subject, recipients: recipients.length, sent, failed: failures.length, queued },
     });
-    return res.json({ ok: failures.length === 0, audience: 'opted-in-therapists', recipients: recipients.length, sent, failures: summarize(failures) });
+    return res.json({ ok: failures.length === 0, audience: 'opted-in-therapists', recipients: recipients.length, sent, queued, failures: summarize(failures) });
   } catch (e: any) {
     return send(res, errorResponse(e, 'POST /api/admin/messages/broadcast failed', "We couldn't send the broadcast. Please try again."));
   }
@@ -175,35 +166,52 @@ router.post('/admin/messages/system-alert', handle(async (req, res) => {
     if (!mailConfigured()) return res.status(503).json({ error: "Email isn't set up on the server yet, so nothing was sent. Ask whoever manages hosting to set it up." });
 
     const supportEmail = String(await getSetting('support.email').catch(() => '')) || SETTING_DEFAULTS['support.email'];
-    const message = renderEmail({
-      tag: 'admin.system-alert',
-      audience: 'service',
-      subject,
-      // Blank lines separate paragraphs; single line breaks are kept inside one.
-      paragraphs: String(text).split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean),
-    }, supportEmail);
+    const message = renderEmail(systemAlertEmail({ subject, text }), supportEmail);
 
     const recipients = await prisma.user.findMany({
       where: { ...activeUsers, ...(audience === 'selected' ? { id: { in: userIds } } : {}) },
       select: { id: true, email: true },
     });
     if (!recipients.length) return res.status(400).json({ error: 'None of the chosen users can receive email (inactive or removed accounts), so nothing was sent.' });
-    const transporter = pooledMailTransport();
-    const { sent, failures } = await sendEach(recipients, 'System alert', (r) =>
-      sendMail('system', { to: r.email, subject: message.subject, html: message.html, text: message.text }, transporter).then(() => {}),
-    );
-    transporter.close();
+    const { sent, failures, queued } = await queueOrSend('system', recipients.map((r) => ({
+      to: r.email, tag: 'admin.system-alert', subject: message.subject, html: message.html, text: message.text,
+    })), 'System alert');
 
     await audit(req, auth, 'system-alert.send', { type: 'SystemAlert' }, {
-      after: { audience, subject, recipients: recipients.length, sent, failed: failures.length, ...(audience === 'selected' ? { userIds: recipients.map((r) => r.id) } : {}) },
+      after: { audience, subject, recipients: recipients.length, sent, failed: failures.length, queued, ...(audience === 'selected' ? { userIds: recipients.map((r) => r.id) } : {}) },
     });
-    return res.json({ ok: failures.length === 0, audience, recipients: recipients.length, sent, failures: summarize(failures) });
+    return res.json({ ok: failures.length === 0, audience, recipients: recipients.length, sent, queued, failures: summarize(failures) });
   } catch (e: any) {
     return send(res, errorResponse(e, 'POST /api/admin/messages/system-alert failed', "We couldn't send the system alert. Please try again."));
   }
 }));
 
 // ---- helpers --------------------------------------------------------------------
+
+/**
+ * Puts one email per recipient on the mail queue (lib/email/queue.ts), lowest
+ * priority for marketing, so the request only inserts rows and the emails go
+ * out over the next drains without holding up anyone's receipts or codes.
+ * `sent` then counts queued emails. If the queue can't be written (table not
+ * created yet), sends directly as before, over one pooled connection.
+ */
+async function queueOrSend(kind: MailKind, mails: QueuedMail[], label: string) {
+  try {
+    const n = await queueMany(kind, mails);
+    return { sent: n, failures: [] as string[], queued: true };
+  } catch (e) {
+    logError(`${label}: mail queue unavailable, sending directly`, e);
+  }
+  const transporter = pooledMailTransport();
+  try {
+    const { sent, failures } = await sendEach(mails, label, (m) =>
+      sendMail(kind, { to: m.to, subject: m.subject, html: m.html, text: m.text, ...(m.headers ? { headers: m.headers } : {}) }, transporter).then(() => {}),
+    );
+    return { sent, failures, queued: false };
+  } finally {
+    transporter.close();
+  }
+}
 
 /**
  * Sends to each recipient, a few at a time over the pooled connection (one at

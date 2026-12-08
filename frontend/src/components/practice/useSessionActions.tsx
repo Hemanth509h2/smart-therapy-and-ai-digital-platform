@@ -13,6 +13,7 @@ import {
   type PracticeSession,
   type SessionState,
 } from '@/lib/practice';
+import { usePlanGate } from '@/hooks/useActivePlan';
 
 /**
  * Session actions shared by the Dashboard, Sessions and Schedule pages — enter
@@ -26,7 +27,18 @@ export function useSessionActions(refresh: () => void) {
   const [cancelFor, setCancelFor] = useState<PracticeSession | null>(null);
   const [endFor, setEndFor] = useState<PracticeSession | null>(null);
 
-  const enter = useCallback((s: PracticeSession) => router.push(sessionRoomUrl(s.id)), [router]);
+  const planGate = usePlanGate();
+  // Rejoining a call that is already live is always allowed (the backend
+  // allows it too); starting one needs an active plan, else the "Choose a
+  // plan" pop-up opens here, before the session room (which shows no pop-ups).
+  const enter = useCallback(
+    (s: PracticeSession) => {
+      const go = () => router.push(sessionRoomUrl(s.id));
+      if (s.status === 'ACTIVE') go();
+      else planGate('start a session', go);
+    },
+    [router, planGate]
+  );
   const viewClient = useCallback((clientId: string) => router.push(`/clients/${clientId}`), [router]);
 
   const addToCalendar = (s: PracticeSession, minutes: number) => {

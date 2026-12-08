@@ -1,9 +1,17 @@
 import type { EmailContent } from './layout';
 import { emailLink, formatDateIST, formatDateTimeIST, formatInr } from './format';
+import { escapeHtml, safeHref } from '@/lib/http/html';
 
 /**
- * Every service email STAAD sends to therapists and clients, as plain content
- * (layout.ts turns it into HTML + text and escapes everything).
+ * Every email STAAD sends, in one file:
+ *   1. Service emails to therapists and clients (account, billing, sessions)
+ *   2. Admin alerts (notify.ts alertAdmins)
+ *   3. Emails with their own HTML (invites, support, plan reminders, admin
+ *      messages), which return { subject, text, html } ready for sendMail
+ *
+ * Sections 1 and 2 are plain content: layout.ts turns it into HTML + text
+ * and escapes everything. Section 3 builds its HTML here and must escape
+ * every value with escapeHtml / safeHref.
  *
  * Privacy rule for all of them: no diagnosis, notes, report text, transcript,
  * progress data or risk details. Session emails carry names, times and links
@@ -529,5 +537,290 @@ export function reportReadyEmail(p: { firstName?: string | null; sessionDate: Da
       'It is a draft: review and edit it before relying on it or sharing it.',
     ],
     button: { label: 'Open sessions', url: emailLink('/sessions') },
+  };
+}
+
+// ══ 2. Admin alerts ═════════════════════════════════════════════════════════════
+
+/**
+ * Alerts emailed to STAAD admins (notify.ts alertAdmins picks recipients and
+ * throttles repeats).
+ *
+ * Admin mailboxes are ordinary email, so alerts never carry patient data:
+ * no client names, diagnosis, transcripts, notes, report text or risk details.
+ * Therapist names and emails are fine (they are STAAD's own customers).
+ */
+
+
+function alert(tag: string, subject: string, paragraphs: string[], details: Array<[string, string]>, button?: { label: string; path: string }): EmailContent {
+  return {
+    tag,
+    audience: 'admin',
+    subject: `[STAAD] ${subject}`,
+    paragraphs,
+    details,
+    ...(button ? { button: { label: button.label, url: emailLink(button.path) } } : {}),
+  };
+}
+
+export function newTherapistAlert(p: { name: string; email: string; at: Date }): EmailContent {
+  return alert('alert.new_therapist', `New therapist signed up: ${p.name}`,
+    ['A new therapist created a STAAD account.'],
+    [['Name', p.name], ['Email', p.email], ['Signed up', formatDateTimeIST(p.at)]],
+    { label: 'Open professionals', path: '/admin/professionals' });
+}
+
+export function planRequestAlert(p: { therapistName: string; planName: string; months: number; total: number; needsApproval: boolean }): EmailContent {
+  return alert('alert.plan_request',
+    p.needsApproval ? `Plan request waiting for approval: ${p.therapistName}` : `New plan request: ${p.therapistName}`,
+    [p.needsApproval
+      ? 'A therapist requested a plan and is waiting for an admin to approve it. They can only pay after approval.'
+      : 'A therapist requested a plan.'],
+    [['Therapist', p.therapistName], ['Plan', p.planName], ['Term', plural(p.months, 'month')], ['Total', formatInr(p.total)]],
+    { label: 'Review requests', path: '/admin/subscriptions' });
+}
+
+export function paymentAlert(p: { ok: boolean; therapistName: string; planName: string; amount: number; orderId: string }): EmailContent {
+  return alert(p.ok ? 'alert.payment_received' : 'alert.payment_failed',
+    p.ok ? `Payment received: ${formatInr(p.amount)} from ${p.therapistName}` : `Payment not completed: ${p.therapistName}`,
+    [p.ok ? 'A payment was received and the plan was activated.' : 'A plan payment failed or was abandoned at checkout.'],
+    [['Therapist', p.therapistName], ['Plan', p.planName], ['Amount', formatInr(p.amount)], ['Order ID', p.orderId]],
+    { label: 'Open subscriptions', path: '/admin/subscriptions' });
+}
+
+export function topUpRequestAlert(p: { therapistName: string; label: string; price: number }): EmailContent {
+  return alert('alert.topup_request', `Top-up request waiting for approval: ${p.therapistName}`,
+    ['A therapist reached a plan limit and asked to buy a top-up. They can only pay after approval.'],
+    [['Therapist', p.therapistName], ['Top-up', p.label], ['Price', formatInr(p.price)]],
+    { label: 'Review requests', path: '/admin/subscriptions' });
+}
+
+export function topUpPaymentAlert(p: { ok: boolean; therapistName: string; label: string; amount: number; orderId: string }): EmailContent {
+  return alert(p.ok ? 'alert.topup_paid' : 'alert.topup_failed',
+    p.ok ? `Top-up payment received: ${formatInr(p.amount)} from ${p.therapistName}` : `Top-up payment not completed: ${p.therapistName}`,
+    [p.ok ? 'A top-up was paid for and has started.' : 'A top-up payment failed or was abandoned at checkout.'],
+    [['Therapist', p.therapistName], ['Top-up', p.label], ['Amount', formatInr(p.amount)], ['Order ID', p.orderId]],
+    { label: 'Open subscriptions', path: '/admin/subscriptions' });
+}
+
+/** A payment that looks like a second charge for the same purchase (lib/billing/cashfree.ts). */
+export function duplicatePaymentAlert(p: { therapistName: string; what: string; amount: number; orderId: string; reason: string }): EmailContent {
+  return alert('alert.duplicate_payment', `Possible duplicate payment: ${formatInr(p.amount)} from ${p.therapistName} (${p.orderId})`,
+    ['A payment came in for something that was already paid for or closed. It was honoured, so the therapist got what they paid for, but they may have been charged twice. Check the order and refund it if needed.',
+     p.reason],
+    [['Therapist', p.therapistName], ['Bought', p.what], ['Amount', formatInr(p.amount)], ['Order ID', p.orderId]],
+    { label: 'Open subscriptions', path: '/admin/subscriptions' });
+}
+
+export function planCancelledAlert(p: { therapistName: string; planName: string; endsAt: Date; undone: boolean }): EmailContent {
+  return alert(p.undone ? 'alert.cancel_undone' : 'alert.plan_cancelled',
+    p.undone ? `Cancellation undone: ${p.therapistName}` : `Plan cancelled: ${p.therapistName}`,
+    [p.undone ? 'A therapist undid their plan cancellation.' : 'A therapist cancelled their plan. They keep access until the end of the paid term.'],
+    [['Therapist', p.therapistName], ['Plan', p.planName], ['Term ends', formatDateIST(p.endsAt)]],
+    { label: 'Open subscriptions', path: '/admin/subscriptions' });
+}
+
+export function plansEndedSummaryAlert(p: { items: Array<{ therapistName: string; planName: string; toFreeTier: boolean }>; at: Date }): EmailContent {
+  return alert('alert.plans_ended', `${plural(p.items.length, 'plan')} ended today`,
+    [`The daily subscription job ended ${plural(p.items.length, 'plan')} on ${formatDateIST(p.at)}.`],
+    p.items.slice(0, 50).map((i) => [i.therapistName, `${i.planName}${i.toFreeTier ? ' · now on free tier' : ' · another plan continues'}`] as [string, string]),
+    { label: 'Open subscriptions', path: '/admin/subscriptions' });
+}
+
+export function accountDeletedAlert(p: { name: string; email: string; at: Date }): EmailContent {
+  return alert('alert.account_deleted', `Account deleted: ${p.name}`,
+    ['A therapist deleted their STAAD account and its data. Payment records are kept.'],
+    [['Name', p.name], ['Email', p.email], ['Deleted', formatDateTimeIST(p.at)]],
+    { label: 'Open audit log', path: '/admin/audit' });
+}
+
+/** Severity and therapist name only: never the flag's detail, transcript or client. */
+export function safetyFlagAlert(p: { therapistName: string; severity: string; at: Date }): EmailContent {
+  return alert('alert.safety_flag', `Safety flag (${p.severity}) raised in a session by ${p.therapistName}`,
+    [`A safety flag was raised in a session by ${p.therapistName}, severity ${p.severity}. Details are in the admin console only.`],
+    [['Therapist', p.therapistName], ['Severity', p.severity], ['Raised', formatDateTimeIST(p.at)]],
+    { label: 'Open risk flags', path: '/admin/sessions?tab=risk' });
+}
+
+/** `error` must already be a safe summary (no messages that could hold patient data). */
+export function jobFailedAlert(p: { job: string; error: string; at: Date }): EmailContent {
+  return alert('alert.job_failed', `Scheduled job failed: ${p.job}`,
+    ['A scheduled job failed. It will run again on its next schedule.'],
+    [['Job', p.job], ['Failed', formatDateTimeIST(p.at)], ['Error', p.error.slice(0, 300)]],
+    { label: 'Open system health', path: '/admin/health' });
+}
+
+// ══ 3. Emails with their own HTML ═══════════════════════════════════════════════
+
+/** A finished email for sendMail. */
+export interface RawEmail { subject: string; text: string; html: string }
+
+const esc = escapeHtml;
+
+/** Admin portal invite (routes/admin/invites.ts). `roleLabel` is a fixed label. */
+export function adminInviteEmail(p: { to: string; roleLabel: string; link: string; invitedBy: string | null }): RawEmail {
+  const by = p.invitedBy ? ` by ${p.invitedBy}` : '';
+  return {
+    subject: 'You have been invited to the STAAD admin portal',
+    text: [
+      `You have been invited${by} to join the STAAD admin portal as ${p.roleLabel}.`,
+      '',
+      `Accept the invite: ${p.link}`,
+      '',
+      `Sign in (or create an account) with ${p.to} to accept. The link expires in 7 days.`,
+      "If you weren't expecting this, you can ignore this email.",
+    ].join('\n'),
+    html: `
+        <div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5">
+          <h2 style="margin:0 0 8px">STAAD admin invite</h2>
+          <p>You have been invited${esc(by)} to join the STAAD admin portal as <strong>${esc(p.roleLabel)}</strong>.</p>
+          <p><a href="${esc(p.link)}" style="display:inline-block;background:#4a7c59;color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none;font-weight:600">Accept invite</a></p>
+          <p style="color:#6b7280;font-size:13px">Sign in (or create an account) with ${esc(p.to)} to accept. The link expires in 7 days.
+          If you weren't expecting this, you can ignore this email.</p>
+        </div>
+      `,
+  };
+}
+
+/** "Your STAAD account is ready" with the set-password link (routes/admin/professionals.ts). */
+export function professionalWelcomeEmail(p: { to: string; firstName: string; link: string; createdBy: string | null }): RawEmail {
+  const by = p.createdBy ? ` by ${p.createdBy}` : '';
+  return {
+    subject: 'Your STAAD account is ready',
+    text: [
+      `Hi ${p.firstName},`,
+      '',
+      `A STAAD professional account has been created for you${by}.`,
+      `Set your password to sign in: ${p.link}`,
+      '',
+      `Then sign in with ${p.to}. If you weren't expecting this, you can ignore this email.`,
+    ].join('\n'),
+    html: `
+        <div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5">
+          <h2 style="margin:0 0 8px">Welcome to STAAD</h2>
+          <p>Hi ${esc(p.firstName)}, a STAAD professional account has been created for you${esc(by)}.</p>
+          <p><a href="${esc(p.link)}" style="display:inline-block;background:#4a7c59;color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none;font-weight:600">Set your password</a></p>
+          <p style="color:#6b7280;font-size:13px">Then sign in with ${esc(p.to)}. If you weren't expecting this, you can ignore this email.</p>
+        </div>
+      `,
+  };
+}
+
+/** "Your plan ends in N days" renewal reminder (routes/cron.ts). */
+export function planEndingReminderEmail(p: { firstName: string; planName: string; end: Date; days: number; url: string | null }): RawEmail {
+  const when = p.days <= 0 ? 'today' : p.days === 1 ? 'tomorrow' : `in ${p.days} days`;
+  const endText = p.end.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
+  const name = p.firstName?.trim() || 'there';
+  const text = [
+    `Hi ${name},`,
+    '',
+    `Your STAAD ${p.planName} plan ends ${when} (${endText}).`,
+    'To keep your therapy tools without a break, request a renewal from the Plans page in STAAD.',
+    ...(p.url ? [p.url] : []),
+    '',
+    'If you have already arranged a renewal, you can ignore this email.',
+    '',
+    '— Team STAAD',
+  ].join('\n');
+  const html = `
+    <div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5">
+      <p>Hi ${esc(name)},</p>
+      <p>Your STAAD <strong>${esc(p.planName)}</strong> plan ends <strong>${esc(when)}</strong> (${esc(endText)}).</p>
+      <p>To keep your therapy tools without a break, request a renewal from the Plans page in STAAD.</p>
+      ${p.url && safeHref(p.url) ? `<p><a href="${safeHref(p.url)}" style="display:inline-block;background:#4a7c6b;color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none;font-weight:600">Renew my plan</a></p>` : ''}
+      <p style="color:#6b7280;font-size:13px">If you have already arranged a renewal, you can ignore this email.</p>
+      <p>— Team STAAD</p>
+    </div>
+  `;
+  return { subject: `Your STAAD ${p.planName} plan ends ${when}`, text, html };
+}
+
+/** A new helpdesk ticket, to the support inbox (routes/support.ts). */
+export function supportTicketEmail(p: {
+  ref: string; name: string; email: string; role: string; category: string; subject: string; message: string;
+}): RawEmail {
+  const text = [
+    `New helpdesk ticket (${p.ref})`,
+    '',
+    `From:     ${p.name} <${p.email}>`,
+    `Role:     ${p.role}`,
+    `Category: ${p.category}`,
+    `Subject:  ${p.subject}`,
+    '',
+    'Message:',
+    p.message,
+  ].join('\n');
+  const html = `
+      <div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5">
+        <h2 style="margin:0 0 4px">New helpdesk ticket</h2>
+        <p style="margin:0 0 16px;color:#6b7280">Ref: <strong>${esc(p.ref)}</strong></p>
+        <table style="border-collapse:collapse">
+          <tr><td style="padding:2px 12px 2px 0;color:#6b7280">From</td><td><strong>${esc(p.name)}</strong> &lt;${esc(p.email)}&gt;</td></tr>
+          <tr><td style="padding:2px 12px 2px 0;color:#6b7280">Role</td><td>${esc(p.role)}</td></tr>
+          <tr><td style="padding:2px 12px 2px 0;color:#6b7280">Category</td><td>${esc(p.category)}</td></tr>
+          <tr><td style="padding:2px 12px 2px 0;color:#6b7280">Subject</td><td>${esc(p.subject)}</td></tr>
+        </table>
+        <hr style="border:none;border-top:1px solid #e5e7eb;margin:16px 0" />
+        <p style="white-space:pre-wrap">${esc(p.message)}</p>
+      </div>
+    `;
+  // Header values: no line breaks (nodemailer also folds these safely).
+  return { subject: `[Helpdesk · ${p.category}] ${p.subject.replace(/[\r\n]+/g, ' ')}`, text, html };
+}
+
+/** An admin's reply on a support ticket, to the person who opened it (routes/admin/support.ts). */
+export function supportReplyEmail(p: { ticketSubject: string; ref: string; body: string }): RawEmail {
+  return {
+    subject: `Re: ${p.ticketSubject.replace(/[\r\n]+/g, ' ')} [${p.ref}]`,
+    text: `${p.body}\n\n— STAAD Support\nTicket ${p.ref}`,
+    html: `<div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5">
+            <p style="white-space:pre-wrap">${esc(p.body)}</p>
+            <p style="color:#6b7280">— STAAD Support<br/>Ticket ${esc(p.ref)}</p></div>`,
+  };
+}
+
+/** An admin's own message to one professional (routes/admin/therapists.ts). */
+export function adminMessageEmail(p: { subject: string; text: string }): RawEmail {
+  return {
+    subject: p.subject.replace(/[\r\n]+/g, ' '),
+    text: p.text,
+    html: `<div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5"><p style="white-space:pre-wrap">${esc(p.text)}</p></div>`,
+  };
+}
+
+/** A product-update broadcast to one opted-in therapist, with their unsubscribe link (routes/admin/messages.ts). */
+export function broadcastEmail(p: { subject: string; text: string; unsubscribeUrl: string }): RawEmail {
+  const footer = `You are receiving this because you opted in to STAAD product updates. Unsubscribe: ${p.unsubscribeUrl} (or turn off Marketing emails in Profile).`;
+  return {
+    subject: p.subject.replace(/[\r\n]+/g, ' '),
+    text: `${p.text}\n\n--\n${footer}`,
+    html:
+      `<div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5;white-space:pre-wrap">${esc(p.text)}</div>` +
+      `<p style="font-family:system-ui,Arial,sans-serif;color:#4b5563;font-size:12px;margin-top:24px">You are receiving this because you opted in to STAAD product updates. ` +
+      `<a href="${esc(p.unsubscribeUrl)}" style="color:#4b5563">Unsubscribe</a> or turn off Marketing emails in Profile.</p>`,
+  };
+}
+
+/** An admin's system alert to users (routes/admin/messages.ts); rendered by layout.ts. */
+export function systemAlertEmail(p: { subject: string; text: string }): EmailContent {
+  return {
+    tag: 'admin.system-alert',
+    audience: 'service',
+    subject: p.subject,
+    // Blank lines separate paragraphs; single line breaks are kept inside one.
+    paragraphs: String(p.text).split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean),
+  };
+}
+
+/** "Send test" on Admin > Mail (routes/admin/mail.ts); rendered by layout.ts. */
+export function mailTestEmail(p: { kind: string }): EmailContent {
+  return {
+    tag: 'admin.mail-test',
+    subject: `Test email: ${p.kind}`,
+    audience: 'admin',
+    paragraphs: [
+      `This is a test of the "${p.kind}" sender from Admin > Mail.`,
+      'If you can read this, the address is allowed to send through the mail server.',
+    ],
   };
 }
