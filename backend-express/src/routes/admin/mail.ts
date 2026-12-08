@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { appDb } from '@/lib/core/db';
 import { requireAdmin } from '@/lib/http/apiAuth';
+import { can } from '@/lib/admin/adminRoles';
 import { audit } from '@/lib/admin/audit';
 import { errorResponse } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
@@ -94,6 +95,7 @@ router.get('/admin/mail', handle(async (req, res) => {
       smtp: { configured: mailConfigured(), user: process.env.SMTP_USER?.trim() || null },
       supportEmail: support,
       you: auth.email ?? null,
+      canEdit: can(auth.adminRole, 'admins.manage'),
     });
   } catch (error: any) {
     return send(res, errorResponse(error, 'Admin mail GET error', "We couldn't load the mail settings. Please try again."));
@@ -105,7 +107,9 @@ router.get('/admin/mail', handle(async (req, res) => {
 // checked before anything is written; one audit entry per changed key.
 router.patch('/admin/mail', handle(async (req, res) => {
   try {
-    const auth = await requireAdmin(req, 'settings');
+    // Sender and reply-to addresses decide where replies and alerts go:
+    // super admins only (see settingPermission in lib/admin/adminRoles.ts).
+    const auth = await requireAdmin(req, 'admins.manage');
     if (!auth.ok) return send(res, auth.response);
 
     const body = req.body;

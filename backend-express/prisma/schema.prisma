@@ -125,6 +125,9 @@ model Invite {
   scheduledAt      DateTime          @default(now())
   status           InviteStatus      @default(PENDING)
   claimedClientId  String?
+  // The one session this link opens. Null on links made before 2026-12-08,
+  // which still resolve to the newest session of therapist + client.
+  sessionId        String?
   createdAt        DateTime          @default(now())
   expiresAt        DateTime?
   claimedClient    ProfileClient?    @relation("ClaimedInvite", fields: [claimedClientId], references: [id])
@@ -132,6 +135,7 @@ model Invite {
 
   @@index([therapistId, createdAt])
   @@index([claimedClientId])
+  @@index([sessionId])
 }
 
 model Booking {

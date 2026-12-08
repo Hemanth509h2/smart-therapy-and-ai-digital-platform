@@ -7,7 +7,7 @@ import { safetyFlagAlert } from '@/lib/email/templates';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
 import { optStr, strList } from '@/lib/http/validate';
 import { callAIService } from '@/lib/ai-service';
-import { appendCopilotEvent, checkAIConsent, getSessionActivity, getSessionTranscript } from '@/lib/sessions/transcript-store';
+import { appendCopilotEvent, getSessionActivity, hasAIConsent, readSessionDoc, transcriptFrom } from '@/lib/sessions/transcript-store';
 import { getSetting } from '@/lib/core/settings';
 import { errorResponse, logError, notYourProfile } from '@/lib/http/apiError';
 import { clinicalRef } from '@/lib/sessions/clinical';
@@ -99,7 +99,9 @@ router.post('/ai-insight', handle(async (req, res) => {
     const sttTestMode =
       process.env.NEXT_PUBLIC_STT_TEST_MODE === 'true' &&
       process.env.NODE_ENV !== 'production'
-    const consent = await checkAIConsent(sessionId)
+    // One read of sessions/{id} serves consent, transcript and activity.
+    const sessionDoc = await readSessionDoc(sessionId)
+    const consent = hasAIConsent(sessionDoc)
     if (!consent && !sttTestMode) {
       return res.status(403).json({
           error: 'Both you and the client need to allow AI analysis before AI insights can run.',
@@ -107,16 +109,20 @@ router.post('/ai-insight', handle(async (req, res) => {
         })
     }
 
-    const existingTranscript = await getSessionTranscript(sessionId)
-    if (existingTranscript.length === 0) {
+    if (!Array.isArray(sessionDoc?.transcript) || sessionDoc!.transcript.length === 0) {
       return res.status(404).json({ error: 'There is no transcript for this session yet. AI insights appear once the conversation has been transcribed.' })
     }
 
     // Everything the AI service needs comes from here (it has no Firebase
     // access): this session's activity and notes, and this therapist's last
     // notes on this client, newest first.
+    // The AI service only reads the last `windowMinutes` (by each line's
+    // timestamp, ai/copilot/analysis.py), so only those lines are decrypted
+    // and sent; a minute of slack covers clock differences.
+    const windowMinutes = Number(transcriptWindowMinutes) || 5
+    const existingTranscript = transcriptFrom(sessionDoc, Date.now() - (windowMinutes + 1) * 60_000)
     const [activity, previousNotes] = await Promise.all([
-      getSessionActivity(sessionId),
+      getSessionActivity(sessionId, sessionDoc),
       prisma.therapistNote.findMany({
         where: { session: { therapistId: auth.therapist.id, clientId: session.clientId } },
         orderBy: { createdAt: 'desc' },
@@ -128,7 +134,7 @@ router.post('/ai-insight', handle(async (req, res) => {
       // The study material (document_chunks) is keyed by the Firebase uid.
       therapistUid: therapistId,
       client,
-      windowMinutes: Number(transcriptWindowMinutes) || 5,
+      windowMinutes,
       transcript: existingTranscript,
       moduleEvents: activity.moduleEvents,
       inCallNotes: activity.inCallNotes,

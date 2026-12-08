@@ -30,3 +30,14 @@ export const ADMIN_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
 export function can(role: AdminRole | null | undefined, permission: AdminPermission) {
   return !!role && ADMIN_PERMISSIONS[role].includes(permission);
 }
+
+// Who may change an app setting. Anyone with 'settings' (Content admins too)
+// may switch features and edit the cost and storage figures; billing flow
+// switches need billing.write, and the data-retention window and support
+// address only a super admin, as they decide where patient data and support
+// mail go. Mail sender addresses (routes/admin/mail.ts) are the same.
+export function settingPermission(key: string): AdminPermission {
+  if (key.startsWith('billing.')) return 'billing.write';
+  if (key.startsWith('retention.') || key === 'support.email') return 'admins.manage';
+  return 'settings';
+}

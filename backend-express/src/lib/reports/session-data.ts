@@ -75,11 +75,9 @@ export async function getReportStats(sessionId: string): Promise<unknown | null>
 // therapist's in-call notes and the AI call plan from its professional-only
 // `private/clinical` subdocument.
 export async function getReportInputs(sessionId: string): Promise<ReportInputs> {
-  const [snap, clinical] = await Promise.all([
-    adminDb().collection('sessions').doc(sessionId).get(),
-    getClinicalData(sessionId),
-  ])
+  const snap = await adminDb().collection('sessions').doc(sessionId).get()
   const d = snap.exists ? snap.data() ?? {} : {}
+  const clinical = await getClinicalData(sessionId, d)
   const plan = clinical.callPlan
   return {
     // Stored encrypted (lib/sessions/transcript-store.ts); decrypted here.

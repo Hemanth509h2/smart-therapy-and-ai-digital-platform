@@ -51,18 +51,18 @@ router.get('/admin/subscriptions', handle(async (req, res) => {
     const [therapists, requests] = await Promise.all([
       appDb.profileTherapist.findMany({
         where,
-        include: {
+        select: {
+          id: true, firstName: true, lastName: true, userId: true, createdAt: true, allModulesAllowed: true, moduleAccess: true,
           subscriptions: { include: { plan: true }, orderBy: { startedAt: 'desc' } },
         },
         orderBy: { createdAt: 'asc' },
       }),
       appDb.subscriptionRequest.findMany({
         where: { status: { in: ['PENDING', 'AWAITING_PAYMENT'] } },
-        include: { plan: true, therapist: true },
+        include: { plan: true, therapist: { select: { firstName: true, lastName: true, userId: true } } },
         orderBy: { createdAt: 'asc' },
       }),
     ]);
-    const users = await usersById([...therapists, ...requests.map((r) => r.therapist)].map((t) => t.userId), { email: true });
 
     const now = new Date();
     let professionals = therapists.map((t) => {
@@ -73,7 +73,8 @@ router.get('/admin/subscriptions', handle(async (req, res) => {
       return {
         therapistId: t.id,
         name: `${t.firstName} ${t.lastName}`.trim(),
-        email: users.get(t.userId)?.email ?? '',
+        userId: t.userId,
+        email: '',
         allModulesAllowed: t.allModulesAllowed,
         moduleAccessCount: t.moduleAccess.length,
         current: serializeSubscription(current),
@@ -111,6 +112,10 @@ router.get('/admin/subscriptions', handle(async (req, res) => {
     const total = professionals.length;
     if (paginate) professionals = professionals.slice(skip, skip + take);
 
+    // Emails only for the rows being returned and the open requests.
+    const users = await usersById([...professionals, ...requests.map((r) => r.therapist)].map((t) => t.userId), { email: true });
+    const rows = professionals.map(({ userId, ...p }) => ({ ...p, email: users.get(userId)?.email ?? '' }));
+
     const pending = requests.map((r) => ({
       id: r.id,
       therapistId: r.therapistId,
@@ -132,7 +137,7 @@ router.get('/admin/subscriptions', handle(async (req, res) => {
       reviewedAt: r.reviewedAt,
     }));
 
-    return res.json({ professionals, total, requests: pending });
+    return res.json({ professionals: rows, total, requests: pending });
   } catch (error: any) {
     return send(res, errorResponse(error, 'Admin subscriptions GET error'));
   }

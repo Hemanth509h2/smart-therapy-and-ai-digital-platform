@@ -10,6 +10,7 @@ import { alertAdmins } from '@/lib/email/notify';
 import { ACCESS_LOG_DAYS } from '@/lib/http/accessLog';
 import { jobFailedAlert } from '@/lib/email/templates';
 import { pruneMailQueue } from '@/lib/email/queue'
+import { retryFirestoreCleanup } from '@/lib/core/deleteAccount'
 
 export const router = Router();
 
@@ -89,6 +90,12 @@ router.get('/cleanup-transcripts', handle(async (req, res) => {
       return 0
     })
 
+    // Firestore data a deleted account or client left behind (lib/core/deleteAccount.ts).
+    const firestoreLeftoversCleared = await retryFirestoreCleanup().catch((e) => {
+      logError('cleanup-transcripts Firestore leftovers', e)
+      return 0
+    })
+
     const result = {
       success: true,
       sessionsCleared: deleted,
@@ -97,6 +104,7 @@ router.get('/cleanup-transcripts', handle(async (req, res) => {
       accessLogsDeleted: accessLogs.count,
       rateLimitBucketsDeleted: rateLimitBuckets.count,
       mailJobsDeleted,
+      firestoreLeftoversCleared,
       retentionHours: hours,
       cutoff: cutoff.toDate().toISOString(),
     }

@@ -9,7 +9,7 @@ import { requireTherapist } from '@/lib/http/progressAuth';
 import { normalizePhoneNumber } from '@/lib/core/phone';
 import { errorResponse, notYourProfile } from '@/lib/http/apiError';
 import { handle, queryParams, reply, send } from '@/lib/http/reply';
-import { adminDb } from '@/lib/core/firebaseAdmin';
+import { deleteSessionData, recordFirestoreLeftovers } from '@/lib/core/deleteAccount';
 import { audit } from '@/lib/admin/audit';
 import type { Prisma } from '@prisma/client';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
@@ -325,22 +325,8 @@ router.delete('/clients/:clientId', handle(async (req, res) => {
     const sessionIds = sessions.map((s) => s.id);
 
     // 1. Firestore: transcripts, session diary, live-room state, saved quests.
-    const db = adminDb();
-    const warnings: string[] = [];
-    for (const id of sessionIds) {
-      try {
-        await db.recursiveDelete(db.collection('sessions').doc(id));
-        await db.recursiveDelete(db.collection('liveSessions').doc(id));
-      } catch (e: any) {
-        warnings.push(`session ${id}: ${e?.message || e}`);
-      }
-    }
-    try {
-      await db.recursiveDelete(db.collection('patients').doc(client.userId));
-    } catch (e: any) {
-      warnings.push(`patients/${client.userId}: ${e?.message || e}`);
-    }
-    if (warnings.length) console.warn('[clients] delete left Firestore data behind:', warnings);
+    // Leftovers are recorded after the database rows go (below) and retried daily.
+    const leftovers = await deleteSessionData(sessionIds, [`patients/${client.userId}`]);
 
     // 2. HIPAA database, all or nothing.
     await prisma.$transaction(async (tx) => {
@@ -354,6 +340,7 @@ router.delete('/clients/:clientId', handle(async (req, res) => {
       await tx.user.delete({ where: { id: client.userId } });
     }, { timeout: 60_000 });
 
+    await recordFirestoreLeftovers(leftovers);
     await audit(req, { uid: auth.uid }, 'client.delete', { type: 'ProfileClient', id: client.id }, {
       after: { sessions: sessionIds.length },
     });

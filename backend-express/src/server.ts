@@ -31,6 +31,8 @@ const { safeErrorSummary } = require('./lib/http/apiError') as typeof import('./
 const { flushAccessLog } = require('./lib/http/accessLog') as typeof import('./lib/http/accessLog');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { prisma, appDb } = require('./lib/core/db') as typeof import('./lib/core/db');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { transcriptEncryptionState } = require('./lib/sessions/transcript-crypto') as typeof import('./lib/sessions/transcript-crypto');
 
 // --- Process-level error logging -------------------------------------------
 // Summaries only (safeErrorSummary): error messages can carry patient data.
@@ -47,8 +49,8 @@ process.on('uncaughtException', (err) => {
 
 const port = parseInt(process.env.PORT || '4000', 10);
 
-if (process.env.NODE_ENV === 'production' && process.env.TRANSCRIPT_ENCRYPTION_ENABLED !== 'true') {
-  console.warn('⚠️  [transcripts] TRANSCRIPT_ENCRYPTION_ENABLED is not true: live-session transcripts and captions are stored in Firestore as plain text. Set it and TRANSCRIPT_ENCRYPTION_KEY (see .env.example).');
+if (process.env.NODE_ENV === 'production' && transcriptEncryptionState() !== 'on') {
+  console.warn('⚠️  [transcripts] transcript encryption is off or its key is unusable: live-session transcripts and captions are stored in Firestore as plain text, or not at all. Set TRANSCRIPT_ENCRYPTION_KEY (see .env.example).');
 }
 
 if (process.env.AUTH_DISABLED === 'true') {

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { Prisma } from '@prisma/client';
 import { prisma, appDb } from '@/lib/core/db';
 import { usersById } from '@/lib/core/links';
 import { requireAdmin } from '@/lib/http/apiAuth';
@@ -15,6 +16,9 @@ import { handle, queryParams, send } from '@/lib/http/reply';
 export const router = Router();
 
 // ---- /api/admin/usage ----------------------------------------------------------
+
+// A held session's length in minutes, in SQL (see minutesBetween).
+const MINUTES_SQL = Prisma.sql`GREATEST(0, EXTRACT(EPOCH FROM ("endedAt" - "startedAt")) / 60)`;
 
 const TYPES = ['AI_ANALYSIS', 'TRANSCRIPTION', 'MODULE_LAUNCH'] as const;
 
@@ -106,16 +110,22 @@ router.get('/admin/usage', handle(async (req, res) => {
         orderBy: { startedAt: 'desc' },
         select: { therapistId: true, plan: { select: { name: true } } },
       }),
+      // Session counts and minutes are totalled per therapist in the database
+      // (same rule as minutesBetween: ended minus started, never negative).
       transcribedP.then((rows) =>
-        prisma.session.findMany({
-          where: { id: { in: rows.map((t) => t.sessionId!) }, startedAt: { not: null }, endedAt: { not: null } },
-          select: { therapistId: true, startedAt: true, endedAt: true },
-        })
+        rows.length
+          ? prisma.$queryRaw<{ therapistId: string; minutes: number }[]>`
+              SELECT "therapistId", sum(${MINUTES_SQL})::float8 AS minutes
+              FROM "Session"
+              WHERE id = ANY(${rows.map((t) => t.sessionId!)}::text[]) AND "startedAt" IS NOT NULL AND "endedAt" IS NOT NULL
+              GROUP BY 1`
+          : []
       ),
-      prisma.session.findMany({
-        where: { startedAt: { gte: since }, endedAt: { not: null } },
-        select: { therapistId: true, startedAt: true, endedAt: true },
-      }),
+      prisma.$queryRaw<{ therapistId: string; n: number; minutes: number }[]>`
+        SELECT "therapistId", count(*)::int AS n, sum(${MINUTES_SQL})::float8 AS minutes
+        FROM "Session"
+        WHERE "startedAt" >= ${since} AND "endedAt" IS NOT NULL
+        GROUP BY 1`,
       prisma.sessionReport.groupBy({ by: ['therapistId'], where: { aiGenerated: true, generatedAt: { gte: since } }, _count: { _all: true } }),
       // Clients either added directly by the therapist or seen in a session.
       prisma.$queryRaw<{ therapistId: string; n: number }[]>`
@@ -129,7 +139,7 @@ router.get('/admin/usage', handle(async (req, res) => {
     let totalMinutes = 0;
     const minutesOf = new Map<string, number>();
     for (const s of transcribedSessions) {
-      const m = minutesBetween(s);
+      const m = Number(s.minutes) || 0;
       totalMinutes += m;
       minutesOf.set(s.therapistId, (minutesOf.get(s.therapistId) ?? 0) + m);
     }
@@ -184,8 +194,8 @@ router.get('/admin/usage', handle(async (req, res) => {
     for (const s of heldSessions) {
       const r = row(s.therapistId);
       if (!r) continue;
-      r.sessions += 1;
-      r.videoMinutes += minutesBetween(s);
+      r.sessions += s.n;
+      r.videoMinutes += Number(s.minutes) || 0;
     }
     for (const g of reports) {
       const r = row(g.therapistId);

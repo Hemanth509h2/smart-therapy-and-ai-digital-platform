@@ -7,6 +7,7 @@ import { requireAdmin } from '@/lib/http/apiAuth';
 import { firebasePrivateKey } from '@/lib/core/firebaseKey';
 import { errorResponse } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
+import { transcriptEncryptionState } from '@/lib/sessions/transcript-crypto';
 
 export const router = Router();
 
@@ -29,7 +30,7 @@ router.get('/admin/health', handle(async (req, res) => {
     const auth = await requireAdmin(req, 'settings');
     if (!auth.ok) return send(res, auth.response);
 
-    const checks = await Promise.all([checkDb(), checkAppDb(), checkLiveKit(), ...(await checkAiService()), checkAutomation(), checkSmtp(), checkFirebase()]);
+    const checks = await Promise.all([checkDb(), checkAppDb(), checkLiveKit(), ...(await checkAiService()), checkAutomation(), checkSmtp(), checkFirebase(), checkTranscriptEncryption()]);
 
     const jobs = await appDb.cronRun.groupBy({ by: ['job'] });
     const names = Array.from(new Set(['cleanup-transcripts', ...jobs.map((j) => j.job)]));
@@ -45,6 +46,18 @@ router.get('/admin/health', handle(async (req, res) => {
     return send(res, errorResponse(error, 'Admin health error', "We couldn't check system health. Please try again."));
   }
 }));
+
+// Not a network check: says whether live transcripts and captions are
+// encrypted before they are stored in Firestore.
+async function checkTranscriptEncryption(): Promise<Check> {
+  const state = transcriptEncryptionState();
+  const base = { id: 'transcript-encryption', label: 'Transcript encryption', latencyMs: null };
+  if (state === 'on') return { ...base, status: 'ok', message: 'Transcripts and captions are encrypted before they are stored.' };
+  if (state === 'broken') {
+    return { ...base, status: 'down', message: 'Encryption is on but TRANSCRIPT_ENCRYPTION_KEY is missing or not a 32-byte base64 key, so transcripts are not being saved.' };
+  }
+  return { ...base, status: 'warn', message: 'Transcripts and captions are stored as plain text. Set TRANSCRIPT_ENCRYPTION_KEY (32 random bytes, base64) to encrypt them.' };
+}
 
 async function timed<T>(fn: () => Promise<T>) {
   const t0 = Date.now();

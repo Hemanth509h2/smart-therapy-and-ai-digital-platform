@@ -81,7 +81,25 @@ export interface StorageRow {
 // large values stored out of line are counted compressed). Pass a therapist id
 // to measure only theirs. Best effort: a missing table must not break the
 // page, so a failing database counts as zero.
+//
+// This scans every listed table, so results are kept for STORAGE_TTL_MS per
+// instance (resolved results only; see the note in lib/core/settings.ts).
+const STORAGE_TTL_MS = 5 * 60_000;
+const storageCache = new Map<string, { at: number; rows: StorageRow[] }>();
+
 export async function therapistStorage(therapistId?: string): Promise<StorageRow[]> {
+  const cacheKey = therapistId ?? '*';
+  const hit = storageCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < STORAGE_TTL_MS) return hit.rows;
+  const { rows, complete } = await measureStorage(therapistId);
+  if (complete) {
+    if (storageCache.size > 200) storageCache.clear();
+    storageCache.set(cacheKey, { at: Date.now(), rows });
+  }
+  return rows;
+}
+
+async function measureStorage(therapistId?: string): Promise<{ rows: StorageRow[]; complete: boolean }> {
   const sql = (tables: [string, string][]) =>
     `SELECT tbl, t, count(*)::int AS n, sum(b)::bigint AS b FROM (${tables
       .map(
@@ -91,9 +109,15 @@ export async function therapistStorage(therapistId?: string): Promise<StorageRow
       .join(' UNION ALL ')}) s GROUP BY tbl, t`;
   const args = therapistId ? [therapistId] : [];
   type Raw = { tbl: string; t: string; n: number; b: bigint };
+  let complete = true;
+  const failed = (label: string) => (e: any) => {
+    complete = false;
+    console.error(`Storage estimate (${label}) failed:`, e.message);
+    return [] as Raw[];
+  };
   const [hipaa, app] = await Promise.all([
-    prisma.$queryRawUnsafe<Raw[]>(sql(HIPAA_TABLES), ...args).catch((e) => (console.error('Storage estimate (HIPAA) failed:', e.message), [] as Raw[])),
-    appDb.$queryRawUnsafe<Raw[]>(sql(APP_TABLES), ...args).catch((e) => (console.error('Storage estimate (app) failed:', e.message), [] as Raw[])),
+    prisma.$queryRawUnsafe<Raw[]>(sql(HIPAA_TABLES), ...args).catch(failed('HIPAA')),
+    appDb.$queryRawUnsafe<Raw[]>(sql(APP_TABLES), ...args).catch(failed('app')),
   ]);
-  return [...hipaa, ...app].map((r) => ({ table: r.tbl, therapistId: r.t, rows: r.n, bytes: Number(r.b) }));
+  return { rows: [...hipaa, ...app].map((r) => ({ table: r.tbl, therapistId: r.t, rows: r.n, bytes: Number(r.b) })), complete };
 }

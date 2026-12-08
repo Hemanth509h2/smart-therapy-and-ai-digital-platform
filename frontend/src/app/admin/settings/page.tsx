@@ -15,6 +15,8 @@ interface SettingRow {
   isDefault: boolean;
   updatedAt: string | null;
   updatedBy: string | null;
+  /** False when this admin's role can't change it (see backend settingPermission). */
+  editable?: boolean;
 }
 interface Integrations {
   cashfree: { configured: boolean; mode: string | null };
@@ -143,12 +145,13 @@ export default function AdminSettingsPage() {
                   {g.fields.map((f) => {
                     const s = byKey.get(f.key);
                     if (!s) return null;
-                    const meta = s.updatedAt ? `Last changed ${fmtDateTime(s.updatedAt)}${s.updatedBy ? ` by ${s.updatedBy}` : ''}` : 'Using the default';
+                    const locked = s.editable === false;
+                    const meta = (s.updatedAt ? `Last changed ${fmtDateTime(s.updatedAt)}${s.updatedBy ? ` by ${s.updatedBy}` : ''}` : 'Using the default') + (locked ? '. Only a super admin can change this' : '');
                     if (typeof s.default === 'boolean') {
                       return (
                         <div key={f.key} className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <Checkbox checked={!!form[f.key]} onChange={(v) => setForm((x) => ({ ...x, [f.key]: v }))} label={<span className="font-semibold">{f.label}</span>} />
+                            <Checkbox checked={!!form[f.key]} disabled={locked} onChange={(v) => setForm((x) => ({ ...x, [f.key]: v }))} label={<span className="font-semibold">{f.label}</span>} />
                             <Badge tone={form[f.key] ? 'good' : 'bad'}>{form[f.key] ? 'On' : 'Off'}</Badge>
                           </div>
                           <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>{f.hint ? `${f.hint} ` : ''}{meta}</p>
@@ -162,6 +165,7 @@ export default function AdminSettingsPage() {
                           min={typeof s.default === 'number' ? 0 : undefined}
                           step="any"
                           value={String(form[f.key] ?? '')}
+                          disabled={locked}
                           onChange={(e) => setForm((x) => ({ ...x, [f.key]: e.target.value }))}
                         />
                       </Field>

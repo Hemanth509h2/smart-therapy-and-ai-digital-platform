@@ -3,7 +3,9 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'crypto'
 // Encrypts session transcripts and captions at rest (AES-256-GCM) before they
 // are stored in Firestore. Used by lib/sessions/transcript-store.ts (sealText /
 // openText), which routes/session-logs.ts and the AI and report readers call.
-// On when TRANSCRIPT_ENCRYPTION_ENABLED=true; the key is TRANSCRIPT_ENCRYPTION_KEY.
+// On when TRANSCRIPT_ENCRYPTION_ENABLED=true, and also whenever
+// TRANSCRIPT_ENCRYPTION_KEY is set (unless ENABLED=false is set on purpose),
+// so setting the key alone is enough. Admin > System health shows the state.
 //
 // Stored format: 'v1:<iv base64>:<authTag base64>:<ciphertext base64>'.
 // Values without the 'v1:' prefix are treated as legacy plain text.
@@ -25,7 +27,21 @@ export class TranscriptCryptoError extends Error {
 }
 
 export function isTranscriptEncryptionEnabled(): boolean {
-  return process.env.TRANSCRIPT_ENCRYPTION_ENABLED === 'true'
+  const flag = process.env.TRANSCRIPT_ENCRYPTION_ENABLED?.trim()
+  if (flag === 'true') return true
+  if (flag === 'false') return false
+  return !!process.env.TRANSCRIPT_ENCRYPTION_KEY?.trim()
+}
+
+/** For the health page: 'on', 'off' (plain text), or 'broken' (on, key unusable). */
+export function transcriptEncryptionState(): 'on' | 'off' | 'broken' {
+  if (!isTranscriptEncryptionEnabled()) return 'off'
+  try {
+    getKey()
+    return 'on'
+  } catch {
+    return 'broken'
+  }
 }
 
 export function isEncryptedText(value: string): boolean {

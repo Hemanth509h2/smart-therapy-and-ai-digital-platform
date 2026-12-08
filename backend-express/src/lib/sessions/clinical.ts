@@ -38,14 +38,17 @@ export interface ClinicalData {
   copilotEvents: unknown[]
 }
 
-/** The clinical fields, from the private doc plus any legacy copy on the parent. */
-export async function getClinicalData(sessionId: string): Promise<ClinicalData> {
-  const [priv, parent] = await Promise.all([
+/** The clinical fields, from the private doc plus any legacy copy on the
+ *  parent. Pass the parent `sessions/{id}` data when the caller has already
+ *  read it, so it isn't fetched twice. */
+export async function getClinicalData(sessionId: string, parentData?: Record<string, any> | null): Promise<ClinicalData> {
+  const [priv, legacy] = await Promise.all([
     clinicalRef(sessionId).get(),
-    adminDb().collection('sessions').doc(sessionId).get(),
+    parentData !== undefined
+      ? Promise.resolve(parentData ?? {})
+      : adminDb().collection('sessions').doc(sessionId).get().then((d) => (d.exists ? d.data() ?? {} : {})),
   ])
   const p = priv.exists ? priv.data() ?? {} : {}
-  const legacy = parent.exists ? parent.data() ?? {} : {}
   const list = (v: unknown) => (Array.isArray(v) ? v : [])
   return {
     therapistNotes: [...list(legacy.therapistNotes), ...list(p.therapistNotes)],

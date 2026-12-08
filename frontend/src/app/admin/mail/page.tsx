@@ -24,6 +24,8 @@ interface MailData {
   smtp: { configured: boolean; user: string | null };
   supportEmail: string;
   you: string | null;
+  /** Only super admins may change addresses; others see them read-only. */
+  canEdit?: boolean;
 }
 
 // Keys and meanings come from backend lib/core/mailSettings.ts and .env.example.
@@ -155,7 +157,7 @@ export default function AdminMailPage() {
       description="Sender and recipient addresses for every email the platform sends. Leave a field empty to use the value from the server's .env file."
       permission="settings"
       actions={
-        <Btn icon={<Save className="h-4 w-4" />} onClick={save} loading={saving} disabled={!dirty.length}>
+        <Btn icon={<Save className="h-4 w-4" />} onClick={save} loading={saving} disabled={!dirty.length || data?.canEdit === false} title={data?.canEdit === false ? 'Only a super admin can change mail addresses' : undefined}>
           {dirty.length ? `Save ${dirty.length} change${dirty.length === 1 ? '' : 's'}` : 'Saved'}
         </Btn>
       }

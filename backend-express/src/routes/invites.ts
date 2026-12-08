@@ -2,7 +2,8 @@ import { Router, type Request } from 'express';
 import { randomUUID } from 'crypto';
 import { prisma, appDb } from '@/lib/core/db';
 import { requireAuth } from '@/lib/http/apiAuth';
-import { errorResponse, notYourProfile } from '@/lib/http/apiError';
+import { PublicError, errorResponse, notYourProfile } from '@/lib/http/apiError';
+import { sessionForInvite } from '@/lib/sessions/guest-invite';
 import { adminAuth } from '@/lib/core/firebaseAdmin';
 import { provisionSessionDocs } from '@/lib/sessions/session-provisioning';
 import { createLobbyEntry } from '@/lib/sessions/lobby';
@@ -85,11 +86,7 @@ router.get('/invites/:token', inviteLimit, handle(async (req, res) => {
     // "Join session" button that can only fail (the join route rejects it too).
     let expired = invite.status === 'EXPIRED' || (invite.expiresAt !== null && invite.expiresAt < new Date());
     if (!expired && invite.status === 'CLAIMED') {
-      const session = await prisma.session.findFirst({
-        where: { clientId: invite.claimedClientId ?? '__none__', therapistId: invite.therapistId },
-        orderBy: { createdAt: 'desc' },
-        select: { status: true },
-      });
+      const session = await sessionForInvite(invite);
       expired = session?.status === 'COMPLETED' || session?.status === 'CANCELLED';
     }
     if (expired) {
@@ -189,20 +186,19 @@ router.post('/invites/:token/join', inviteLimit, handle(async (req, res) => {
             status: 'SCHEDULED',
           },
         });
-        await tx.invite.update({
-          where: { id: invite.id },
-          data: { status: 'CLAIMED', claimedClientId: profile.id },
+        // Claim only while still PENDING: if two first joins race, the
+        // second finds count 0 and its transaction (guest, session) rolls back.
+        const claimed = await tx.invite.updateMany({
+          where: { id: invite.id, status: 'PENDING' },
+          data: { status: 'CLAIMED', claimedClientId: profile.id, sessionId: s.id },
         });
+        if (claimed.count !== 1) throw new PublicError('This invite was just used. Open the link again to join.', 409);
         return s;
       });
       sessionId = session.id;
     } else {
       // CLAIMED — rejoin the session created on the first join.
-      const session = await prisma.session.findFirst({
-        where: { clientId: invite.claimedClientId ?? '__none__', therapistId: invite.therapistId },
-        orderBy: { createdAt: 'desc' },
-        select: { id: true, status: true },
-      });
+      const session = await sessionForInvite(invite);
       if (!session) {
         return res.status(409).json({ error: 'The session for this invite no longer exists. Ask your therapist for a new link.' });
       }

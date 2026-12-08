@@ -382,16 +382,19 @@ router.patch('/sessions/:sessionId', handle(async (req, res) => {
       }),
     ]);
 
-    // When the therapist ends the call, expire the invite link(s) that led to
-    // this client so the link can never be used to rejoin after the session,
-    // and flag the room as ended so the other participant's screen exits too.
+    // When the therapist ends the call, expire this session's link so it can
+    // never be used to rejoin, and flag the room as ended so the other
+    // participant's screen exits too. Links of the client's other sessions
+    // stay valid; old links without a session id still go by the pair.
     if (finalAction === 'end') {
       await prisma.invite
         .updateMany({
           where: {
-            therapistId: existing.therapistId,
-            claimedClientId: existing.clientId,
             status: 'CLAIMED',
+            OR: [
+              { sessionId: existing.id },
+              { sessionId: null, therapistId: existing.therapistId, claimedClientId: existing.clientId },
+            ],
           },
           data: { status: 'EXPIRED', expiresAt: now },
         })

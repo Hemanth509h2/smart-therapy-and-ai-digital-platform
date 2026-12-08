@@ -118,9 +118,11 @@ router.post('/users/profile', handle(async (req, res) => {
         return { user: u, profile: null, session: null };
       }
 
-      const invite = inviteToken
+      const found = inviteToken
         ? await tx.invite.findUnique({ where: { token: inviteToken } })
         : null;
+      // An expired invite is treated like no invite (same rule as routes/invites.ts).
+      const invite = found && (!found.expiresAt || found.expiresAt > new Date()) ? found : null;
 
       const profile = await tx.profileClient.create({
         data: {
@@ -138,18 +140,24 @@ router.post('/users/profile', handle(async (req, res) => {
       let session = null;
       if (inviteToken && !inviteOverQuota) {
         if (invite && invite.status === 'PENDING') {
-          session = await tx.session.create({
-            data: {
-              therapistId: invite.therapistId,
-              clientId: profile.id,
-              scheduledAt: invite.scheduledAt,
-              status: 'SCHEDULED',
-            },
-          });
-          await tx.invite.update({
-            where: { id: invite.id },
+          // Claim first, only while still PENDING: when two signups race for
+          // one invite, exactly one gets count 1 and creates the session.
+          const claimed = await tx.invite.updateMany({
+            where: { id: invite.id, status: 'PENDING' },
             data: { status: 'CLAIMED', claimedClientId: profile.id },
           });
+          if (claimed.count === 1) {
+            session = await tx.session.create({
+              data: {
+                therapistId: invite.therapistId,
+                clientId: profile.id,
+                scheduledAt: invite.scheduledAt,
+                status: 'SCHEDULED',
+              },
+            });
+            // The link now opens this session only (lib/sessions/guest-invite.ts).
+            await tx.invite.update({ where: { id: invite.id }, data: { sessionId: session.id } });
+          }
         }
       }
 

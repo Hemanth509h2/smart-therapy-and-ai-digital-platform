@@ -449,6 +449,23 @@ async function documentNames(collectionName: string): Promise<string[]> {
   return names;
 }
 
+// Subcollections whose documents never have subcollections of their own
+// (see firestore.rules: sessions/{id}/rawSessionLog and private,
+// liveSessions/{id}/lobby). Their documents are deleted without asking
+// Firestore for subcollections below each one: a session diary has hundreds
+// of entries, and one listCollectionIds call per entry was the slow part.
+const LEAF_COLLECTIONS = new Set(['rawSessionLog', 'private', 'lobby']);
+const DELETE_CONCURRENCY = 4;
+
+/** Runs `fn` over `items`, at most `limit` at a time. */
+export async function eachLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) await fn(items[next++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
 async function collectTree(docName: string, out: string[]) {
   let ids: string[];
   try {
@@ -462,9 +479,11 @@ async function collectTree(docName: string, out: string[]) {
     console.warn(`[firestore] could not list subcollections of ${docName.split('/documents/')[1]}; deleting the document only`);
     ids = [];
   }
-  for (const id of ids) {
-    for (const child of await documentNames(`${docName}/${id}`)) await collectTree(child, out);
-  }
+  await Promise.all(ids.map(async (id) => {
+    const children = await documentNames(`${docName}/${id}`);
+    if (LEAF_COLLECTIONS.has(id)) out.push(...children);
+    else await eachLimit(children, DELETE_CONCURRENCY, (child) => collectTree(child, out));
+  }));
   out.push(docName);
 }
 
@@ -511,16 +530,28 @@ export class Firestore {
 
   /** Deletes a document (or every document of a collection) with all its subcollections. */
   async recursiveDelete(ref: DocumentReference | CollectionReference) {
+    await this.deleteNames(await this.treeNames(ref));
+  }
+
+  /** Full names of a document (or a collection's documents) and everything
+   *  below it, for deleteNames. Lets a caller gather several trees and delete
+   *  them in shared commits. */
+  async treeNames(ref: DocumentReference | CollectionReference): Promise<string[]> {
     const names: string[] = [];
     if (ref instanceof DocumentReference) {
       await collectTree(ref.name, names);
     } else {
-      for (const child of await documentNames(`${databaseName()}/${ref.path}`)) await collectTree(child, names);
+      await eachLimit(await documentNames(`${databaseName()}/${ref.path}`), DELETE_CONCURRENCY, (child) => collectTree(child, names));
     }
+    return names;
+  }
+
+  /** Deletes documents by full name; missing ones are fine. No subcollections. */
+  async deleteNames(names: string[]) {
     // A commit holds at most 500 writes.
-    for (let i = 0; i < names.length; i += 500) {
-      await commit(names.slice(i, i + 500).map((name) => ({ delete: name })));
-    }
+    const chunks: string[][] = [];
+    for (let i = 0; i < names.length; i += 500) chunks.push(names.slice(i, i + 500));
+    await eachLimit(chunks, DELETE_CONCURRENCY, (chunk) => commit(chunk.map((name) => ({ delete: name }))));
   }
 }
 

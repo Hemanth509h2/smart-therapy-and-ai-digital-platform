@@ -45,7 +45,6 @@ router.post('/admin/messages/broadcast', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'support');
     if (!auth.ok) return send(res, auth.response);
-    if (await rejectIfLimited(res, { name: 'admin-broadcast', limit: 5, windowMs: 60 * 60 * 1000 }, auth.uid, 'Several broadcasts were sent in the last hour. Wait before sending another.')) return;
 
     const body = req.body;
     const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 200) : '';
@@ -60,6 +59,8 @@ router.post('/admin/messages/broadcast', handle(async (req, res) => {
     if (!subject || !text) return res.status(400).json({ error: 'Enter a subject and a message.' });
     const stepUp = requireRecentLogin(auth);
     if (stepUp) return send(res, stepUp);
+    // Counted only for real sends: a preview (dryRun) or a rejected form doesn't use one up.
+    if (await rejectIfLimited(res, { name: 'admin-broadcast', limit: 5, windowMs: 60 * 60 * 1000 }, auth.uid, 'Several broadcasts were sent in the last hour. Wait before sending another.')) return;
 
     if (!mailConfigured()) return res.status(503).json({ error: "Email isn't set up on the server yet, so nothing was sent. Ask whoever manages hosting to set it up." });
     if (!unsubscribeConfigured()) {
@@ -145,7 +146,6 @@ router.post('/admin/messages/system-alert', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'support');
     if (!auth.ok) return send(res, auth.response);
-    if (await rejectIfLimited(res, { name: 'admin-system-alert', limit: 10, windowMs: 60 * 60 * 1000 }, auth.uid, 'Several alerts were sent in the last hour. Wait before sending another.')) return;
 
     const body = req.body;
     if (body.dryRun === true) {
@@ -162,6 +162,8 @@ router.post('/admin/messages/system-alert', handle(async (req, res) => {
     if (!subject || !text) return res.status(400).json({ error: 'Enter a subject and a message.' });
     const stepUp = requireRecentLogin(auth);
     if (stepUp) return send(res, stepUp);
+    // Counted only for real sends: a preview (dryRun) or a rejected form doesn't use one up.
+    if (await rejectIfLimited(res, { name: 'admin-system-alert', limit: 10, windowMs: 60 * 60 * 1000 }, auth.uid, 'Several alerts were sent in the last hour. Wait before sending another.')) return;
 
     if (!mailConfigured()) return res.status(503).json({ error: "Email isn't set up on the server yet, so nothing was sent. Ask whoever manages hosting to set it up." });
 

@@ -168,38 +168,43 @@ const latest = (a: Date | null | undefined, b: Date | null | undefined) =>
   !a ? b ?? null : !b ? a : a > b ? a : b;
 
 // Session counts, distinct clients (linked or seen in a session) and last
-// activity (latest sign-in or session) for a set of therapists, in a handful
-// of grouped queries.
+// activity (latest sign-in or session) for a set of therapists. Everything is
+// totalled per therapist in SQL (two queries), with the ids sent as one array
+// parameter, so no session or client rows are loaded.
 async function statsFor(ids: string[], now: Date, lastSeen: (id: string) => Date | null) {
   const out = new Map<string, { sessionsTotal: number; sessionsCompleted: number; clients: number; lastActive: Date | null }>();
   for (const id of ids) out.set(id, { sessionsTotal: 0, sessionsCompleted: 0, clients: 0, lastActive: lastSeen(id) });
   if (!ids.length) return out;
 
-  const [byStatus, started, scheduled, sessionClients, linkedClients] = await Promise.all([
-    prisma.session.groupBy({ by: ['therapistId', 'status'], where: { therapistId: { in: ids } }, _count: { _all: true } }),
-    prisma.session.groupBy({ by: ['therapistId'], where: { therapistId: { in: ids } }, _max: { startedAt: true } }),
-    prisma.session.groupBy({ by: ['therapistId'], where: { therapistId: { in: ids }, scheduledAt: { lte: now } }, _max: { scheduledAt: true } }),
-    prisma.session.groupBy({ by: ['therapistId', 'clientId'], where: { therapistId: { in: ids } } }),
-    prisma.profileClient.findMany({ where: { therapistId: { in: ids } }, select: { id: true, therapistId: true } }),
+  const [sessions, clients] = await Promise.all([
+    prisma.$queryRaw<{ therapistId: string; total: number; completed: number; lastStarted: Date | null; lastScheduled: Date | null }[]>`
+      SELECT "therapistId",
+             count(*)::int AS total,
+             (count(*) FILTER (WHERE status = 'COMPLETED'))::int AS completed,
+             max("startedAt") AS "lastStarted",
+             max("scheduledAt") FILTER (WHERE "scheduledAt" <= ${now}) AS "lastScheduled"
+      FROM "Session" WHERE "therapistId" = ANY(${ids}::text[])
+      GROUP BY 1`,
+    prisma.$queryRaw<{ therapistId: string; n: number }[]>`
+      SELECT "therapistId", count(DISTINCT "clientId")::int AS n FROM (
+        SELECT "therapistId", "clientId" FROM "Session" WHERE "therapistId" = ANY(${ids}::text[])
+        UNION SELECT "therapistId", id AS "clientId" FROM "ProfileClient" WHERE "therapistId" = ANY(${ids}::text[])
+      ) c GROUP BY 1`,
   ]);
 
-  for (const g of byStatus) {
-    const s = out.get(g.therapistId)!;
-    s.sessionsTotal += g._count._all;
-    if (g.status === 'COMPLETED') s.sessionsCompleted += g._count._all;
+  for (const g of sessions) {
+    const s = out.get(g.therapistId);
+    if (!s) continue;
+    s.sessionsTotal = g.total;
+    s.sessionsCompleted = g.completed;
+    // Raw rows may carry timestamps as strings depending on the driver.
+    const date = (v: Date | string | null) => (v ? new Date(v) : null);
+    s.lastActive = latest(latest(s.lastActive, date(g.lastStarted)), date(g.lastScheduled));
   }
-  for (const g of [...started.map((x) => [x.therapistId, x._max.startedAt] as const), ...scheduled.map((x) => [x.therapistId, x._max.scheduledAt] as const)]) {
-    const s = out.get(g[0])!;
-    s.lastActive = latest(s.lastActive, g[1]);
+  for (const g of clients) {
+    const s = out.get(g.therapistId);
+    if (s) s.clients = g.n;
   }
-  const clientSets = new Map<string, Set<string>>();
-  const addClient = (tid: string, cid: string) => {
-    if (!clientSets.has(tid)) clientSets.set(tid, new Set());
-    clientSets.get(tid)!.add(cid);
-  };
-  for (const g of sessionClients) addClient(g.therapistId, g.clientId);
-  for (const c of linkedClients) if (c.therapistId) addClient(c.therapistId, c.id);
-  for (const [tid, set] of clientSets) out.get(tid)!.clients = set.size;
   return out;
 }
 

@@ -364,10 +364,10 @@ export function Select({ value, onChange, options, className, ariaLabel }: { val
   );
 }
 
-export function Checkbox({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: React.ReactNode }) {
+export function Checkbox({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: React.ReactNode; disabled?: boolean }) {
   return (
-    <label className="flex cursor-pointer items-center gap-2 text-sm" style={{ color: 'var(--ink)' }}>
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ accentColor: 'var(--sage)', width: 15, height: 15 }} />
+    <label className={`flex items-center gap-2 text-sm ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`} style={{ color: 'var(--ink)' }}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} style={{ accentColor: 'var(--sage)', width: 15, height: 15 }} />
       {label}
     </label>
   );

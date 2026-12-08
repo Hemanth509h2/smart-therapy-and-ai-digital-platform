@@ -87,13 +87,31 @@ function openCaptions(raw: unknown): StoredCaption[] {
     .filter(firstOfEach((c) => String(c.id)))
 }
 
+/** The `sessions/{id}` document's data, or null when it doesn't exist. Read
+ *  it once and pass it to the *From helpers below instead of re-reading. */
+export async function readSessionDoc(sessionId: string): Promise<Record<string, any> | null> {
+  const doc = await adminDb().collection('sessions').doc(sessionId).get()
+  return doc.exists ? doc.data() ?? {} : null
+}
+
+/** Both the therapist and the client allowed AI features for the session. */
+export function hasAIConsent(data: Record<string, any> | null): boolean {
+  const consent = data?.aiConsent
+  return consent?.therapist === true && consent?.client === true
+}
+
+/** The decrypted transcript. With `sinceMs`, only lines whose (plain)
+ *  timestamp is at or after it are decrypted and returned. */
+export function transcriptFrom(data: Record<string, any> | null, sinceMs?: number): TranscriptChunk[] {
+  const raw: unknown[] = Array.isArray(data?.transcript) ? data!.transcript : []
+  if (sinceMs === undefined) return openTranscript(raw)
+  return openTranscript(raw.filter((l) => Number((l as { timestamp?: unknown })?.timestamp) >= sinceMs))
+}
+
 export async function getSessionTranscript(
   sessionId: string
 ): Promise<TranscriptChunk[]> {
-  const ref = adminDb().collection('sessions').doc(sessionId)
-  const doc = await ref.get()
-  if (!doc.exists) return []
-  return openTranscript(doc.data()?.transcript)
+  return transcriptFrom(await readSessionDoc(sessionId))
 }
 
 /** Both logs, decrypted, for the session's therapist. `from` skips entries
@@ -143,11 +161,7 @@ export async function appendSessionLogs(
 export async function checkAIConsent(
   sessionId: string
 ): Promise<boolean> {
-  const ref = adminDb().collection('sessions').doc(sessionId)
-  const doc = await ref.get()
-  if (!doc.exists) return false
-  const consent = doc.data()?.aiConsent
-  return consent?.therapist === true && consent?.client === true
+  return hasAIConsent(await readSessionDoc(sessionId))
 }
 
 export interface SessionActivity {
@@ -161,13 +175,11 @@ export interface SessionActivity {
 // (`sessions/{id}/private/clinical`). Feeds the copilot so suggestions account
 // for what was actually DONE, not just what was said.
 export async function getSessionActivity(
-  sessionId: string
+  sessionId: string,
+  sessionData?: Record<string, any> | null
 ): Promise<SessionActivity> {
-  const [doc, clinical] = await Promise.all([
-    adminDb().collection('sessions').doc(sessionId).get(),
-    getClinicalData(sessionId),
-  ])
-  const d = doc.exists ? doc.data() ?? {} : {}
+  const d = sessionData !== undefined ? sessionData ?? {} : (await readSessionDoc(sessionId)) ?? {}
+  const clinical = await getClinicalData(sessionId, d)
   const moduleEvents = Array.isArray(d.moduleEvents)
     ? (d.moduleEvents as Array<{ detail?: unknown }>)
         .map(e => (typeof e?.detail === 'string' ? e.detail : ''))

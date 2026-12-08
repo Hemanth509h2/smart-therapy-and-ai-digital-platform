@@ -51,17 +51,23 @@ function skipped(res: Response, reason: string) {
 const FAILED = 'automation.email.failed';
 
 async function sendOnce(key: string, targetType: string, recipients: string[], content: EmailContent): Promise<'sent' | 'duplicate'> {
-  const rows = await prisma.auditLog.groupBy({
-    by: ['action'],
-    where: { action: { in: [ACTION, FAILED] }, targetType, targetId: key },
-    _count: { _all: true },
+  // Check and take the key in one transaction holding an advisory lock on the
+  // key, so two retries arriving together can't both see it free.
+  const taken = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`automation-email:${targetType}:${key}`}))`;
+    const rows = await tx.auditLog.groupBy({
+      by: ['action'],
+      where: { action: { in: [ACTION, FAILED] }, targetType, targetId: key },
+      _count: { _all: true },
+    });
+    const count = (a: string) => rows.find((r) => r.action === a)?._count._all ?? 0;
+    if (count(ACTION) > count(FAILED)) return false;
+    await tx.auditLog.create({
+      data: { actorUid: ACTOR, action: ACTION, targetType, targetId: key, after: { tag: content.tag, recipients: recipients.length } },
+    });
+    return true;
   });
-  const count = (a: string) => rows.find((r) => r.action === a)?._count._all ?? 0;
-  if (count(ACTION) > count(FAILED)) return 'duplicate';
-
-  await prisma.auditLog.create({
-    data: { actorUid: ACTOR, action: ACTION, targetType, targetId: key, after: { tag: content.tag, recipients: recipients.length } },
-  });
+  if (!taken) return 'duplicate';
   try {
     for (const to of recipients) await sendServiceEmail('sessions', to, content);
     return 'sent';

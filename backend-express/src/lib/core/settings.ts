@@ -34,16 +34,33 @@ export function isSettingKey(key: string): key is SettingKey {
   return key in SETTING_DEFAULTS;
 }
 
+// Settings are read on many requests (feature switches, billing approval,
+// support address) but change rarely, so each server instance keeps them for
+// SETTINGS_TTL_MS. A save on this instance clears the copy at once; other
+// instances pick the change up within the TTL.
+const SETTINGS_TTL_MS = 30_000;
+// Only the resolved value is kept, never a pending promise: on Workers a
+// query belongs to the request that started it, so another request must not
+// await it. A miss just reads the table again.
+let cached: { at: number; value: Settings } | null = null;
+
 export async function getSettings(): Promise<Settings> {
+  if (cached && Date.now() - cached.at < SETTINGS_TTL_MS) return cached.value;
   const rows = await appDb.setting.findMany();
   const out: Record<string, unknown> = { ...SETTING_DEFAULTS };
   for (const r of rows) if (isSettingKey(r.key)) out[r.key] = r.value;
-  return out as Settings;
+  cached = { at: Date.now(), value: out as Settings };
+  return cached.value;
+}
+
+/** Call after writing to the Setting table so this instance re-reads it. */
+export function clearSettingsCache() {
+  cached = null;
 }
 
 export async function getSetting<K extends SettingKey>(key: K): Promise<Settings[K]> {
-  const row = await appDb.setting.findUnique({ where: { key } }).catch(() => null);
-  return (row?.value ?? SETTING_DEFAULTS[key]) as Settings[K];
+  const all = await getSettings().catch(() => null);
+  return (all?.[key] ?? SETTING_DEFAULTS[key]) as Settings[K];
 }
 
 // Coerce an incoming value to the default's type; returns undefined if invalid.
