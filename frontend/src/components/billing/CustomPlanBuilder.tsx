@@ -7,10 +7,11 @@
 // prices it again (POST /api/plans/custom) and returns a plan of their own,
 // which is then requested or bought like any other plan.
 // Shows nothing while custom plans are switched off.
-import React, { useEffect, useState } from 'react';
-import { Btn } from '@/components/staad/parts';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Tag } from 'lucide-react';
+import { Btn, Section } from '@/components/staad/parts';
 import { apiFetch, apiFetchCached } from '@/lib/api';
-import { caughtErrorMessage, toastApiError } from '@/lib/apiError';
+import { apiErrorMessage, caughtErrorMessage, toastApiError } from '@/lib/apiError';
 import { toast } from '@/components/practice/ui';
 import { bestOffer, offerEnds, type OfferView, type PlanOfferPrice } from '@/lib/offers';
 
@@ -47,11 +48,12 @@ export interface BuiltPlan {
 
 type Counts = { sessions: string; clients: string; aiReports: string; sttMinutes: string };
 
-const FIELDS: Array<{ key: keyof Counts; label: string; rate: keyof Rates; unit: string }> = [
-  { key: 'sessions', label: 'Sessions a month', rate: 'session', unit: 'session' },
-  { key: 'clients', label: 'Active clients', rate: 'client', unit: 'client' },
-  { key: 'aiReports', label: 'AI session reports a month', rate: 'aiReport', unit: 'report' },
-  { key: 'sttMinutes', label: 'Live-transcription minutes a month', rate: 'sttMinute', unit: 'minute' },
+// `step`: what the − / + buttons and the slider move by.
+const FIELDS: Array<{ key: keyof Counts; label: string; short: string; rate: keyof Rates; unit: string; step: number }> = [
+  { key: 'sessions', label: 'Sessions a month', short: 'sessions', rate: 'session', unit: 'session', step: 1 },
+  { key: 'clients', label: 'Active clients', short: 'clients', rate: 'client', unit: 'client', step: 1 },
+  { key: 'aiReports', label: 'AI session reports a month', short: 'AI reports', rate: 'aiReport', unit: 'report', step: 1 },
+  { key: 'sttMinutes', label: 'Live-transcription minutes a month', short: 'transcription minutes', rate: 'sttMinute', unit: 'minute', step: 10 },
 ];
 
 const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -59,17 +61,39 @@ const count = (v: string) => (v.trim() === '' ? 0 : Number(v));
 
 export function CustomPlanBuilder({ onBuilt, label }: { onBuilt: (plan: BuiltPlan) => void; label: string }) {
   const [config, setConfig] = useState<Config | null>(null);
+  // Set when the config couldn't be loaded, so a server problem shows instead
+  // of looking the same as "switched off".
+  const [loadError, setLoadError] = useState('');
   const [counts, setCounts] = useState<Counts>({ sessions: '20', clients: '10', aiReports: '0', sttMinutes: '0' });
   const [tts, setTts] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoadError('');
     apiFetchCached('/api/plans/custom')
-      .then((r) => (r.ok ? r.json() : null))
+      .then(async (r) => {
+        if (!r.ok) throw new Error(await apiErrorMessage(r, 'load custom plans'));
+        return r.json();
+      })
       .then((d) => setConfig(d))
-      .catch(() => setConfig(null));
+      .catch((e) => {
+        setConfig(null);
+        setLoadError(caughtErrorMessage(e, 'load custom plans'));
+      });
   }, []);
 
+  useEffect(load, [load]);
+
+  if (loadError) {
+    return (
+      <Section title="Build your own plan">
+        <article className="card card--flat" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
+          <p className="mod__p" style={{ flex: 1, minWidth: 220, margin: 0 }}>{loadError}</p>
+          <Btn variant="ghost" sm onClick={load} style={{ padding: '0 20px' }}>Try again</Btn>
+        </article>
+      </Section>
+    );
+  }
   if (!config?.enabled || !config.rates) return null;
   const rates = config.rates;
 
@@ -88,6 +112,10 @@ export function CustomPlanBuilder({ onBuilt, label }: { onBuilt: (plan: BuiltPla
   const empty = count(counts.sessions) === 0 && count(counts.clients) === 0;
   // The running offer's monthly price (checkout re-prices for the term chosen).
   const sale = price != null && price > 0 ? bestOffer(config.offers ?? [], price) : null;
+  const total = price == null ? null : sale ? price - sale.discount : price;
+
+  const setCount = (key: keyof Counts, n: number) =>
+    setCounts((c) => ({ ...c, [key]: String(Math.min(config.max[key], Math.max(0, Math.round(n)))) }));
 
   const build = async () => {
     if (invalid || empty || price == null) return;
@@ -117,70 +145,119 @@ export function CustomPlanBuilder({ onBuilt, label }: { onBuilt: (plan: BuiltPla
     }
   };
 
+  // Lines of the price summary: only what costs something.
+  const lines = [
+    ...(rates.base > 0 ? [{ label: 'Base fee', amount: rates.base }] : []),
+    ...FIELDS.filter((f) => rates[f.rate] > 0 && count(counts[f.key]) > 0).map((f) => ({
+      label: `${count(counts[f.key]).toLocaleString('en-IN')} × ${f.short}`,
+      amount: count(counts[f.key]) * rates[f.rate],
+    })),
+    ...(tts && rates.ttsMonthly > 0 ? [{ label: 'Voice', amount: rates.ttsMonthly }] : []),
+  ];
+
   return (
-    <article className="card card--flat" style={{ display: 'grid', gap: 16 }}>
-      <div>
-        <span className="plan__name" style={{ display: 'block' }}>Build your own plan</span>
-        <p className="mod__p">
-          Pick exactly what your practice needs. The price updates as you choose. Every therapy tool is included.
-        </p>
-      </div>
+    <Section title="Build your own plan" sub="Pick exactly what your practice needs. Every therapy tool is included.">
+      <div className="bill-build">
+        <div className="bill-items">
+          {FIELDS.map((f) => {
+            const max = config.max[f.key];
+            const n = count(counts[f.key]);
+            const ok = Number.isInteger(n) && n >= 0 && n <= max;
+            return (
+              <div key={f.key} className="bill-item">
+                <div style={{ minWidth: 0 }}>
+                  <span className="bill-item__t" style={{ display: 'block' }} id={`cpb-${f.key}`}>{f.label}</span>
+                  <span className="bill-item__s">
+                    {rates[f.rate] > 0 ? `${inr(rates[f.rate])} per ${f.unit} a month` : 'Included'}
+                    {!ok && ` · enter 0 to ${max.toLocaleString('en-IN')}`}
+                  </span>
+                </div>
+                <div className="bill-step">
+                  <button type="button" aria-label={`Fewer ${f.short}`} disabled={!ok || n <= 0} onClick={() => setCount(f.key, n - f.step)}>−</button>
+                  <input
+                    type="number"
+                    min={0}
+                    max={max}
+                    step={1}
+                    inputMode="numeric"
+                    aria-labelledby={`cpb-${f.key}`}
+                    value={counts[f.key]}
+                    onChange={(e) => setCounts((c) => ({ ...c, [f.key]: e.target.value }))}
+                  />
+                  <button type="button" aria-label={`More ${f.short}`} disabled={!ok || n >= max} onClick={() => setCount(f.key, n + f.step)}>+</button>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={max}
+                  step={f.step}
+                  value={ok ? n : 0}
+                  aria-labelledby={`cpb-${f.key}`}
+                  onChange={(e) => setCount(f.key, Number(e.target.value))}
+                />
+              </div>
+            );
+          })}
 
-      <div className="fgrid">
-        {FIELDS.map((f) => (
-          <label key={f.key} style={{ display: 'grid', gap: 4 }}>
-            <span className="lsub">
-              {f.label}
-              {rates[f.rate] > 0 && ` · ${inr(rates[f.rate])} per ${f.unit}`}
-            </span>
-            <input
-              className="ds-input"
-              type="number"
-              min={0}
-              max={config.max[f.key]}
-              step={1}
-              inputMode="numeric"
-              value={counts[f.key]}
-              onChange={(e) => setCounts((c) => ({ ...c, [f.key]: e.target.value }))}
-            />
+          <label className="bill-item bill-item--toggle">
+            <div style={{ minWidth: 0 }}>
+              <span className="bill-item__t" style={{ display: 'block' }}>Voice</span>
+              <span className="bill-item__s">
+                Spoken modules and read-aloud translation{rates.ttsMonthly > 0 ? ` · ${inr(rates.ttsMonthly)} a month` : ''}
+              </span>
+            </div>
+            <input type="checkbox" checked={tts} onChange={(e) => setTts(e.target.checked)} />
+            <span className={`bill-switch${tts ? ' bill-switch--on' : ''}`} aria-hidden />
           </label>
-        ))}
-      </div>
-
-      <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <input type="checkbox" checked={tts} onChange={(e) => setTts(e.target.checked)} />
-        <span>
-          Voice: spoken modules and read-aloud translation
-          {rates.ttsMonthly > 0 && <span className="lsub"> · {inr(rates.ttsMonthly)} a month</span>}
-        </span>
-      </label>
-
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <div>
-          {sale && (
-            <span className="badge" style={{ display: 'inline-block', marginBottom: 6, background: 'var(--ds-clay-soft)', color: 'var(--ds-clay-ink)' }}>
-              {sale.offer.name}
-              {offerEnds(sale.offer.endsAt) ? ` · ${offerEnds(sale.offer.endsAt)}` : ''}
-            </span>
-          )}
-          {sale && price != null && (
-            <s className="lsub" style={{ display: 'block' }}>
-              {inr(price)}
-            </s>
-          )}
-          <span className="plan__price">{price == null ? '—' : inr(sale ? price - sale.discount : price)}</span>
-          <div className="plan__per">
-            {invalid
-              ? `${invalid.label}: enter a whole number from 0 to ${config.max[invalid.key].toLocaleString('en-IN')}.`
-              : empty
-                ? 'Choose at least one session or client.'
-                : `a month${rates.base > 0 ? `, including a ${inr(rates.base)} base fee` : ''} · paid once per term, no auto-renewal`}
-          </div>
         </div>
-        <Btn variant="primary" onClick={build} disabled={busy || !!invalid || empty || price == null || price < 1}>
-          {busy ? 'Working…' : label}
-        </Btn>
+
+        <aside className="bill-sum" aria-live="polite">
+          <div className="eyebrow">Your plan, per month</div>
+          {lines.length > 0 && (
+            <ul className="bill-sum__lines">
+              {lines.map((l) => (
+                <li key={l.label}>
+                  <span>{l.label}</span>
+                  <span>{inr(l.amount)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div>
+            {sale && (
+              <span className="plan__offer">
+                <Tag size={13} strokeWidth={2.2} aria-hidden />
+                {sale.offer.name}
+                {offerEnds(sale.offer.endsAt) && <span className="plan__offer-ends">· {offerEnds(sale.offer.endsAt)}</span>}
+              </span>
+            )}
+            <div className="plan__pricerow">
+              <span className="plan__price">{total == null ? '—' : inr(total)}</span>
+              {sale && price != null && <s className="plan__was">{inr(price)}</s>}
+            </div>
+            {sale && <div className="plan__save">You save {inr(sale.discount)} a month</div>}
+            <div className="plan__per" style={{ marginTop: 6 }}>
+              a month · paid once per term, no auto-renewal
+            </div>
+          </div>
+          {(invalid || empty) && (
+            <div className="bill-sum__err">
+              {invalid
+                ? `${invalid.label}: enter a whole number from 0 to ${config.max[invalid.key].toLocaleString('en-IN')}.`
+                : 'Choose at least one session or client.'}
+            </div>
+          )}
+          <button
+            type="button"
+            className="bill-btn bill-btn--lime"
+            style={{ width: '100%', height: 48 }}
+            onClick={build}
+            disabled={busy || !!invalid || empty || price == null || price < 1}
+          >
+            {busy ? 'Working…' : label}
+          </button>
+        </aside>
       </div>
-    </article>
+    </Section>
   );
 }

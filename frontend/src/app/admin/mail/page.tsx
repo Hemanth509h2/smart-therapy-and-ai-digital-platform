@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Plus, RotateCcw, Save, Send, X } from 'lucide-react';
 import { AdminPage, Badge, Btn, Card, EmptyState, ErrorBanner, Input, Section, Spinner, useAdminQuery, type Tone } from '@/components/admin/kit';
 import { toast } from '@/components/practice/ui';
@@ -61,8 +61,20 @@ export default function AdminMailPage() {
   const [testing, setTesting] = useState<string | null>(null);
 
   const byKey = useMemo(() => new Map((data?.fields ?? []).map((f) => [f.key, f])), [data]);
+  // Keys edited since the last save: a background refresh of the data (shared
+  // admin cache) reseeds only the others, so typing is never overwritten.
+  const touched = useRef(new Set<string>());
+  const edit = (key: string, v: string) => {
+    touched.current.add(key);
+    setForm((x) => ({ ...x, [key]: v }));
+  };
   useEffect(() => {
-    if (data) setForm(Object.fromEntries(data.fields.map((f) => [f.key, f.value])));
+    if (!data) return;
+    setForm((prev) => {
+      const next = { ...prev };
+      for (const f of data.fields) if (!touched.current.has(f.key)) next[f.key] = f.value;
+      return next;
+    });
   }, [data]);
 
   const dirty = (data?.fields ?? []).filter((f) => (form[f.key] ?? '').trim() !== f.value);
@@ -73,6 +85,7 @@ export default function AdminMailPage() {
     try {
       await adminFetch('/api/admin/mail', { method: 'PATCH', json: body, action: 'save the mail settings' });
       toast('Mail settings saved.');
+      touched.current.clear();
       reload();
     } catch (e) {
       toast(caughtErrorMessage(e, 'save the mail settings'), 'error');
@@ -116,10 +129,10 @@ export default function AdminMailPage() {
               id={key}
               value={form[key] ?? ''}
               placeholder={f.envValue ? `${f.envValue} (from .env)` : f.effective ? `${f.effective} (default)` : 'Not set'}
-              onChange={(v) => setForm((x) => ({ ...x, [key]: v }))}
+              onChange={(v) => edit(key, v)}
             />
             {(form[key] ?? '') !== '' && (
-              <Btn variant="ghost" size="sm" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => setForm((x) => ({ ...x, [key]: '' }))} title="Remove all so the .env value is used">
+              <Btn variant="ghost" size="sm" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => edit(key, '')} title="Remove all so the .env value is used">
                 Use .env
               </Btn>
             )}
@@ -133,10 +146,10 @@ export default function AdminMailPage() {
             spellCheck={false}
             placeholder={f.envValue ? `${f.envValue} (from .env)` : f.effective ? `${f.effective} (default)` : 'Not set'}
             value={form[key] ?? ''}
-            onChange={(e) => setForm((x) => ({ ...x, [key]: e.target.value }))}
+            onChange={(e) => edit(key, e.target.value)}
           />
           {(form[key] ?? '') !== '' && (
-            <Btn variant="ghost" size="sm" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => setForm((x) => ({ ...x, [key]: '' }))} title="Clear this field so the .env value is used">
+            <Btn variant="ghost" size="sm" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => edit(key, '')} title="Clear this field so the .env value is used">
               Use .env
             </Btn>
           )}

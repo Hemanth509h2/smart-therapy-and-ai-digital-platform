@@ -16,7 +16,8 @@ import { apiErrorMessage, caughtErrorMessage, toastApiError } from '@/lib/apiErr
 import { openCashfreeCheckout } from '@/lib/cashfree';
 import { TopUpsCard } from '@/components/billing/TopUpsCard';
 import { CustomPlanBuilder } from '@/components/billing/CustomPlanBuilder';
-import { Tag } from 'lucide-react';
+import { CalendarX, RefreshCcwDot, ShieldCheck, Tag } from 'lucide-react';
+import { CurrentPlanHero } from '@/components/billing/CurrentPlanHero';
 import { offerEnds, type PlanOfferPrice } from '@/lib/offers';
 
 interface Plan {
@@ -472,6 +473,7 @@ export default function PlansPage() {
   const managing = !!reqPlan && current?.planName === reqPlan.name;
 
   const toolsAvailable = resolveAllowedModuleIds(profile).length;
+  const currentPlan = current ? plans.find((p) => p.name === current.planName) ?? null : null;
 
   return (
     <StaadShell>
@@ -521,196 +523,144 @@ export default function PlansPage() {
         </div>
       )}
 
-      <div className="grid3">
-        {loading ? (
-          <>
-            <SkeletonCard height={420} />
-            <SkeletonCard height={420} />
-            <SkeletonCard height={420} />
-          </>
-        ) : plans.length === 0 ? (
-          <article className="card plan card--flat">
-            <span className="plan__name">No plans available</span>
-            <p className="mod__p">No subscription plans have been published yet. Check back soon.</p>
+      {/* What they're on now, and how much of it they've used. */}
+      <div className={cx('bill-top', !current && 'bill-top--solo')}>
+        <CurrentPlanHero
+          current={current}
+          loading={loading}
+          toolsAvailable={toolsAvailable}
+          toolsTotal={ALL_MODULE_IDS.length}
+          busy={cancelBusy}
+          onManage={currentPlan ? () => openRequest(currentPlan) : null}
+          onCancel={() => setCancelOpen(true)}
+          onUndo={() => setCancelled(true)}
+        />
+        {current && (
+          <article className="card card--flat">
+            <header style={{ marginBottom: 16 }}>
+              <h2 className="sec__t">Usage this month</h2>
+              <p className="sec__s">Reached a limit? Buy extra without changing your plan.</p>
+            </header>
+            <TopUpsCard reloadKey={topUpReload} />
           </article>
-        ) : (
-          plans.map((p) => {
-            const isCurrent = current?.planName === p.name;
-            const listTotal = p.priceMonthly * term;
-            const sale = p.offer?.[String(term)] ?? null;
-            const total = sale ? sale.total : listTotal;
-            return (
-              <article key={p.id} className={cx('card plan', isCurrent ? 'card--lime' : 'card--flat', sale && !isCurrent && 'plan--sale')}>
-                {isCurrent && (
-                  <Notch width={52}>
-                    <button
-                      type="button"
-                      className="nbtn arrow"
-                      aria-label="Open plan details"
-                      onClick={() => openRequest(p)}
-                    >
-                      <IconArrowRightXs />
-                    </button>
-                  </Notch>
-                )}
-
-                <div>
-                  {isCurrent && <span className="badge badge--solid">Current plan</span>}
-                  <span className="plan__name" style={{ display: 'block' }}>
-                    {p.name}
-                  </span>
-                  <p className="mod__p">{p.description || 'Everything your practice needs to run its day.'}</p>
-                </div>
-
-                {/* The large figure is what this term costs in total, so it
-                    changes with the Monthly / 3 months chips. */}
-                <div>
-                  {sale && (
-                    <span className={cx('plan__offer', isCurrent && 'plan__offer--onlime')}>
-                      <Tag size={13} strokeWidth={2.2} aria-hidden />
-                      {sale.name}
-                      {offerEnds(sale.endsAt) && <span className="plan__offer-ends">· {offerEnds(sale.endsAt)}</span>}
-                    </span>
-                  )}
-                  <div className="plan__pricerow">
-                    <span className="plan__price">{p.priceMonthly === 0 ? 'Free' : inr(total)}</span>
-                    {sale && (
-                      <s className="plan__was" aria-label={`was ${inr(listTotal)}`}>
-                        {inr(listTotal)}
-                      </s>
-                    )}
-                  </div>
-                  {sale && sale.discount > 0 && (
-                    <div className="plan__save">
-                      You save {inr(sale.discount)}
-                      {listTotal > 0 ? ` (${Math.round((sale.discount / listTotal) * 100)}% off)` : ''}
-                    </div>
-                  )}
-                  <div className="plan__per">
-                    {p.priceMonthly === 0
-                      ? 'no charge'
-                      : term === 1
-                        ? 'for 1 month · paid once, no auto-renewal'
-                        : `for ${term} months (${inr(Math.round(total / term))}/month) · paid once, no auto-renewal`}
-                  </div>
-                </div>
-
-                <ul className="plan__list">
-                  {planFeatures(p).map((f) => (
-                    <li key={f}>
-                      <span className="plan__tick">
-                        <IconTick />
-                      </span>
-                      {f}
-                    </li>
-                  ))}
-                </ul>
-
-                <div className="plan__foot">
-                  <Btn
-                    variant={isCurrent ? 'onlime' : 'primary'}
-                    onClick={() => openRequest(p)}
-                    style={{ width: '100%', justifyContent: 'center' }}
-                  >
-                    {isCurrent ? 'Manage Plan' : p.priceMonthly > 0 && !approvalRequired ? `Get ${p.name}` : `Request ${p.name}`}
-                  </Btn>
-                </div>
-              </article>
-            );
-          })
         )}
       </div>
 
-      <BillingNote style={{ margin: '4px 0 0' }} />
+      <Section
+        title={current ? 'Change plan' : 'Choose a plan'}
+        sub={`Prices are for the whole term${term === 1 ? '' : ` of ${term} months`}. Switch Monthly / 3 months at the top.`}
+      >
+        <div className="grid3">
+          {loading ? (
+            <>
+              <SkeletonCard height={420} />
+              <SkeletonCard height={420} />
+              <SkeletonCard height={420} />
+            </>
+          ) : plans.length === 0 ? (
+            <article className="card plan card--flat">
+              <span className="plan__name">No plans available</span>
+              <p className="mod__p">No subscription plans have been published yet. Check back soon.</p>
+            </article>
+          ) : (
+            plans.map((p) => {
+              const isCurrent = current?.planName === p.name;
+              const listTotal = p.priceMonthly * term;
+              const sale = p.offer?.[String(term)] ?? null;
+              const total = sale ? sale.total : listTotal;
+              return (
+                <article key={p.id} className={cx('card plan', isCurrent ? 'card--lime' : 'card--flat', sale && !isCurrent && 'plan--sale')}>
+                  {isCurrent && (
+                    <Notch width={52}>
+                      <button
+                        type="button"
+                        className="nbtn arrow"
+                        aria-label="Open plan details"
+                        onClick={() => openRequest(p)}
+                      >
+                        <IconArrowRightXs />
+                      </button>
+                    </Notch>
+                  )}
+
+                  <div>
+                    {isCurrent && <span className="badge badge--solid">Current plan</span>}
+                    <span className="plan__name" style={{ display: 'block' }}>
+                      {p.name}
+                    </span>
+                    <p className="mod__p">{p.description || 'Everything your practice needs to run its day.'}</p>
+                  </div>
+
+                  {/* The large figure is what this term costs in total, so it
+                      changes with the Monthly / 3 months chips. */}
+                  <div>
+                    {sale && (
+                      <span className={cx('plan__offer', isCurrent && 'plan__offer--onlime')}>
+                        <Tag size={13} strokeWidth={2.2} aria-hidden />
+                        {sale.name}
+                        {offerEnds(sale.endsAt) && <span className="plan__offer-ends">· {offerEnds(sale.endsAt)}</span>}
+                      </span>
+                    )}
+                    <div className="plan__pricerow">
+                      <span className="plan__price">{p.priceMonthly === 0 ? 'Free' : inr(total)}</span>
+                      {sale && (
+                        <s className="plan__was" aria-label={`was ${inr(listTotal)}`}>
+                          {inr(listTotal)}
+                        </s>
+                      )}
+                    </div>
+                    {sale && sale.discount > 0 && (
+                      <div className="plan__save">
+                        You save {inr(sale.discount)}
+                        {listTotal > 0 ? ` (${Math.round((sale.discount / listTotal) * 100)}% off)` : ''}
+                      </div>
+                    )}
+                    <div className="plan__per">
+                      {p.priceMonthly === 0
+                        ? 'no charge'
+                        : term === 1
+                          ? 'for 1 month · paid once, no auto-renewal'
+                          : `for ${term} months (${inr(Math.round(total / term))}/month) · paid once, no auto-renewal`}
+                    </div>
+                  </div>
+
+                  <ul className="plan__list">
+                    {planFeatures(p).map((f) => (
+                      <li key={f}>
+                        <span className="plan__tick">
+                          <IconTick />
+                        </span>
+                        {f}
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div className="plan__foot">
+                    <Btn
+                      variant={isCurrent ? 'onlime' : 'primary'}
+                      onClick={() => openRequest(p)}
+                      style={{ width: '100%', justifyContent: 'center' }}
+                    >
+                      {isCurrent ? 'Manage Plan' : p.priceMonthly > 0 && !approvalRequired ? `Get ${p.name}` : `Request ${p.name}`}
+                    </Btn>
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+      </Section>
 
       {/* Hidden unless an admin switched custom plans on (Admin > Settings). */}
       <CustomPlanBuilder onBuilt={openRequest} label={approvalRequired ? 'Request this plan' : 'Get this plan'} />
 
-      <div className="cols">
-        <div className="left">
-          <Section
-            title="Your subscription"
-            sub={current ? 'The term you are on right now' : 'You are on the free tier'}
-          >
-            <article className="card card--flat" style={{ minHeight: 160 }}>
-              {loading ? (
-                <SkeletonCard height={120} />
-              ) : current ? (
-                <div style={{ display: 'grid', gap: 18 }}>
-                  {current.cancelledAt && (
-                    <div className="inline-err" role="status">
-                      <span style={{ flex: 1 }}>
-                        Cancelled — you keep {current.planName} until <b>{fmtDate(current.currentPeriodEnd)}</b>.
-                      </span>
-                    </div>
-                  )}
-                  <div className="fgrid">
-                    <Detail label="Plan" value={current.planName} />
-                    <Detail label="Status" value={current.cancelledAt ? 'Cancelled' : current.status} />
-                    <Detail label="Started" value={fmtDate(current.startedAt)} />
-                    <Detail
-                      label={current.cancelledAt ? 'Access ends' : 'Ends'}
-                      value={fmtDate(current.currentPeriodEnd)}
-                    />
-                    <Detail label="Term" value={`${current.months} month${current.months === 1 ? '' : 's'}`} />
-                    <Detail
-                      label="Renewals"
-                      value={current.renewalCount > 0 ? `${current.renewalCount}×` : 'First term'}
-                    />
-                  </div>
-                  <div>
-                    {current.cancelledAt ? (
-                      <Btn variant="primary" sm onClick={() => setCancelled(true)} disabled={cancelBusy}>
-                        {cancelBusy ? 'Saving…' : 'Undo cancellation'}
-                      </Btn>
-                    ) : (
-                      <Btn variant="ghost" sm onClick={() => setCancelOpen(true)}>
-                        Cancel plan
-                      </Btn>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <p className="mod__p">
-                  No active subscription. Choose a plan above — paid plans start as soon as payment
-                  is confirmed.
-                </p>
-              )}
-            </article>
-          </Section>
-
-          {current && (
-            <Section title="Usage & top-ups" sub="Reached a limit? Buy extra without changing your plan">
-              <article className="card card--flat" style={{ minHeight: 120 }}>
-                <TopUpsCard reloadKey={topUpReload} />
-              </article>
-            </Section>
-          )}
-        </div>
-
-        <aside className="panel">
-          <div>
-            <h2 className="panel__t">Tool access</h2>
-            <p className="panel__s">What your plan unlocks in the session room</p>
-          </div>
-          <div className="panel__rows">
-            <div className="prow">
-              <span style={{ minWidth: 0, flex: 1 }}>
-                <span className="prow__t">
-                  {toolsAvailable} of {ALL_MODULE_IDS.length} tools
-                </span>
-                <span className="prow__s">
-                  {current?.toolQuota == null ? 'All therapy tools included' : `Quota: ${current.toolQuota}`}
-                </span>
-              </span>
-              <span className="badge badge--onpanel">
-                {Math.round((toolsAvailable / ALL_MODULE_IDS.length) * 100)}%
-              </span>
-            </div>
-          </div>
-          <span className="panel__glow" />
-        </aside>
+      <div className="bill-trust">
+        <TrustItem icon={<RefreshCcwDot size={16} />} title="Never renews on its own" text="You pay once for the term. We email you before it ends." />
+        <TrustItem icon={<ShieldCheck size={16} />} title="Secure checkout" text="UPI, cards and netbanking through Cashfree. No extra fees." />
+        <TrustItem icon={<CalendarX size={16} />} title="Cancel any time" text="Keep your plan to the end of the term; clients and notes are kept." />
       </div>
+
+      <BillingNote style={{ margin: 0 }} />
 
       {/* cancel plan */}
       <DsDialog
@@ -973,13 +923,14 @@ export default function PlansPage() {
   );
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
+function TrustItem({ icon, title, text }: { icon: React.ReactNode; title: string; text: string }) {
   return (
-    <div>
-      <div className="lsub">{label}</div>
-      <div className="lval" style={{ marginTop: 2 }}>
-        {value}
-      </div>
+    <div className="bill-trust__i">
+      <span className="bill-trust__ic">{icon}</span>
+      <span>
+        <span className="bill-trust__t">{title}</span>
+        <span className="bill-trust__s">{text}</span>
+      </span>
     </div>
   );
 }

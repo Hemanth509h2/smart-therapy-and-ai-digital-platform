@@ -35,26 +35,35 @@ export function TopUpsCard({ reloadKey }: { reloadKey?: unknown }) {
   }, [load, reloadKey]);
 
   if (error) return <p className="mod__p">{error}</p>;
-  if (!state) return <SkeletonCard height={120} />;
-  if (!state.limits) return <p className="mod__p">Top-ups add to a plan&apos;s limits. Choose a plan above first.</p>;
+  if (!state) return <SkeletonCard height={220} />;
+  if (!state.limits) return <p className="mod__p">Top-ups add to a plan&apos;s limits. Choose a plan first.</p>;
 
   const canBuy = Object.values(state.kinds).some((k) => k.available) || state.requests.length > 0;
+  const awaitingPay = state.requests.some((r) => r.status === 'AWAITING_PAYMENT');
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
-      <div className="fgrid">
+    <div className="bill-usage">
+      <div className="bill-meters">
         {ROWS.map(({ key, label, per }) => {
           const max = state.limits![key];
           const used = state.usage[key];
           const full = max != null && used >= max;
+          // Unlimited: a faint full bar, so the row still reads as a meter.
+          const pct = max == null ? 100 : max === 0 ? 100 : Math.min(100, (used / max) * 100);
           return (
-            <div key={key}>
-              <div className="lsub" style={{ marginBottom: 2 }}>
-                {label} {per}
+            <div key={key} className={full ? 'bill-meter--full' : max == null ? 'bill-meter--inf' : undefined}>
+              <div className="bill-meter__row">
+                <span className="bill-meter__label">
+                  {label} <span className="lsub">{per}</span>
+                </span>
+                <span className="bill-meter__val">
+                  <b>{used.toLocaleString('en-IN')}</b>
+                  {max == null ? ' · unlimited' : ` of ${max.toLocaleString('en-IN')}`}
+                </span>
               </div>
-              <b style={full ? { color: 'var(--ds-red)' } : undefined}>
-                {max == null ? `${used.toLocaleString('en-IN')} · unlimited` : `${used.toLocaleString('en-IN')} of ${max.toLocaleString('en-IN')}`}
-              </b>
+              <div className="bar" role="progressbar" aria-label={`${label} ${per}`} aria-valuenow={used} aria-valuemin={0} aria-valuemax={max ?? undefined}>
+                <div className="bar__fill" style={{ width: `${pct}%` }} />
+              </div>
             </div>
           );
         })}
@@ -62,23 +71,23 @@ export function TopUpsCard({ reloadKey }: { reloadKey?: unknown }) {
 
       {state.active.length > 0 && (
         <div>
-          <div className="eyebrow" style={{ marginBottom: 6 }}>
+          <div className="eyebrow" style={{ marginBottom: 8 }}>
             Top-ups in use
           </div>
-          <ul className="lsub" style={{ margin: 0, paddingLeft: 18 }}>
+          <div className="bill-chiplist">
             {state.active.map((t) => (
-              <li key={t.id}>
+              <span key={t.id} className="bill-chip">
                 {t.label}
-                {t.expiresAt && <> · until {fmtDate(lastDay(t.expiresAt))}</>}
-              </li>
+                {t.expiresAt && <span className="lsub">until {fmtDate(lastDay(t.expiresAt))}</span>}
+              </span>
             ))}
-          </ul>
+          </div>
         </div>
       )}
 
       {state.requests.length > 0 && (
         <p className="lsub" style={{ margin: 0 }}>
-          {state.requests.some((r) => r.status === 'AWAITING_PAYMENT')
+          {awaitingPay
             ? 'A top-up request was approved and is waiting for payment.'
             : 'A top-up request is waiting for an admin to approve it.'}
         </p>
@@ -86,13 +95,13 @@ export function TopUpsCard({ reloadKey }: { reloadKey?: unknown }) {
 
       {canBuy ? (
         <div>
-          <Btn variant="primary" sm onClick={() => setOpen(true)}>
-            {state.requests.some((r) => r.status === 'AWAITING_PAYMENT') ? 'Pay for top-up' : 'Buy extra'}
+          <Btn variant="primary" sm onClick={() => setOpen(true)} style={{ padding: "0 20px" }}>
+            {awaitingPay ? 'Pay for top-up' : 'Buy extra'}
           </Btn>
         </div>
       ) : (
         <p className="lsub" style={{ margin: 0 }}>
-          No top-ups are available for your plan right now. Need more? Upgrade above.
+          No top-ups are available for your plan right now. Need more? Upgrade below.
         </p>
       )}
 
