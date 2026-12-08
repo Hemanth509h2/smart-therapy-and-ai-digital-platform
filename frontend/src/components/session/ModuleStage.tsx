@@ -164,106 +164,98 @@ export default function ModuleStage({
           </div>
         </div>
       ) : (
-      /* ---- Header: module identity (left) · controls (right). The module's
-          own title lives here, so modules render only their activity body.
-          Video feeds live in the page's movable participants popup. ---- */
+      /* ---- Header: ONE row. Module identity (icon, title, category line),
+          the live status, then the controls. It used to stack title,
+          subtitle and status on three lines, which cost the module ~50px of
+          height for no extra information. The module's own title lives here,
+          so modules render only their activity body. ---- */
       <div
         style={{
           flexShrink: 0,
           display: 'flex',
           alignItems: 'center',
-          gap: 14,
-          padding: '9px 14px 7px',
+          gap: 12,
+          padding: '7px 12px',
           borderBottom: `1px solid ${RC.border}`,
         }}
       >
-        {/* LEFT: title, then the live status line */}
-        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 2 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
-            <div
+        <div
+          style={{
+            width: 34,
+            height: 34,
+            borderRadius: 11,
+            flexShrink: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 20,
+            background: id?.iconBg ?? RC.tile,
+            border: `1px solid ${id?.iconBorder ?? RC.border}`,
+          }}
+        >
+          {id?.emoji ?? '🎯'}
+        </div>
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: 10, overflow: 'hidden' }}>
+          <span
+            style={{
+              fontSize: 22,
+              fontWeight: 800,
+              letterSpacing: -0.3,
+              lineHeight: 1.2,
+              color: id?.accent ?? RC.ink,
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+          >
+            {id?.name ?? 'Activity'}
+          </span>
+          <span
+            style={{
+              fontSize: 14.5,
+              fontWeight: 600,
+              color: RC.inkMuted,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              minWidth: 0,
+            }}
+          >
+            {id ? `${id.catName} · ${id.desc}` : ''}
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexShrink: 0 }}>
+          <span style={{ width: 7, height: 7, borderRadius: '50%', background: RC.red, display: 'inline-block' }} />
+          <span style={{ fontSize: 13.5, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: RC.ink, fontFamily: 'monospace' }}>
+            {timerStr}
+          </span>
+          <span style={{ width: 1, height: 11, background: RC.border, display: 'inline-block' }} />
+          <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13.5, fontWeight: 600, color: RC.greenDark }}>
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: RC.green, display: 'inline-block' }} />
+            {onlineCount} online
+          </span>
+        </div>
+
+        {isTherapist && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0 }}>
+            <button
+              onClick={onLockToggle}
+              title={isLocked ? 'Client interaction locked' : 'Client can interact'}
               style={{
-                width: 42,
-                height: 42,
-                borderRadius: 14,
-                flexShrink: 0,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: 24.5,
-                background: id?.iconBg ?? RC.tile,
-                border: `1px solid ${id?.iconBorder ?? RC.border}`,
+                ...headerBtn,
+                background: isLocked ? RC.tile : RC.tileActive,
+                color: isLocked ? RC.inkMuted : RC.greenDark,
+                borderColor: isLocked ? RC.border : RC.green,
               }}
             >
-              {id?.emoji ?? '🎯'}
-            </div>
-            <div style={{ minWidth: 0 }}>
-              <div
-                style={{
-                  fontSize: 29,
-                  fontWeight: 800,
-                  letterSpacing: -0.4,
-                  lineHeight: 1.15,
-                  color: id?.accent ?? RC.ink,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                {id?.name ?? 'Activity'}
-              </div>
-              <div
-                style={{
-                  fontSize: 17,
-                  fontWeight: 600,
-                  color: RC.inkMuted,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                {id ? `${id.catName} · ${id.desc}` : ''}
-              </div>
-            </div>
+              {isLocked ? <Lock size={13} /> : <Unlock size={13} />}
+              {isLocked ? 'Locked' : 'Unlocked'}
+            </button>
+            <button onClick={onClose} title="Close activity" style={{ ...headerBtn, padding: 6 }}>
+              <X size={14} />
+            </button>
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <span style={{ width: 7, height: 7, borderRadius: '50%', background: RC.red, display: 'inline-block' }} />
-            <span style={{ fontSize: 14, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: RC.ink, fontFamily: 'monospace' }}>
-              {timerStr}
-            </span>
-            <span style={{ width: 1, height: 11, background: RC.border, display: 'inline-block' }} />
-            <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 14, fontWeight: 600, color: RC.greenDark }}>
-              <span style={{ width: 6, height: 6, borderRadius: '50%', background: RC.green, display: 'inline-block' }} />
-              {onlineCount} online
-            </span>
-          </div>
-        </div>
-
-        {/* RIGHT: controls */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 7, flexShrink: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-            {isTherapist && (
-              <button
-                onClick={onLockToggle}
-                title={isLocked ? 'Client interaction locked' : 'Client can interact'}
-                style={{
-                  ...headerBtn,
-                  background: isLocked ? RC.tile : RC.tileActive,
-                  color: isLocked ? RC.inkMuted : RC.greenDark,
-                  borderColor: isLocked ? RC.border : RC.green,
-                }}
-              >
-                {isLocked ? <Lock size={13} /> : <Unlock size={13} />}
-                {isLocked ? 'Locked' : 'Unlocked'}
-              </button>
-            )}
-            {isTherapist && (
-              <button onClick={onClose} title="Close activity" style={{ ...headerBtn, padding: 6 }}>
-                <X size={14} />
-              </button>
-            )}
-          </div>
-        </div>
+        )}
       </div>
 
       )}

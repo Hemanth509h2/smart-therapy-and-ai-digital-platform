@@ -59,7 +59,7 @@ export default function SessionLayoutPreview() {
   const [previewRole, setPreviewRole] = useState<'therapist' | 'client'>('therapist');
   // Launching from the Modules panel puts the module on the wide canvas, exactly
   // as the real room now does, so the layout can be checked without a session.
-  const [previewModule, setPreviewModule] = useState<string | null>(null);
+  const [previewModule, setPreviewModule] = useState<string | null>(() => (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('cmScene') ? 'calm-mind' : null)); /*TMPCM*/
   const [consentOpen, setConsentOpen] = useState(false);
   const promptedRef = useRef(false);
 

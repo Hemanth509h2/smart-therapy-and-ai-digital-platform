@@ -542,24 +542,25 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
         .cm-link:hover { color: ${GREEN}; text-decoration: underline; }
       `}</style>
 
-      {/* ---- Three-step instruction list ----
-          No hero title: ModuleStage already prints "Calm Mind" and the
-          category line directly above this body. */}
-      <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+      {/* ---- Three-step instruction strip: one row, the current step widest
+          and highlighted (it used to be three stacked rows, ~140px of height
+          the scene needs more). No hero title: ModuleStage prints it. ---- */}
+      <div style={{ flexShrink: 0, display: 'flex', gap: 6 }}>
         {[scene.text.readStep, STEPS[1], STEPS[2]].map((s, i) => {
           const active = step === i
           const { Icon, tint } = STEP_ICONS[i]
           return (
-            <div key={i} style={{
-              display: 'flex', alignItems: 'center', gap: 11,
-              padding: '7px 13px', borderRadius: 12,
-              background: active ? MINT : 'transparent',
-              border: `1px solid ${active ? MINT_LINE : 'transparent'}`,
-              transition: 'background .2s, border-color .2s',
+            <div key={i} title={s} style={{
+              flex: active ? '1.7 1 0' : '1 1 0', minWidth: 0,
+              display: 'flex', alignItems: 'center', gap: 8,
+              padding: '5px 6px 5px 11px', minHeight: 40, borderRadius: 12,
+              background: active ? MINT : '#f7f9f8',
+              border: `1px solid ${active ? MINT_LINE : BORDER}`,
+              transition: 'background .2s, border-color .2s, flex-grow .25s',
             }}>
-              <Icon size={17} color={tint} strokeWidth={2.1} style={{ flexShrink: 0 }} />
+              <Icon size={16} color={tint} strokeWidth={2.1} style={{ flexShrink: 0 }} />
               <span style={{
-                fontSize: 18, lineHeight: 1.35,
+                fontSize: 16, lineHeight: 1.3, minWidth: 0,
                 fontWeight: active ? 700 : 500,
                 color: active ? HEAD : INK_SOFT,
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
@@ -572,7 +573,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
                   aria-label="Read this step aloud"
                   title="Read aloud"
                   style={{
-                    marginLeft: 'auto', flexShrink: 0, width: 32, height: 32, borderRadius: '50%',
+                    marginLeft: 'auto', flexShrink: 0, width: 30, height: 30, borderRadius: '50%',
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     border: `1px solid ${MINT_LINE}`, background: '#ffffff', cursor: 'pointer',
                   }}
