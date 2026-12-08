@@ -25,6 +25,8 @@ export interface UserRecord {
   customClaims?: Record<string, any>;
   providerData: UserInfo[];
   metadata: { creationTime?: string; lastSignInTime?: string };
+  /** When the password was last set or reset (ms since epoch). Not in firebase-admin. */
+  passwordUpdatedAt?: number;
 }
 
 export interface DecodedIdToken extends JWTPayload {
@@ -105,6 +107,7 @@ function toUserRecord(u: any): UserRecord {
       creationTime: u.createdAt ? new Date(Number(u.createdAt)).toUTCString() : undefined,
       lastSignInTime: u.lastLoginAt ? new Date(Number(u.lastLoginAt)).toUTCString() : undefined,
     },
+    passwordUpdatedAt: Number(u.passwordUpdatedAt) || undefined,
   };
 }
 

@@ -10,6 +10,7 @@ const PRIVATE_PATHS = [
   '/clients',
   '/dev',
   '/dev-preview',
+  '/forgot-password',
   '/help',
   '/join',
   '/join-dev-export',

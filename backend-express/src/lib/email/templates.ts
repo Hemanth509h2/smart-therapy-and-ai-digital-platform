@@ -61,6 +61,22 @@ export function passwordResetEmail(p: { firstName?: string | null; url: string; 
   };
 }
 
+/** Sent after a password was reset, so an unexpected change doesn't go unnoticed. */
+export function passwordChangedEmail(p: { firstName?: string | null; at: Date }): EmailContent {
+  return {
+    tag: 'account.password_changed',
+    audience: 'account',
+    subject: 'Your STAAD password was changed',
+    greeting: hi(p.firstName),
+    paragraphs: [
+      `The password for your STAAD account was changed on ${formatDateTimeIST(p.at)}.`,
+      'Other devices that were signed in to STAAD will be signed out within about an hour and will need the new password.',
+    ],
+    footnote: "If you didn't change it, reset your password from the STAAD sign-in page straight away and contact us.",
+    button: { label: 'Go to sign-in', url: emailLink('/auth') },
+  };
+}
+
 export function dataExportEmail(p: { firstName?: string | null; at: Date }): EmailContent {
   return {
     tag: 'account.export',

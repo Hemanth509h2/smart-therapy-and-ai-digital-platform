@@ -49,6 +49,8 @@ check('no base URL in production without APP_URL', () => {
 // ── Every template, rendered twice: with a normal and a hostile APP_URL ──────
 const builders = {
   welcome: () => t.welcomeEmail({ firstName: EVIL, ...leak }),
+  passwordReset: () => t.passwordResetEmail({ firstName: EVIL, url: 'https://app.staad.in/reset-password?oobCode=abc', googleOnly: true, ...leak }),
+  passwordChanged: () => t.passwordChangedEmail({ firstName: EVIL, at: when, ...leak }),
   export: () => t.dataExportEmail({ firstName: EVIL, at: when, ...leak }),
   deleted: () => t.accountDeletedEmail({ firstName: EVIL, at: when, ...leak }),
   terms: () => t.termsAcceptedEmail({ firstName: EVIL, version: EVIL, at: when, ...leak }),

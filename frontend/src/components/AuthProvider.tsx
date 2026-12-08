@@ -24,6 +24,7 @@ export function isPublicPath(pathname: string): boolean {
     pathname === '/terms' ||
     pathname === '/refunds' ||
     pathname === '/subprocessors' ||
+    pathname === '/forgot-password' ||
     pathname === '/reset-password' ||
     pathname === '/unsubscribe' ||
     pathname === '/join' ||
@@ -134,7 +135,8 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         // /join/<token> is the public guest invite page — no session needed.
         // /admin/invite/<token> explains how to sign in before accepting.
         // /session-ended is where guests land after a call (they have no account).
-        // /reset-password is opened from the reset email, signed out.
+        // /forgot-password and /reset-password (opened from the reset email)
+        // are for people who can't sign in.
         // /privacy, /terms, /refunds and /subprocessors are public legal pages,
         // linked from sign-up and the session consent prompt.
         // /unsubscribe is opened from the link in a marketing email.
@@ -142,6 +144,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
           pathname.startsWith('/join') ||
           pathname.startsWith('/admin/invite/') ||
           pathname === '/session-ended' ||
+          pathname === '/forgot-password' ||
           pathname === '/reset-password' ||
           pathname === '/privacy' ||
           pathname === '/terms' ||

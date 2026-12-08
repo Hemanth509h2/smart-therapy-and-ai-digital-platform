@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Heart, Sparkles, Video, ShieldCheck, Mail, Clock, Eye, EyeOff, Link2, Lock } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { handOverForgotEmail } from '@/lib/forgotPassword';
 import { SUPPORT_EMAIL, SUPPORT_HOURS } from '@/content/help';
 import { toast } from '@/components/practice/ui';
 import SetPasswordDialog from '@/components/auth/SetPasswordDialog';
@@ -280,36 +281,12 @@ function AuthForm() {
     }
   };
 
-  // The backend emails a single-use reset link (through STAAD's own mail) to
-  // the website's /reset-password page; it expires after about an hour. The
-  // same message is shown whether or not an account exists, so the form can't
-  // be used to find out which emails are registered.
-  const handleForgotPassword = async () => {
-    const target = email.trim();
-    if (!target) {
-      setFieldError({ email: 'Enter your email here, then choose “Forgot password?” again.' });
-      document.getElementById('email')?.focus();
-      return;
-    }
-    setFieldError({});
-    setLoading(true);
-    try {
-      const res = await apiFetch('/api/auth/password-reset', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: target }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setFieldError({ form: data.error || "We couldn't send the reset email. Please try again, or contact support." });
-        return;
-      }
-      toast(`If an account exists for ${target}, we’ve emailed a link to reset the password. It expires in about an hour.`, 'success');
-    } catch {
-      setFieldError({ form: 'No internet connection. Check your connection and try again.' });
-    } finally {
-      setLoading(false);
-    }
+  // "Forgot password?" opens /forgot-password, carrying over any email
+  // already typed here (lib/forgotPassword.ts). That page asks the backend to
+  // email a single-use link to /reset-password.
+  const handleForgotPassword = () => {
+    handOverForgotEmail(email.trim());
+    router.push('/forgot-password');
   };
 
   const handleGoogleAuth = async () => {
