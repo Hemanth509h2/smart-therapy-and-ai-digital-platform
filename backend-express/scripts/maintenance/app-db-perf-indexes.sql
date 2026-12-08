@@ -8,3 +8,11 @@
 
 -- Admin session list and usage pages look up UsageEvent by sessionId (was a sequential scan).
 CREATE INDEX IF NOT EXISTS "UsageEvent_sessionId_idx" ON "UsageEvent"("sessionId");
+
+-- A professional's payments in a date range (Usage page). The new index also
+-- serves lookups by therapistId alone, so the old one goes.
+CREATE INDEX IF NOT EXISTS "Payment_therapistId_createdAt_idx" ON "Payment"("therapistId", "createdAt");
+DROP INDEX IF EXISTS "Payment_therapistId_idx";
+
+-- The daily cleanup deletes cron runs by age.
+CREATE INDEX IF NOT EXISTS "CronRun_startedAt_idx" ON "CronRun"("startedAt");

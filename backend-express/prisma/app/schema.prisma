@@ -232,7 +232,7 @@ model Payment {
 
   @@index([userId])
   @@index([orderStatus, paidAt])
-  @@index([therapistId])
+  @@index([therapistId, createdAt]) // a professional's payments in a range; also serves therapistId alone
   @@index([couponId])
   @@index([requestId])
   @@index([topUpRequestId])
@@ -353,6 +353,7 @@ model CronRun {
   finishedAt DateTime?
 
   @@index([job, startedAt])
+  @@index([startedAt]) // daily cleanup deletes runs by age
 }
 
 model AdminInvite {

@@ -177,6 +177,7 @@ model Session {
   @@index([status, scheduledAt])
   @@index([startedAt])
   @@index([therapistId, createdAt]) // plan limits: sessions created this month
+  @@index([status, endedAt]) // usage and reports: completed sessions by end time
 }
 
 // End-of-session AI clinical report. One per session. Generated from the full
@@ -296,7 +297,7 @@ model RiskFlag {
   acknowledgedBy String? // admin uid
   note           String?
 
-  @@index([acknowledgedAt])
+  @@index([acknowledgedAt, raisedAt]) // open flags, newest first; also serves acknowledgedAt alone
   @@index([sessionId])
   @@index([therapistId])
 }

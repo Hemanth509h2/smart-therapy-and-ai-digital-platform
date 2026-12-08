@@ -16,3 +16,11 @@ CREATE INDEX IF NOT EXISTS "WhatsAppMessage_createdAt_idx" ON "WhatsAppMessage"(
 
 -- Plan limits count a therapist's sessions created this month.
 CREATE INDEX IF NOT EXISTS "Session_therapistId_createdAt_idx" ON "Session"("therapistId", "createdAt");
+
+-- Usage and monthly reports count completed sessions by when they ended.
+CREATE INDEX IF NOT EXISTS "Session_status_endedAt_idx" ON "Session"("status", "endedAt");
+
+-- Dashboard and risk list: open (unacknowledged) flags, newest first. The new
+-- index also serves lookups by acknowledgedAt alone, so the old one goes.
+CREATE INDEX IF NOT EXISTS "RiskFlag_acknowledgedAt_raisedAt_idx" ON "RiskFlag"("acknowledgedAt", "raisedAt");
+DROP INDEX IF EXISTS "RiskFlag_acknowledgedAt_idx";
