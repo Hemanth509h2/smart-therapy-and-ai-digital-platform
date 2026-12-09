@@ -180,14 +180,15 @@ export default function AdminPlansPage() {
         title={`Delete ${deleting?.name ?? 'plan'}?`}
         body={
           deleting && (deleting.subscriberCount || deleting.requestCount)
-            ? 'This plan has subscriptions or requests on record, so the server will refuse to delete it. Archive it instead to hide it from professionals.'
-            : 'This permanently removes the plan. Only plans that were never requested can be deleted.'
+            ? `${deleting.subscriberCount ? `${num(deleting.subscriberCount)} professional${deleting.subscriberCount === 1 ? ' is' : 's are'} on this plan now. ` : ''}It will disappear from every list and can't be bought or renewed again. Anyone on it keeps it until their paid term ends, and past subscriptions and payments stay in the records.${deleting.pendingRequestCount ? ' Requests still waiting for it are declined.' : ''} This can't be undone.`
+            : 'This permanently removes the plan. Nobody has bought or requested it.'
         }
-        confirmLabel="Delete"
+        confirmLabel="Delete plan"
         danger
         onConfirm={async () => {
-          await adminFetch(`/api/admin/plans/${deleting!.id}`, { method: 'DELETE', action: 'delete this plan' });
-          toast(`${deleting!.name} was deleted.`);
+          const res = await adminFetch<{ requestsDeclined?: number }>(`/api/admin/plans/${deleting!.id}`, { method: 'DELETE', action: 'delete this plan' });
+          const declined = res?.requestsDeclined ?? 0;
+          toast(`${deleting!.name} was deleted.${declined ? ` ${declined} waiting request${declined === 1 ? ' was' : 's were'} declined.` : ''}`);
           reload();
         }}
       />

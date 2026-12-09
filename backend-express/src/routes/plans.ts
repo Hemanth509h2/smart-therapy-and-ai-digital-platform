@@ -27,7 +27,7 @@ router.get('/plans', handle(async (req, res) => {
     }
 
     if (includeInactive) {
-      const plans = await appDb.plan.findMany({ where: { ownerTherapistId: null }, orderBy: [{ sortOrder: 'asc' }, { priceMonthly: 'asc' }] });
+      const plans = await appDb.plan.findMany({ where: { ownerTherapistId: null, deletedAt: null }, orderBy: [{ sortOrder: 'asc' }, { priceMonthly: 'asc' }] });
       return res.json({ plans });
     }
 
@@ -44,6 +44,7 @@ router.get('/plans', handle(async (req, res) => {
     const plans = await appDb.plan.findMany({
       where: {
         isActive: true,
+        deletedAt: null,
         OR: therapistId ? [{ ownerTherapistId: null }, { ownerTherapistId: therapistId }] : [{ ownerTherapistId: null }],
       },
       orderBy: [{ sortOrder: 'asc' }, { priceMonthly: 'asc' }],

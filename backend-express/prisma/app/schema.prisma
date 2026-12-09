@@ -111,7 +111,10 @@ model ProfileAdmin {
 // grants (null = all tools / unlimited).
 model Plan {
   id                    String   @id @default(uuid())
-  name                  String   @unique
+  // Unique among plans that aren't deleted: a partial unique index
+  // ("Plan_name_live_key", scripts/maintenance/app-db-plan-deleted-at.sql), so a
+  // deleted plan's name can be used again. Prisma can't declare a partial index.
+  name                  String
   description           String?
   priceMonthly          Int      @default(0) // INR per month; charged via Cashfree (0 = free, request-only)
   durationMonths        Int      @default(1) // suggested default term length
@@ -130,6 +133,11 @@ model Plan {
   // Therapist-specific plan: set by an admin (Admin > Plans) to make the plan
   // for one professional. Only they see it or can buy it. Null = catalog plan.
   ownerTherapistId      String?
+  // Set when an admin deletes a plan that has subscriptions or requests on
+  // record: it leaves every list and can't be bought, but its history stays
+  // and therapists on it keep access until their term ends. Plans never
+  // bought are removed for real instead.
+  deletedAt             DateTime?
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 

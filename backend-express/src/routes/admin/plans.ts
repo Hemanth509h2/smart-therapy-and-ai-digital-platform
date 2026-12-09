@@ -32,7 +32,7 @@ router.get('/admin/plans', handle(async (req, res) => {
     if (!auth.ok) return send(res, auth.response);
     const now = new Date();
     const [plans, subs, reqs, pending] = await Promise.all([
-      appDb.plan.findMany({ orderBy: [{ sortOrder: 'asc' }, { priceMonthly: 'asc' }] }),
+      appDb.plan.findMany({ where: { deletedAt: null }, orderBy: [{ sortOrder: 'asc' }, { priceMonthly: 'asc' }] }),
       appDb.subscription.groupBy({
         by: ['planId'],
         where: { status: 'ACTIVE', currentPeriodEnd: { gt: now } },
@@ -156,7 +156,7 @@ router.patch('/admin/plans/:id', handle(async (req, res) => {
     Object.assign(data, limits);
 
     const before = await appDb.plan.findUnique({ where: { id: req.params.id } });
-    if (!before) return res.status(404).json({ error: "We couldn't find this plan. It may have been deleted." });
+    if (!before || before.deletedAt) return res.status(404).json({ error: "We couldn't find this plan. It may have been deleted." });
 
     const plan = await appDb.plan.update({ where: { id: req.params.id }, data });
 
@@ -178,9 +178,13 @@ router.patch('/admin/plans/:id', handle(async (req, res) => {
   }
 }));
 
-// DELETE /api/admin/plans/[id] — remove a plan that was never used. Plans with
-// any subscription or request are refused (409): archive them instead, so the
-// history that references them stays intact.
+// DELETE /api/admin/plans/[id] — delete a plan.
+// Never bought or requested: the row is removed. Otherwise it is hidden for
+// good (deletedAt): it leaves every list (admin ones included) and can't be
+// bought or renewed, while its subscriptions, requests and payments stay so
+// billing history and reports are unchanged. Therapists on it keep access
+// until their paid term ends. Its open requests (waiting for approval or for
+// payment) are declined, so none of them can start the plan later.
 router.delete('/admin/plans/:id', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'billing.write');
@@ -189,20 +193,26 @@ router.delete('/admin/plans/:id', handle(async (req, res) => {
     if (stepUp) return send(res, stepUp);
 
     const plan = await appDb.plan.findUnique({ where: { id: req.params.id } });
-    if (!plan) return res.status(404).json({ error: "We couldn't find this plan. It may have been deleted." });
+    if (!plan || plan.deletedAt) return res.status(404).json({ error: "We couldn't find this plan. It may have been deleted." });
 
     const [subs, reqs] = await Promise.all([
       appDb.subscription.count({ where: { planId: req.params.id } }),
       appDb.subscriptionRequest.count({ where: { planId: req.params.id } }),
     ]);
     if (subs > 0 || reqs > 0) {
-      const parts = [subs && `${subs} subscription${subs === 1 ? '' : 's'}`, reqs && `${reqs} req${reqs === 1 ? '' : 's'}`].filter(Boolean);
-      return res.status(409).json({
-          error: `“${plan.name}” has ${parts.join(' and ')} on record, so it can't be deleted. Archive it instead — it will be hidden from therapists and the history stays intact.`,
-          code: 'PLAN_IN_USE',
-          subscriptionCount: subs,
-          requestCount: reqs,
-        });
+      const now = new Date();
+      const [, declined] = await appDb.$transaction([
+        appDb.plan.update({ where: { id: plan.id }, data: { deletedAt: now, isActive: false } }),
+        appDb.subscriptionRequest.updateMany({
+          where: { planId: plan.id, status: { in: ['PENDING', 'AWAITING_PAYMENT'] } },
+          data: { status: 'REJECTED', reviewedAt: now },
+        }),
+      ]);
+      await audit(req, auth, 'plan.delete', { type: 'Plan', id: plan.id }, {
+        before: plan,
+        after: { deletedAt: now, kept: { subscriptions: subs, requests: reqs }, requestsDeclined: declined.count },
+      });
+      return res.json({ success: true, kept: true, requestsDeclined: declined.count });
     }
 
     await appDb.plan.delete({ where: { id: req.params.id } });
@@ -211,6 +221,10 @@ router.delete('/admin/plans/:id', handle(async (req, res) => {
   } catch (error: any) {
     if (error.code === 'P2025') {
       return res.status(404).json({ error: "We couldn't find this plan. It may have been deleted." });
+    }
+    if (error.code === 'P2003') {
+      // Someone requested or bought it while it was being deleted.
+      return res.status(409).json({ error: 'Someone just requested this plan. Try deleting it again.' });
     }
     return send(res, errorResponse(error, 'Admin plan DELETE error'));
   }
