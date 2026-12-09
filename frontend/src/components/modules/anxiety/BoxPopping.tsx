@@ -1178,7 +1178,7 @@ export default function BoxPopping({ sessionId, role, isLocked }: BoxPoppingProp
                 <div style={{ display: 'flex', gap: 9 }}>
                   {MOOD_EMOJIS.map(e => (
                     <button key={e} type="button"
-                      onClick={() => { setEndMood(e); write({ 'moduleState.bpEndMood': e }); logModuleEvent(sessionId, { module: 'virtual-box-popping', type: 'mood_check', detail: `Reported feeling "${e}" after releasing worries` }) }}
+                      onClick={() => { setEndMood(e); write({ 'moduleState.bpEndMood': e }); logModuleEvent(sessionId, { module: 'virtual-box-popping', type: 'mood_check', detail: `Reported feeling "${e}" after releasing worries`, metrics: { mood: e, moodWhen: 'after' } }) }}
                       style={{
                         background: '#ffffff', border: `1px solid ${BORDER}`,
                         borderRadius: 12, padding: '7px 9px', cursor: 'pointer', fontSize: 24.5,

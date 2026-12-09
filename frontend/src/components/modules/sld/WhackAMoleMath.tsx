@@ -785,6 +785,7 @@ export default function WhackAMoleMath({ sessionId, role, isLocked }: WhackAMole
         module: 'whack-a-mole-math',
         type: 'practice_summary',
         detail: `Math practice (${operation}, ${difficulty}): ${score} correct answer${score === 1 ? '' : 's'}`,
+        metrics: { score },
       })
     }
 

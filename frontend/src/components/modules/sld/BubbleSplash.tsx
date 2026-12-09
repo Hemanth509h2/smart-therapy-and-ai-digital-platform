@@ -734,6 +734,7 @@ export default function BubbleSplash({ sessionId, role, isLocked }: BubbleSplash
         module: 'bubble-splash',
         type: 'practice_summary',
         detail: `Reading Bubbles practice (${wordSet}): ${score} bubble${score === 1 ? '' : 's'} popped correctly`,
+        metrics: { score },
       })
     }
 

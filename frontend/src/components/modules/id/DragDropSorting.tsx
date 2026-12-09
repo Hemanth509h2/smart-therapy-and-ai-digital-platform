@@ -512,6 +512,7 @@ export default function DragDropSorting({ sessionId, role, isLocked }: DragDropS
           module: 'drag-drop-sorting',
           type: 'completed',
           detail: `Completed the "${currentSet.name}" sorting activity (${correct} correct, ${wrong} wrong attempt${wrong === 1 ? '' : 's'})`,
+          metrics: { score: correct, errors: wrong, accuracyPct: correct + wrong > 0 ? Math.round((correct / (correct + wrong)) * 100) : undefined },
         })
       }
       const wc = wrong
