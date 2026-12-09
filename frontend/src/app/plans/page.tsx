@@ -18,6 +18,7 @@ import { TopUpsCard } from '@/components/billing/TopUpsCard';
 import { CalendarX, RefreshCcwDot, ShieldCheck, Tag } from 'lucide-react';
 import { CurrentPlanHero } from '@/components/billing/CurrentPlanHero';
 import { offerEnds, type PlanOfferPrice } from '@/lib/offers';
+import { PlanContactAdmin } from '@/components/billing/PlanContactAdmin';
 
 interface Plan {
   id: string;
@@ -656,6 +657,8 @@ export default function PlansPage() {
           )}
         </div>
       </Section>
+
+      <PlanContactAdmin />
 
       <div className="bill-trust">
         <TrustItem icon={<RefreshCcwDot size={16} />} title="Never renews on its own" text="You pay once for the term. We email you before it ends." />

@@ -13,8 +13,10 @@ export const router = Router();
 
 // ---- /api/support --------------------------------------------------------------
 
-// 'Bug report' comes from the "Report a problem" button in the top bar.
-const CATEGORIES = ['Technical Issue', 'Bug report', 'Billing', 'Account', 'Feedback', 'Other'];
+// 'Bug report' comes from the "Report a problem" button in the top bar;
+// 'Custom plan' from "Contact the admin" on the Plans page (a professional
+// asking for a plan made for them).
+const CATEGORIES = ['Technical Issue', 'Bug report', 'Custom plan', 'Billing', 'Account', 'Feedback', 'Other'];
 
 // POST /api/support — a user raises a helpdesk ticket.
 // The ticket is stored (admin Support inbox) and then emailed to the support

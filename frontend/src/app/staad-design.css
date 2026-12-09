@@ -866,71 +866,6 @@ html[data-theme="dark"] .staad-ui .wday.today .wday__n{color:#0b0b0b;}
 .bill-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--surface);border:1px solid var(--line);
   font-size:11.5px;line-height:16px;font-weight:700;color:var(--ink);}
 
-/* Build your own plan */
-.bill-build{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:22px;align-items:start;}
-
-.bill-items{display:grid;gap:10px;}
-
-.bill-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:center;padding:14px 16px;border-radius:22px;
-  background:var(--surface);border:1px solid var(--line);}
-
-.bill-item__t{font-size:13.5px;line-height:19px;font-weight:800;color:var(--ink);}
-
-.bill-item__s{font-size:11.5px;line-height:16px;font-weight:600;color:var(--muted);}
-
-.bill-item input[type=range]{grid-column:1 / -1;width:100%;accent-color:var(--meter,var(--lime));}
-
-.bill-step{display:inline-flex;align-items:center;border:1px solid var(--field-line,var(--line));border-radius:999px;background:var(--surface-2);overflow:hidden;}
-
-.bill-step button{width:34px;height:34px;border:0;background:transparent;color:var(--ink);font-size:18px;line-height:1;cursor:pointer;}
-
-.bill-step button:hover{background:var(--surface);}
-
-.bill-step button:disabled{opacity:.35;cursor:default;}
-
-.bill-step input{width:64px;height:34px;border:0;background:transparent;color:var(--ink);text-align:center;font-family:var(--font-text);font-size:14px;font-weight:800;
-  -moz-appearance:textfield;}
-
-.bill-step input::-webkit-outer-spin-button,.bill-step input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
-
-.bill-step input:focus{outline:none;}
-
-.bill-step:focus-within{outline:2px solid var(--ink);outline-offset:2px;}
-
-.bill-item--toggle{cursor:pointer;}
-
-.bill-switch{position:relative;width:46px;height:26px;border-radius:999px;background:var(--line-2);transition:background .2s;flex:none;}
-
-.bill-switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:999px;background:#fff;transition:transform .2s;box-shadow:0 1px 3px rgba(0,0,0,.25);}
-
-.bill-switch--on{background:var(--meter,var(--lime));}
-
-.bill-switch--on::after{transform:translateX(20px);}
-
-.bill-item--toggle input{position:absolute;opacity:0;pointer-events:none;}
-
-.bill-item--toggle:focus-within{outline:2px solid var(--ink);outline-offset:2px;}
-
-.bill-sum{position:sticky;top:20px;display:flex;flex-direction:column;gap:14px;padding:22px;border-radius:28px;background:var(--panel);color:#fff;overflow:hidden;}
-
-.bill-sum .eyebrow{color:#8f8f93;}
-
-.bill-sum__lines{display:grid;gap:8px;margin:0;padding:0 0 12px;list-style:none;border-bottom:1px solid rgba(255,255,255,.1);}
-
-.bill-sum__lines li{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;line-height:17px;font-weight:600;color:#cfcfcb;}
-
-.bill-sum__lines li span:last-child{color:#fff;font-weight:800;white-space:nowrap;}
-
-.bill-sum .plan__price{color:#fff;}
-
-.bill-sum .plan__was{color:#8f8f93;}
-
-.bill-sum .plan__save{color:var(--lime);}
-
-.bill-sum .plan__per{color:#8f8f93;}
-
-.bill-sum__err{font-size:12px;line-height:17px;font-weight:700;color:#ffb26b;}
-
 /* Reassurance strip */
 .bill-trust{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;}
 
@@ -944,8 +879,6 @@ html[data-theme="dark"] .staad-ui .wday.today .wday__n{color:#0b0b0b;}
 
 @media (max-width:1100px){
   .bill-top{grid-template-columns:minmax(0,1fr);}
-  .bill-build{grid-template-columns:minmax(0,1fr);}
-  .bill-sum{position:static;}
 }
 
 @media (max-width:760px){
