@@ -11,15 +11,6 @@ export const SETTING_DEFAULTS = {
   // Top-ups (extra sessions, clients, AI reports): on, an admin approves each
   // request before the therapist pays; off, they pay at once.
   'billing.topUpApprovalBeforePayment': false,
-  // Custom plans a therapist builds on the Plans page: INR per month for each
-  // unit they pick. Off until switched on (and the rates set) by an admin.
-  'billing.customPlan.enabled': false,
-  'billing.customPlan.baseMonthlyInr': 0,
-  'billing.customPlan.sessionInr': 0, // per session a month
-  'billing.customPlan.clientInr': 0, // per active client
-  'billing.customPlan.aiReportInr': 0, // per AI session report a month
-  'billing.customPlan.sttMinuteInr': 0, // per transcription minute a month
-  'billing.customPlan.ttsMonthlyInr': 0, // voice (text-to-speech) per month
   // Custom-amount top-ups: INR per unit; 0 = the therapist can't pick their
   // own amount of that kind (packs still apply).
   'billing.customTopUp.sessionInr': 0,

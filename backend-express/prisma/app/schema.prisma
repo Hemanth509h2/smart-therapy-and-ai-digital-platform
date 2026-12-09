@@ -127,9 +127,8 @@ model Plan {
   maxSttMinutesPerMonth Int? // live-transcription minutes per calendar month
   // Spoken lines in modules and read-aloud translation (browser text-to-speech).
   ttsIncluded           Boolean  @default(true)
-  // Set on a plan a therapist built for themselves on the Plans page (priced
-  // from the billing.customPlan.* settings). Only that therapist sees or buys
-  // it; it never appears in plan lists.
+  // Therapist-specific plan: set by an admin (Admin > Plans) to make the plan
+  // for one professional. Only they see it or can buy it. Null = catalog plan.
   ownerTherapistId      String?
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
@@ -296,8 +295,8 @@ model TopUp {
   @@index([status])
 }
 
-// Sale offers: an automatic discount (no code) on plans, therapist-built
-// custom plans and/or top-ups between startsAt and endsAt. Admin-managed at
+// Sale offers: an automatic discount (no code) on plans and/or top-ups
+// between startsAt and endsAt. Admin-managed at
 // /admin/offers. When several apply, or a coupon is also entered, the biggest
 // discount wins (an offer beats an equal coupon, so no coupon use is spent).
 model Offer {
@@ -309,7 +308,7 @@ model Offer {
   // Catalog plans: planIds empty = every paid plan, when appliesToPlans.
   appliesToPlans       Boolean     @default(true)
   planIds              String[]    @default([])
-  appliesToCustomPlans Boolean     @default(false)
+  appliesToCustomPlans Boolean     @default(false) // legacy: custom plans removed 2026-12-09
   // Top-up kinds it discounts; empty = no top-ups.
   topUpKinds           TopUpKind[] @default([])
   startsAt             DateTime?

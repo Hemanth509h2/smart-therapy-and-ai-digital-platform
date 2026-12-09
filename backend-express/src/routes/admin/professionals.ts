@@ -102,7 +102,7 @@ router.get('/admin/professionals', handle(async (req, res) => {
       appDb.profileTherapist.count({ where }),
       appDb.profileTherapist.findMany({ where, select: { id: true }, orderBy, ...(dbSort ? { skip, take } : {}) }),
       appDb.profileTherapist.count({ where: { subscriptions: { some: currentTerm } } }),
-      appDb.plan.findMany({ where: { ownerTherapistId: null }, select: { id: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+      appDb.plan.findMany({ select: { id: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
     ]);
 
     let ids = idRows.map((r) => r.id);

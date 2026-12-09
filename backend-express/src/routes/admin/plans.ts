@@ -8,19 +8,31 @@ import { handle, send } from '@/lib/http/reply';
 
 export const router = Router();
 
+// Therapist-specific plans: body.ownerTherapistId is a ProfileTherapist id
+// (only that professional sees and can buy the plan) or null/'' for the
+// catalog. Returns the value to store, undefined when the body leaves it out,
+// or an error message.
+async function parseOwner(body: any): Promise<string | null | undefined | { error: string }> {
+  if (body.ownerTherapistId === undefined) return undefined;
+  const id = body.ownerTherapistId === null ? '' : String(body.ownerTherapistId).trim();
+  if (!id) return null;
+  const t = await appDb.profileTherapist.findUnique({ where: { id }, select: { id: true } });
+  return t ? t.id : { error: "We couldn't find that professional. Their account may have been removed." };
+}
+
 // ---- /api/admin/plans ----------------------------------------------------------
 
 // GET /api/admin/plans — list all plans (active + inactive) for catalog mgmt,
 // each with subscriberCount (current active terms), requestCount (all plan
-// requests ever) and pendingRequestCount.
+// requests ever) and pendingRequestCount. A therapist-specific plan also
+// carries owner: { id, name } (the professional it's for).
 router.get('/admin/plans', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'billing.read');
     if (!auth.ok) return send(res, auth.response);
     const now = new Date();
     const [plans, subs, reqs, pending] = await Promise.all([
-      // Catalog plans only: therapist-built custom plans (ownerTherapistId) aren't listed.
-      appDb.plan.findMany({ where: { ownerTherapistId: null }, orderBy: [{ sortOrder: 'asc' }, { priceMonthly: 'asc' }] }),
+      appDb.plan.findMany({ orderBy: [{ sortOrder: 'asc' }, { priceMonthly: 'asc' }] }),
       appDb.subscription.groupBy({
         by: ['planId'],
         where: { status: 'ACTIVE', currentPeriodEnd: { gt: now } },
@@ -31,6 +43,11 @@ router.get('/admin/plans', handle(async (req, res) => {
     ]);
     const count = (rows: { planId: string; _count: { _all: number } }[], id: string) =>
       rows.find((r) => r.planId === id)?._count._all ?? 0;
+    const ownerIds = [...new Set(plans.map((p) => p.ownerTherapistId).filter((id): id is string => !!id))];
+    const owners = ownerIds.length
+      ? await appDb.profileTherapist.findMany({ where: { id: { in: ownerIds } }, select: { id: true, firstName: true, lastName: true } })
+      : [];
+    const ownerName = new Map(owners.map((t) => [t.id, [t.firstName, t.lastName].filter(Boolean).join(' ') || 'Unnamed professional']));
 
     return res.json({
       plans: plans.map((p) => ({
@@ -38,6 +55,9 @@ router.get('/admin/plans', handle(async (req, res) => {
         subscriberCount: count(subs, p.id),
         requestCount: count(reqs, p.id),
         pendingRequestCount: count(pending, p.id),
+        owner: p.ownerTherapistId
+          ? { id: p.ownerTherapistId, name: ownerName.get(p.ownerTherapistId) ?? 'Removed professional' }
+          : null,
       })),
     });
   } catch (error: any) {
@@ -47,8 +67,10 @@ router.get('/admin/plans', handle(async (req, res) => {
 
 // POST /api/admin/plans — create a plan.
 // Body: { name, description?, priceMonthly?, durationMonths?, toolQuota?, sortOrder?, features?,
-//         maxClients?, maxSessionsPerMonth?, maxAiReportsPerMonth?, maxSttMinutesPerMonth?, ttsIncluded? }
+//         maxClients?, maxSessionsPerMonth?, maxAiReportsPerMonth?, maxSttMinutesPerMonth?, ttsIncluded?,
+//         ownerTherapistId? }
 // toolQuota / limits null or empty ⇒ unlimited. features: up to 10 card bullets.
+// ownerTherapistId: make the plan for that one professional (see parseOwner).
 router.post('/admin/plans', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'billing.write');
@@ -62,6 +84,9 @@ router.post('/admin/plans', handle(async (req, res) => {
 
     const limits = parsePlanLimits(body);
     if (typeof limits === 'string') return res.status(400).json({ error: limits });
+
+    const owner = await parseOwner(body);
+    if (owner && typeof owner === 'object') return res.status(404).json({ error: owner.error });
 
     const quotaRaw = body.toolQuota;
     const toolQuota =
@@ -80,6 +105,7 @@ router.post('/admin/plans', handle(async (req, res) => {
         isActive: body.isActive === undefined ? true : Boolean(body.isActive),
         features: features ?? [],
         ttsIncluded: body.ttsIncluded === undefined ? true : Boolean(body.ttsIncluded),
+        ownerTherapistId: owner ?? null,
         ...limits,
       },
     });
@@ -115,6 +141,9 @@ router.patch('/admin/plans/:id', handle(async (req, res) => {
     if (body.sortOrder !== undefined) data.sortOrder = Number(body.sortOrder) || 0;
     if (body.isActive !== undefined) data.isActive = Boolean(body.isActive);
     if (body.ttsIncluded !== undefined) data.ttsIncluded = Boolean(body.ttsIncluded);
+    const owner = await parseOwner(body);
+    if (owner && typeof owner === 'object') return res.status(404).json({ error: owner.error });
+    if (owner !== undefined) data.ownerTherapistId = owner;
     if (body.toolQuota !== undefined) {
       const q = body.toolQuota;
       data.toolQuota = q === null || q === '' ? null : Math.max(1, Number(q));

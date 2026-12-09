@@ -1,11 +1,11 @@
 // Sale offers: automatic discounts (no code to type) that an admin runs on
-// catalog plans, therapist-built custom plans and/or top-ups for a while.
+// plans (catalog and therapist-specific) and/or top-ups for a while.
 // Admins manage them at /admin/offers.
 //
 // Pricing rules:
 //  - The discount is applied when a purchase is priced, never written into
 //    Plan.priceMonthly or a pack's price, so the list price returns when the
-//    offer ends (and custom-plan price checks keep matching the rates).
+//    offer ends.
 //  - Several live offers on one item: the biggest discount wins.
 //  - An offer and a coupon never stack: the bigger discount wins, and on a tie
 //    the offer, so no coupon use is spent (lib/billing/purchase.ts).
@@ -62,7 +62,6 @@ type PlanLike = { id: string; priceMonthly: number; ownerTherapistId: string | n
 
 export function offerAppliesToPlan(o: Offer, plan: PlanLike): boolean {
   if (plan.priceMonthly <= 0) return false;
-  if (plan.ownerTherapistId) return o.appliesToCustomPlans;
   return o.appliesToPlans && (o.planIds.length === 0 || o.planIds.includes(plan.id));
 }
 
@@ -136,7 +135,6 @@ export function parseOfferBody(body: any, partial = false): Record<string, any> 
     data.discountValue = v;
   }
   if (has('appliesToPlans')) data.appliesToPlans = Boolean(body.appliesToPlans);
-  if (has('appliesToCustomPlans')) data.appliesToCustomPlans = Boolean(body.appliesToCustomPlans);
   if (has('planIds')) {
     if (!Array.isArray(body.planIds)) return 'planIds must be a list.';
     data.planIds = Array.from(new Set(body.planIds.map(String))).slice(0, 100);
@@ -168,13 +166,12 @@ export function checkOffer(o: {
   startsAt: Date | null;
   endsAt: Date | null;
   appliesToPlans: boolean;
-  appliesToCustomPlans: boolean;
   topUpKinds: TopUpKind[];
 }) {
   if (o.type === 'PERCENT' && o.discountValue > 100) return 'A percentage discount must be 1–100%.';
   if (o.startsAt && o.endsAt && o.endsAt <= o.startsAt) return 'The end must be after the start.';
-  if (!o.appliesToPlans && !o.appliesToCustomPlans && o.topUpKinds.length === 0) {
-    return 'Choose what the offer applies to: plans, custom plans or top-ups.';
+  if (!o.appliesToPlans && o.topUpKinds.length === 0) {
+    return 'Choose what the offer applies to: plans or top-ups.';
   }
   return null;
 }

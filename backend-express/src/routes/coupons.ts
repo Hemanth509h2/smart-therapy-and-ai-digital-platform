@@ -7,7 +7,7 @@ import { optNumber, reqStr } from '@/lib/http/validate';
 import { errorResponse } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
-import { customPlanProblem } from '@/lib/billing/customPlan';
+import { planOwnerProblem } from '@/lib/billing/planOwner';
 
 export const router = Router();
 
@@ -35,7 +35,7 @@ router.post('/coupons/validate', handle(async (req, res) => {
     if (!plan || !plan.isActive || plan.priceMonthly <= 0) {
       return res.status(400).json({ error: 'Coupons only apply to paid plans.' });
     }
-    const custom = await customPlanProblem(plan, therapist.id);
+    const custom = planOwnerProblem(plan, therapist.id);
     if (custom) return res.status(custom.status).json({ error: custom.error });
 
     const months_ = purchaseTerm(months, plan);

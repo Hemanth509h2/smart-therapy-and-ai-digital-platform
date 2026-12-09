@@ -43,7 +43,7 @@ router.get('/admin/offers', handle(async (req, res) => {
 
 // POST /api/admin/offers — create an offer.
 // Body: { name, type: PERCENT|FLAT, discountValue, description?, appliesToPlans?, planIds?,
-//         appliesToCustomPlans?, topUpKinds?, startsAt?, endsAt?, isActive? }
+//         topUpKinds?, startsAt?, endsAt?, isActive? }
 router.post('/admin/offers', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'billing.write');
@@ -51,7 +51,7 @@ router.post('/admin/offers', handle(async (req, res) => {
     const data = parseOfferBody(req.body);
     if (typeof data === 'string') return res.status(400).json({ error: data });
     const invalid = checkOffer({
-      startsAt: null, endsAt: null, appliesToPlans: true, appliesToCustomPlans: false, topUpKinds: [], ...data,
+      startsAt: null, endsAt: null, appliesToPlans: true, topUpKinds: [], ...data,
     } as any);
     if (invalid) return res.status(400).json({ error: invalid });
 

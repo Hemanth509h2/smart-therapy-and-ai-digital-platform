@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Archive, ArchiveRestore, Check, Layers, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Archive, ArchiveRestore, Check, Layers, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
 import {
   AdminPage, Badge, Btn, Card, Checkbox, ConfirmDialog, EmptyState, ErrorBanner, Field, Input, Modal, Spinner,
-  Select, Textarea, useAdmin, useAdminQuery,
+  SearchInput, Select, Textarea, useAdmin, useAdminQuery,
 } from '@/components/admin/kit';
 import { adminFetch, inr, num } from '@/lib/adminApi';
 import { caughtErrorMessage } from '@/lib/apiError';
@@ -29,6 +29,8 @@ interface Plan {
   subscriberCount: number;
   requestCount: number;
   pendingRequestCount: number;
+  // Set on a therapist-specific plan: the one professional who sees it.
+  owner: { id: string; name: string } | null;
 }
 
 const MAX_FEATURES = 10;
@@ -50,6 +52,9 @@ const blankForm = {
   maxAiReportsPerMonth: '',
   maxSttMinutesPerMonth: '',
   ttsIncluded: true,
+  // Therapist-specific plan: the professional it's for; '' = everyone (catalog).
+  ownerId: '',
+  ownerName: '',
 };
 type Form = typeof blankForm;
 
@@ -104,7 +109,7 @@ export default function AdminPlansPage() {
   return (
     <AdminPage
       title="Plans"
-      description="The plans professionals can buy (paid plans check out through Cashfree) or request. Free plans are requested and approved by an admin on the Subscriptions page."
+      description="The plans professionals can buy (paid plans check out through Cashfree) or request. Free plans are requested and approved by an admin on the Subscriptions page. A plan made for one professional is shown only to them."
       permission="billing.read"
       actions={canWrite && <Btn icon={<Plus className="h-4 w-4" />} onClick={() => setEditing('new')}>New plan</Btn>}
     >
@@ -121,6 +126,11 @@ export default function AdminPlansPage() {
                 <div className="min-w-0">
                   <h3 className="font-heading text-xl" style={{ color: 'var(--ink)' }}>{p.name}</h3>
                   <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>{p.description || 'No description'}</p>
+                  {p.owner && (
+                    <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold" style={{ color: 'var(--sage)' }}>
+                      <UserRound className="h-3.5 w-3.5" /> Only for {p.owner.name}
+                    </p>
+                  )}
                 </div>
                 <Badge tone={p.isActive ? 'good' : 'neutral'}>{p.isActive ? 'Active' : 'Archived'}</Badge>
               </div>
@@ -215,6 +225,8 @@ function toForm(p: Plan | 'new' | null): Form {
     maxAiReportsPerMonth: p.maxAiReportsPerMonth == null ? '' : String(p.maxAiReportsPerMonth),
     maxSttMinutesPerMonth: p.maxSttMinutesPerMonth == null ? '' : String(p.maxSttMinutesPerMonth),
     ttsIncluded: p.ttsIncluded !== false,
+    ownerId: p.owner?.id ?? '',
+    ownerName: p.owner?.name ?? '',
   };
 }
 
@@ -249,6 +261,7 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
         return;
       }
     }
+    if (form.ownerId === PICKING) { toast('Pick the professional this plan is for, or choose Everyone.', 'error'); return; }
     const features = form.features.map((f) => f.trim()).filter(Boolean);
     if (features.some((f) => f.length > MAX_FEATURE_LENGTH)) { toast(`Each feature must be ${MAX_FEATURE_LENGTH} characters or fewer.`, 'error'); return; }
     setSaving(true);
@@ -262,6 +275,7 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
       isActive: form.isActive,
       features,
       ...parseLimits(form),
+      ownerTherapistId: form.ownerId || null,
     };
     try {
       if (isNew) await adminFetch('/api/admin/plans', { method: 'POST', json, action: 'create the plan' });
@@ -301,6 +315,13 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
           </Field>
           <Field label="Description">
             <Textarea rows={2} value={form.description} onChange={(e) => set('description', e.target.value)} />
+          </Field>
+          <Field label="Who can see it" hint="A plan made for one professional appears only on their Plans page, and only they can buy it.">
+            <OwnerPicker
+              ownerId={form.ownerId}
+              ownerName={form.ownerName}
+              onChange={(id, name) => setForm((f) => ({ ...f, ownerId: id, ownerName: name }))}
+            />
           </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Price per month (₹)" hint="Shown to professionals; nothing is charged here.">
@@ -366,6 +387,7 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--ink-muted)' }}>Preview</p>
           <div className="space-y-3 rounded-2xl p-4" style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)' }}>
             {!form.isActive && <Badge>Hidden — archived</Badge>}
+            {form.ownerId && form.ownerId !== PICKING && <Badge tone="good">Made for you</Badge>}
             <div>
               <p className="font-heading text-lg" style={{ color: 'var(--ink)' }}>{form.name.trim() || 'Plan name'}</p>
               <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>{form.description.trim() || 'Everything your practice needs to run its day.'}</p>
@@ -389,6 +411,70 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
         </div>
       </div>
     </Modal>
+  );
+}
+
+// Form value while "One professional" is chosen but nobody is picked yet.
+const PICKING = '__picking__';
+
+interface ProRow { id: string; name: string; email: string }
+
+/** Everyone (catalog plan) or one professional, found by name or email. */
+function OwnerPicker({ ownerId, ownerName, onChange }: { ownerId: string; ownerName: string; onChange: (id: string, name: string) => void }) {
+  const [q, setQ] = useState('');
+  const picking = ownerId === PICKING;
+  const { data, loading, error } = useAdminQuery<{ professionals: ProRow[] }>(
+    picking ? `/api/admin/professionals?pageSize=20&sort=name&dir=asc&q=${encodeURIComponent(q.trim())}` : null,
+    'load the professionals',
+  );
+  const rows = data?.professionals ?? [];
+
+  return (
+    <div className="space-y-2">
+      <Select
+        ariaLabel="Who can see it"
+        value={ownerId ? 'one' : 'all'}
+        onChange={(v) => (v === 'all' ? onChange('', '') : onChange(PICKING, ''))}
+        options={[{ value: 'all', label: 'Everyone (catalog plan)' }, { value: 'one', label: 'One professional' }]}
+      />
+      {ownerId && !picking && (
+        <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-sm" style={{ background: 'var(--sage-light)', color: 'var(--ink)' }}>
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold">
+            <UserRound className="h-4 w-4 shrink-0" style={{ color: 'var(--sage)' }} />
+            <span className="truncate">{ownerName || 'Selected professional'}</span>
+          </span>
+          <Btn size="sm" variant="ghost" onClick={() => onChange(PICKING, '')}>Change</Btn>
+        </div>
+      )}
+      {picking && (
+        <div className="space-y-2">
+          <SearchInput value={q} onChange={setQ} placeholder="Search professionals by name or email" />
+          {error ? (
+            <p className="text-xs" style={{ color: '#b91c1c' }}>{error}</p>
+          ) : loading && !data ? (
+            <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>Loading professionals…</p>
+          ) : rows.length === 0 ? (
+            <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>No professionals match.</p>
+          ) : (
+            <ul className="max-h-48 divide-y overflow-y-auto rounded-xl border" style={{ borderColor: 'var(--glass-border)' }}>
+              {rows.map((r) => (
+                <li key={r.id}>
+                  <button
+                    type="button"
+                    onClick={() => onChange(r.id, r.name || r.email)}
+                    className="w-full px-3 py-2 text-left text-sm hover:bg-[var(--sage-light)]"
+                    style={{ color: 'var(--ink)' }}
+                  >
+                    <span className="font-semibold">{r.name || 'Unnamed professional'}</span>
+                    {r.email && <span className="ml-2 text-xs" style={{ color: 'var(--ink-muted)' }}>{r.email}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

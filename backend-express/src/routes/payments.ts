@@ -14,7 +14,7 @@ import { handle, send } from '@/lib/http/reply';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
 import { currentPlanLimits, ownLimits } from '@/lib/billing/planLimits';
 import { resolveTopUpChoice, topUpBlockedReason, topUpLabel } from '@/lib/billing/topUps';
-import { customPlanProblem } from '@/lib/billing/customPlan';
+import { planOwnerProblem } from '@/lib/billing/planOwner';
 
 export const router = Router();
 
@@ -216,7 +216,7 @@ router.post('/payments/cashfree/subscription', handle(async (request, res) => {
       if (!plan || !plan.isActive) {
         return res.status(404).json({ error: 'That plan is no longer available. Choose another plan on the Plans page.' });
       }
-      const custom = await customPlanProblem(plan, therapist.id);
+      const custom = planOwnerProblem(plan, therapist.id);
       if (custom) return res.status(custom.status).json({ error: custom.error });
       if (plan.priceMonthly <= 0) {
         return res.status(400).json({ error: "This plan is free, so there's nothing to pay. Send a request for it instead." });

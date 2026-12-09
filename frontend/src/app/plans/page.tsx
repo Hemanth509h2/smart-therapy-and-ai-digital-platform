@@ -15,7 +15,6 @@ import { apiFetch, apiFetchCached, clearApiCache } from '@/lib/api';
 import { apiErrorMessage, caughtErrorMessage, toastApiError } from '@/lib/apiError';
 import { openCashfreeCheckout } from '@/lib/cashfree';
 import { TopUpsCard } from '@/components/billing/TopUpsCard';
-import { CustomPlanBuilder } from '@/components/billing/CustomPlanBuilder';
 import { CalendarX, RefreshCcwDot, ShieldCheck, Tag } from 'lucide-react';
 import { CurrentPlanHero } from '@/components/billing/CurrentPlanHero';
 import { offerEnds, type PlanOfferPrice } from '@/lib/offers';
@@ -33,6 +32,8 @@ interface Plan {
   maxAiReportsPerMonth?: number | null;
   maxSttMinutesPerMonth?: number | null;
   ttsIncluded?: boolean;
+  /** Set when an admin made this plan just for this professional. */
+  ownerTherapistId?: string | null;
   /** Running sale price per term (months → price), or null. */
   offer?: Record<string, PlanOfferPrice> | null;
 }
@@ -585,6 +586,11 @@ export default function PlansPage() {
 
                   <div>
                     {isCurrent && <span className="badge badge--solid">Current plan</span>}
+                    {p.ownerTherapistId && (
+                      <span className={cx('badge', isCurrent ? 'badge--onlime' : 'badge--lime')} style={{ marginLeft: isCurrent ? 6 : 0 }}>
+                        Made for you
+                      </span>
+                    )}
                     <span className="plan__name" style={{ display: 'block' }}>
                       {p.name}
                     </span>
@@ -650,9 +656,6 @@ export default function PlansPage() {
           )}
         </div>
       </Section>
-
-      {/* Hidden unless an admin switched custom plans on (Admin > Settings). */}
-      <CustomPlanBuilder onBuilt={openRequest} label={approvalRequired ? 'Request this plan' : 'Get this plan'} />
 
       <div className="bill-trust">
         <TrustItem icon={<RefreshCcwDot size={16} />} title="Never renews on its own" text="You pay once for the term. We email you before it ends." />

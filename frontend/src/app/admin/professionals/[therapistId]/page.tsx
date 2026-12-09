@@ -479,6 +479,7 @@ interface Plan {
   durationMonths: number;
   toolQuota: number | null;
   isActive: boolean;
+  ownerTherapistId: string | null;
 }
 
 function GrantModal({ open, onClose, therapistId, onGranted }: { open: boolean; onClose: () => void; therapistId: string; onGranted: () => void }) {
@@ -488,7 +489,8 @@ function GrantModal({ open, onClose, therapistId, onGranted }: { open: boolean; 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
 
-  const plans = data?.plans ?? [];
+  // Catalog plans, plus any plan made just for this professional.
+  const plans = (data?.plans ?? []).filter((p) => !p.ownerTherapistId || p.ownerTherapistId === therapistId);
   const plan = plans.find((p) => p.id === planId);
   const quota = plan?.toolQuota ?? null;
 
@@ -556,7 +558,7 @@ function GrantModal({ open, onClose, therapistId, onGranted }: { open: boolean; 
                 onChange={pickPlan}
                 options={[
                   { value: '', label: 'Choose a plan…' },
-                  ...plans.map((p) => ({ value: p.id, label: `${p.name}${p.isActive ? '' : ' (inactive)'}${p.toolQuota == null ? ' · all tools' : ` · ${p.toolQuota} tools`}` })),
+                  ...plans.map((p) => ({ value: p.id, label: `${p.name}${p.ownerTherapistId ? ' (made for them)' : ''}${p.isActive ? '' : ' (inactive)'}${p.toolQuota == null ? ' · all tools' : ` · ${p.toolQuota} tools`}` })),
                 ]}
               />
             </Field>

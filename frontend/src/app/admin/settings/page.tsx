@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   Calculator,
   CheckCircle2,
   CircleDashed,
@@ -12,7 +11,6 @@ import {
   Lock,
   Plug,
   PlusCircle,
-  Puzzle,
   Save,
   Search,
   Server,
@@ -71,19 +69,6 @@ const GROUPS: { title: string; description: string; fields: { key: string; label
     ],
   },
   {
-    title: 'Custom plans',
-    description: 'Professionals can build their own plan on the Plans page. Set a price for each item: their monthly price is worked out from these automatically (base fee + each item × its price), and checked again when they buy.',
-    fields: [
-      { key: 'billing.customPlan.enabled', label: 'Let professionals build their own plan', hint: 'Set the prices below first. Custom plans include every therapy tool.' },
-      { key: 'billing.customPlan.baseMonthlyInr', label: 'Base fee per month', unit: '₹' },
-      { key: 'billing.customPlan.sessionInr', label: 'Per session a month', unit: '₹' },
-      { key: 'billing.customPlan.clientInr', label: 'Per client', unit: '₹' },
-      { key: 'billing.customPlan.aiReportInr', label: 'Per AI session report a month', unit: '₹' },
-      { key: 'billing.customPlan.sttMinuteInr', label: 'Per live-transcription minute a month', unit: '₹' },
-      { key: 'billing.customPlan.ttsMonthlyInr', label: 'Voice (text-to-speech) per month', unit: '₹' },
-    ],
-  },
-  {
     title: 'Custom top-ups',
     description: 'Let professionals type their own top-up amount at a price per item. 0 = not offered for that item (the packs on Plans still are).',
     fields: [
@@ -130,7 +115,6 @@ const GROUPS: { title: string; description: string; fields: { key: string; label
 const GROUP_ICONS: Record<string, LucideIcon> = {
   Features: ToggleRight,
   Billing: CreditCard,
-  'Custom plans': Puzzle,
   'Custom top-ups': PlusCircle,
   'Data retention': Clock,
   'Support contact': LifeBuoy,
@@ -211,7 +195,7 @@ export default function AdminSettingsPage() {
   return (
     <AdminPage
       title="Settings"
-      description="Feature switches, billing, custom plans, data retention, support contact and cost estimates."
+      description="Feature switches, billing, custom top-ups, data retention, support contact and cost estimates."
       permission="settings"
       actions={
         <Btn icon={<Save className="h-4 w-4" />} onClick={save} loading={saving} disabled={!dirty.length}>
@@ -283,7 +267,6 @@ export default function AdminSettingsPage() {
                       <SettingField key={f.key} f={f} s={byKey.get(f.key)!} value={form[f.key]} changed={dirtyKeys.has(f.key)} onChange={(v) => setField(f.key, v)} />
                     ))}
                   </div>
-                  {g.title === 'Custom plans' && !q && <CustomPlanPreview form={form} />}
                 </section>
               );
             })}
@@ -433,42 +416,6 @@ function Switch({ checked, disabled, labelledBy, onChange }: { checked: boolean;
         style={{ left: checked ? 'calc(100% - 21px)' : 3, background: checked ? 'var(--on-sage)' : '#fff' }}
       />
     </button>
-  );
-}
-
-/** Custom plans: what a sample plan costs with the prices as typed (saved or not). */
-function CustomPlanPreview({ form }: { form: Record<string, Value> }) {
-  const n = (k: string) => {
-    const v = Number(form[`billing.customPlan.${k}`]);
-    return Number.isFinite(v) && v > 0 ? v : 0;
-  };
-  const sample = { sessions: 20, clients: 10, aiReports: 10 };
-  const price = Math.ceil(n('baseMonthlyInr') + sample.sessions * n('sessionInr') + sample.clients * n('clientInr') + sample.aiReports * n('aiReportInr'));
-  const enabled = form['billing.customPlan.enabled'] === true;
-  const priced = ['baseMonthlyInr', 'sessionInr', 'clientInr', 'aiReportInr', 'sttMinuteInr', 'ttsMonthlyInr'].some((k) => n(k) > 0);
-
-  return (
-    <div className="space-y-2 border-t px-5 py-4" style={{ borderColor: 'var(--glass-border)', background: 'var(--sage-light)' }}>
-      <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>Example</div>
-      <p className="text-sm" style={{ color: 'var(--ink)' }}>
-        {sample.sessions} sessions, {sample.clients} clients and {sample.aiReports} AI reports a month would cost{' '}
-        <b className="font-heading text-base">₹{price.toLocaleString('en-IN')}</b> a month
-        {n('baseMonthlyInr') > 0 ? `, including the ₹${n('baseMonthlyInr').toLocaleString('en-IN')} base fee` : ''}.
-      </p>
-      {!enabled ? (
-        <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>Off: professionals don&apos;t see the plan builder on their Plans page.</p>
-      ) : !priced || price < 1 ? (
-        <p className="flex items-start gap-1.5 text-xs font-semibold" style={{ color: '#b45309' }}>
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          Custom plans are on but the prices add up to ₹0, so professionals see the builder and can&apos;t buy. Set the prices above.
-        </p>
-      ) : (
-        <p className="flex items-start gap-1.5 text-xs font-semibold" style={{ color: '#15803d' }}>
-          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          On: professionals can build and buy their own plan on the Plans page.
-        </p>
-      )}
-    </div>
   );
 }
 

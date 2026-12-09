@@ -1,8 +1,8 @@
-// Sale offers: automatic discounts an admin runs on plans, custom plans and
-// top-ups (backend lib/billing/offers.ts). Catalog plans and top-up packs come
-// priced from the server; these helpers price what the therapist builds or
-// types (custom plans, custom top-up amounts) with the same rounding. The
-// server re-prices every purchase, so this is only the preview.
+// Sale offers: automatic discounts an admin runs on plans and top-ups
+// (backend lib/billing/offers.ts). Plans and top-up packs come priced from
+// the server; these helpers price what the therapist types (custom top-up
+// amounts) with the same rounding. The server re-prices every purchase, so
+// this is only the preview.
 
 export type DiscountType = 'PERCENT' | 'FLAT';
 

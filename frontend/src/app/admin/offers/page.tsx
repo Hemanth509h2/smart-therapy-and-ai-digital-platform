@@ -31,7 +31,6 @@ interface Offer {
   discountValue: number;
   appliesToPlans: boolean;
   planIds: string[];
-  appliesToCustomPlans: boolean;
   topUpKinds: TopUpKind[];
   startsAt: string | null;
   endsAt: string | null;
@@ -69,7 +68,6 @@ export default function AdminOffersPage() {
   const appliesText = (o: Offer) => {
     const parts: string[] = [];
     if (o.appliesToPlans) parts.push(o.planIds.length ? o.planIds.map(planName).join(', ') : 'All paid plans');
-    if (o.appliesToCustomPlans) parts.push('Custom plans');
     if (o.topUpKinds.length) parts.push(`Top-ups: ${o.topUpKinds.map((k) => KIND_LABEL[k]).join(', ')}`);
     return parts.join(' · ');
   };
@@ -204,7 +202,6 @@ const blankForm = {
   discountValue: '',
   appliesToPlans: true,
   planIds: [] as string[],
-  appliesToCustomPlans: false,
   topUpKinds: [] as TopUpKind[],
   startsAt: '',
   endsAt: '',
@@ -226,7 +223,6 @@ function toForm(o: Offer | 'new' | null): Form {
     discountValue: String(o.discountValue),
     appliesToPlans: o.appliesToPlans,
     planIds: [...o.planIds],
-    appliesToCustomPlans: o.appliesToCustomPlans,
     topUpKinds: [...o.topUpKinds],
     startsAt: toDay(o.startsAt),
     endsAt: toDay(o.endsAt),
@@ -257,8 +253,8 @@ function OfferModal({ offer, plans, onClose, onSaved }: { offer: Offer | 'new' |
     if (form.name.trim().length < 2) { toast('Give the offer a name, such as "Diwali sale".', 'error'); return; }
     if (!Number.isInteger(value) || value < 1) { toast('Enter a whole-number discount of at least 1.', 'error'); return; }
     if (form.type === 'PERCENT' && value > 100) { toast('A percentage discount must be 1–100%.', 'error'); return; }
-    if (!form.appliesToPlans && !form.appliesToCustomPlans && form.topUpKinds.length === 0) {
-      toast('Choose what the offer applies to: plans, custom plans or top-ups.', 'error');
+    if (!form.appliesToPlans && form.topUpKinds.length === 0) {
+      toast('Choose what the offer applies to: plans or top-ups.', 'error');
       return;
     }
     if (form.startsAt && form.endsAt && form.endsAt < form.startsAt) { toast('The last day must be on or after the first day.', 'error'); return; }
@@ -270,7 +266,6 @@ function OfferModal({ offer, plans, onClose, onSaved }: { offer: Offer | 'new' |
       discountValue: value,
       appliesToPlans: form.appliesToPlans,
       planIds: form.appliesToPlans ? form.planIds : [],
-      appliesToCustomPlans: form.appliesToCustomPlans,
       topUpKinds: form.topUpKinds,
       startsAt: startOfDay(form.startsAt),
       endsAt: endOfDay(form.endsAt),
@@ -327,7 +322,7 @@ function OfferModal({ offer, plans, onClose, onSaved }: { offer: Offer | 'new' |
         </Field>
       </div>
       <Field label="Plans">
-        <Checkbox checked={form.appliesToPlans} onChange={(v) => set('appliesToPlans', v)} label="Catalog plans" />
+        <Checkbox checked={form.appliesToPlans} onChange={(v) => set('appliesToPlans', v)} label="Plans, including ones made for one professional" />
         {form.appliesToPlans && (
           plans.length === 0 ? (
             <p className="mt-2 text-sm" style={{ color: 'var(--ink-muted)' }}>No paid plans yet.</p>
@@ -349,9 +344,6 @@ function OfferModal({ offer, plans, onClose, onSaved }: { offer: Offer | 'new' |
             </>
           )
         )}
-        <div className="mt-2">
-          <Checkbox checked={form.appliesToCustomPlans} onChange={(v) => set('appliesToCustomPlans', v)} label="Custom plans professionals build" />
-        </div>
       </Field>
       <Field label="Top-ups" hint="Packs and custom amounts of the ticked kinds. A top-up never goes below ₹1.">
         <div className="flex flex-wrap gap-x-4 gap-y-2">

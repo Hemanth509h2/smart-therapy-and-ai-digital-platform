@@ -14,7 +14,7 @@ import { alertAdmins, deliver, notify } from '@/lib/email/notify';
 import { planCancelledEmail, planRequestReceivedEmail } from '@/lib/email/templates';
 import { planCancelledAlert, planRequestAlert } from '@/lib/email/templates';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
-import { customPlanProblem } from '@/lib/billing/customPlan';
+import { planOwnerProblem } from '@/lib/billing/planOwner';
 
 export const router = Router();
 
@@ -198,7 +198,7 @@ router.post('/subscriptions/request', handle(async (req, res) => {
     if (!plan || !plan.isActive) {
       return res.status(404).json({ error: 'That plan is no longer available. Choose another plan on the Plans page.' });
     }
-    const custom = await customPlanProblem(plan, therapistId);
+    const custom = planOwnerProblem(plan, therapistId);
     if (custom) return res.status(custom.status).json({ error: custom.error });
     if (existingPending) {
       return res.status(409).json({
