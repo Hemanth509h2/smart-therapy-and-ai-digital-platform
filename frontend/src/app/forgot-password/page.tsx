@@ -44,7 +44,7 @@ export default function ForgotPasswordPage() {
 
   const send = async (target: string) => {
     if (!EMAIL_RE.test(target)) {
-      setError('Enter a valid email address, like name@example.com.');
+      setError('Enter a valid email address.');
       inputRef.current?.focus();
       return;
     }

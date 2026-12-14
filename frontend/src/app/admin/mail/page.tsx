@@ -48,7 +48,7 @@ const AREAS: { area: string; label: string; hint: string }[] = [
 
 const SOURCE: Record<Source, { label: string; tone: Tone }> = {
   admin: { label: 'Set here', tone: 'info' },
-  env: { label: 'From .env', tone: 'neutral' },
+  env: { label: 'Configured default', tone: 'neutral' },
   inherited: { label: 'Uses default', tone: 'neutral' },
   fallback: { label: 'Built-in default', tone: 'warn' },
   none: { label: 'Not set', tone: 'neutral' },
@@ -120,6 +120,9 @@ export default function AdminMailPage() {
     // Show the active default in sender fields so the admin can see the actual
     // From identity. The saved override remains empty until the admin edits it.
     const visibleValue = f.type === 'from' && !current.trim() ? f.effective : current;
+    // Render effective alert recipients as chips too, rather than hiding them
+    // in a placeholder. The first edit starts from this full active list.
+    const visibleList = f.type === 'list' && !current.trim() ? f.effective : current;
     return (
       <div key={key} className="rounded-2xl border p-4 sm:p-5" style={{ borderColor: 'var(--glass-border)', background: 'var(--glass-bg)' }}>
         <div className="mb-2.5 flex flex-wrap items-center gap-2">
@@ -131,13 +134,13 @@ export default function AdminMailPage() {
           <div className="flex flex-wrap items-start gap-2">
             <AddressListInput
               id={key}
-              value={form[key] ?? ''}
-              placeholder={f.envValue ? `${f.envValue} (from .env)` : f.effective ? `${f.effective} (default)` : 'Not set'}
+              value={visibleList}
+              placeholder={f.envValue || f.effective || 'Not set'}
               onChange={(v) => edit(key, v)}
             />
             {(form[key] ?? '') !== '' && (
-              <Btn variant="ghost" size="sm" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => edit(key, '')} title="Remove all so the .env value is used">
-                Use .env
+              <Btn variant="ghost" size="sm" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => edit(key, '')} title="Remove all so the configured default is used">
+                Use default
               </Btn>
             )}
           </div>
@@ -148,13 +151,13 @@ export default function AdminMailPage() {
             type="text"
             autoComplete="off"
             spellCheck={false}
-            placeholder={f.envValue ? `${f.envValue} (from .env)` : f.effective ? `${f.effective} (default)` : 'Not set'}
+            placeholder={f.envValue || f.effective || 'Not set'}
             value={visibleValue}
             onChange={(e) => edit(key, e.target.value)}
           />
           {(form[key] ?? '') !== '' && (
-            <Btn variant="ghost" size="sm" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => edit(key, '')} title="Clear this field so the .env value is used">
-              Use .env
+            <Btn variant="ghost" size="sm" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => edit(key, '')} title="Clear this field so the configured default is used">
+              Use default
             </Btn>
           )}
           {extra}
@@ -165,7 +168,7 @@ export default function AdminMailPage() {
         </p>
         <details className="mt-2 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
           <summary className="w-fit cursor-pointer select-none font-semibold">Configuration details</summary>
-          <p className="mt-1.5">Environment key: <code>{f.env}</code>{f.envValue ? ` · .env value: ${f.envValue}` : ' · .env value is empty'}{f.updatedAt ? ` · Changed ${fmtDateTime(f.updatedAt)}${f.updatedBy ? ` by ${f.updatedBy}` : ''}` : ''}</p>
+          <p className="mt-1.5">Environment key: <code>{f.env}</code>{f.envValue ? ` · Configured value: ${f.envValue}` : ' · No configured value'}{f.updatedAt ? ` · Changed ${fmtDateTime(f.updatedAt)}${f.updatedBy ? ` by ${f.updatedBy}` : ''}` : ''}</p>
         </details>
       </div>
     );
@@ -232,7 +235,7 @@ export default function AdminMailPage() {
           </div>
 
           <div id="alerts" className="scroll-mt-6">
-            <Section title="Alert routing" description="Route operational and safety notifications to the right people. Add several recipients by entering each address and pressing Enter or Add, or paste a comma-separated list. Up to 20 per list; an empty category inherits the general list, which falls back to the support email." >
+            <Section title="Alert routing" description="Everyone in All alerts receives every alert. Category recipients are added for matching alerts. Add addresses with Enter or Add, or paste a comma-separated list; up to 20 per list. If All alerts is empty, the support email is used as the default." >
               <div className="grid gap-3 xl:grid-cols-2">
                 {row('alerts.emails', 'All alerts', `General recipient list. Falls back to ${data.supportEmail}.`)}
                 {AREAS.map((a) => row(`alerts.emails.${a.area}`, a.label, a.hint))}

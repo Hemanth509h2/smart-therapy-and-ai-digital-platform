@@ -730,7 +730,7 @@ export function AddClientDialog({
               className="ds-input"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="isha@example.com"
+              placeholder="Email address (optional)"
               inputMode="email"
               autoComplete="off"
             />

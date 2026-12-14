@@ -468,7 +468,7 @@ function CouponModal({ coupon, plans, onClose, onSaved }: { coupon: Coupon | 'ne
                 type="email"
                 value={form.email}
                 onChange={(e) => set('email', e.target.value)}
-                placeholder="name@example.com"
+                placeholder="Email address"
                 aria-label="Email address"
                 className="mt-2"
               />

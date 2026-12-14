@@ -50,7 +50,7 @@ router.post('/clients', handle(async (req, res) => {
 
     const contactEmail = typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : null;
     if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
-      return res.status(400).json({ error: 'Enter a valid email address, like name@example.com.' });
+      return res.status(400).json({ error: 'Enter a valid email address.' });
     }
     const dob = dateOfBirth ? new Date(dateOfBirth) : null;
     if (!dob) {
@@ -246,7 +246,7 @@ router.patch('/clients/:clientId', handle(async (req, res) => {
     if ('email' in body) {
       const contactEmail = typeof body.email === 'string' && body.email.trim() ? body.email.trim().toLowerCase() : null;
       if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
-        return res.status(400).json({ error: 'Enter a valid email address, like name@example.com.' });
+        return res.status(400).json({ error: 'Enter a valid email address.' });
       }
       data.parentEmail = contactEmail;
     }

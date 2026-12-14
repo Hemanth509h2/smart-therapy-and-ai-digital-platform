@@ -79,7 +79,7 @@ export function normalizeMailValue(field: MailField, raw: unknown): { value: str
   }
 
   const m = SENDER_RE.exec(value);
-  if (!m) return { error: 'Enter an address like support@staad.in or STAAD Support <support@staad.in>.' };
+  if (!m) return { error: 'Enter a valid email address, optionally with a sender name.' };
   const name = m[1]?.trim();
   const address = (m[2] ?? m[3]).trim();
   if (!isEmailAddress(address)) return { error: `"${address}" is not a valid email address.` };

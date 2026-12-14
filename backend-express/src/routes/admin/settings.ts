@@ -62,7 +62,7 @@ router.patch('/admin/settings', handle(async (req, res) => {
       const value = coerceSetting(key, raw);
       if (value === undefined) return res.status(400).json({ error: `The value for "${key}" is not valid. Check it and try again.` });
       if (key === 'support.email' && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value))) {
-        return res.status(400).json({ error: 'Enter a valid support email address, like help@example.com.' });
+        return res.status(400).json({ error: 'Enter a valid support email address.' });
       }
       updates.push({ key, value });
     }

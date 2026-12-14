@@ -159,7 +159,7 @@ check('address check', () => {
   const recipients = await notify.alertRecipients('billing');
   assert.deepEqual(recipients, ['admin@example.com']);
   process.env.ADMIN_ALERT_EMAILS_SAFETY = 'safety@example.com';
-  assert.deepEqual(await notify.alertRecipients('safety'), ['safety@example.com']);
+  assert.deepEqual(await notify.alertRecipients('safety'), ['admin@example.com', 'safety@example.com']);
   passed += 2;
 
   // deliver() caps the wait.

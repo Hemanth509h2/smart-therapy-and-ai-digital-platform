@@ -16,7 +16,8 @@ import {
   IconRowB,
 } from '@/components/staad/icons';
 import { DsDialog, toast } from '@/components/practice/ui';
-import { FAQS, GUIDES, SUPPORT_EMAIL, SUPPORT_HOURS, type HelpCategory } from '@/content/help';
+import { FAQS, GUIDES, SUPPORT_HOURS, type HelpCategory } from '@/content/help';
+import { useSupportEmail } from '@/components/SupportContactProvider';
 import { BUSINESS } from '@/content/business';
 import { fullName } from '@/lib/practice';
 import { apiFetch } from '@/lib/api';
@@ -28,6 +29,7 @@ const FILTERS: Filter[] = ['All', 'Sessions', 'Clients', 'Billing', 'Privacy'];
 const CATEGORIES = ['Technical Issue', 'Billing', 'Account', 'Feedback'];
 
 export default function HelpPage() {
+  const supportEmail = useSupportEmail();
   const { role, email, profile } = useAuthStore();
   const { sessions } = usePracticeData();
 
@@ -219,13 +221,13 @@ export default function HelpPage() {
           </article>
 
           <div className="panel__rows">
-            <a className="prow" href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('STAAD support request')}`}>
+            <a className="prow" href={`mailto:${supportEmail}?subject=${encodeURIComponent('STAAD support request')}`}>
               <span style={{ display: 'flex', width: 38, height: 38, flex: 'none', alignItems: 'center' }}>
                 <IconRowA />
               </span>
               <span style={{ minWidth: 0, flex: 1 }}>
                 <span className="prow__t">Email us</span>
-                <span className="prow__s">{SUPPORT_EMAIL}</span>
+                <span className="prow__s">{supportEmail}</span>
               </span>
             </a>
             <div className="prow">
@@ -264,7 +266,7 @@ export default function HelpPage() {
                 <span className="prow__t">Grievance Officer</span>
                 <span className="prow__s">
                   {BUSINESS.grievanceOfficer ? `${BUSINESS.grievanceOfficer} · ` : ''}
-                  {BUSINESS.email}
+                  {supportEmail}
                 </span>
               </span>
             </Link>

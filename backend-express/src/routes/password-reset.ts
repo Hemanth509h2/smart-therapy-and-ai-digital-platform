@@ -70,7 +70,7 @@ router.post('/auth/password-reset', ipLimit, handle(async (req, res) => {
   try {
     const raw = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     if (!isEmailAddress(raw)) {
-      return res.status(400).json({ error: 'Enter a valid email address, like name@example.com.' });
+      return res.status(400).json({ error: 'Enter a valid email address.' });
     }
     const base = emailBaseUrl();
     if (!mailConfigured() || !base) {

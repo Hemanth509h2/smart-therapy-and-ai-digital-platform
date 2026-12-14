@@ -73,7 +73,15 @@ router.get('/admin/mail', handle(async (req, res) => {
     const general = listOf(own('alerts.emails')) ?? { effective: isEmailAddress(support) ? support : '', source: 'fallback' as const };
     resolved.set('alerts.emails', general);
     for (const a of ALERT_AREAS) {
-      resolved.set(`alerts.emails.${a}`, listOf(own(`alerts.emails.${a}`)) ?? { effective: general.effective, source: 'inherited' });
+      const area = listOf(own(`alerts.emails.${a}`));
+      const recipients = [...new Map(
+        [...addressList(general.effective), ...addressList(area?.effective)]
+          .map((email) => [email.toLowerCase(), email] as const),
+      ).values()].join(', ');
+      resolved.set(`alerts.emails.${a}`, {
+        effective: recipients,
+        source: area?.source ?? general.source,
+      });
     }
 
     const fields = MAIL_FIELDS.map((f) => {

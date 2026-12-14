@@ -80,18 +80,19 @@ export async function deliver(promises: Promise<void> | Array<Promise<void> | nu
 export type { AlertArea };
 
 /**
- * Who gets alerts for an area: the area's list → the general list → the
- * support email setting. Each list is the one saved on Admin > Mail, else its
- * .env variable (ADMIN_ALERT_EMAILS_<AREA>, ADMIN_ALERT_EMAILS).
+ * General recipients receive every alert. The area's list adds recipients
+ * for that alert category. When the general list is empty, use the support
+ * email as the default. Each list is saved on Admin > Mail, else its runtime
+ * variable (ADMIN_ALERT_EMAILS_<AREA>, ADMIN_ALERT_EMAILS).
  */
 export async function alertRecipients(area: AlertArea): Promise<string[]> {
   const o = await mailOverrides();
   const specific = addressList(mailValue(o, `alerts.emails.${area}`));
-  if (specific.length) return specific;
   const general = addressList(mailValue(o, 'alerts.emails'));
-  if (general.length) return general;
-  const fallback = await supportEmail();
-  return isEmailAddress(fallback) ? [fallback.trim()] : [];
+  const defaults = general.length ? general : [await supportEmail()].filter(isEmailAddress).map((email) => email.trim());
+  const recipients = new Map<string, string>();
+  for (const email of [...defaults, ...specific]) recipients.set(email.toLowerCase(), email);
+  return [...recipients.values()];
 }
 
 const ALERT_THROTTLE = { name: 'admin-alert', limit: 1, windowMs: 10 * 60 * 1000 };

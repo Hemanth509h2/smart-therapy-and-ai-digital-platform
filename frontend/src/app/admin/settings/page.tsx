@@ -22,6 +22,7 @@ import { AdminPage, Badge, Btn, CARD, cx, EmptyState, ErrorBanner, Input, Spinne
 import { toast } from '@/components/practice/ui';
 import { adminFetch, fmtDateTime } from '@/lib/adminApi';
 import { caughtErrorMessage } from '@/lib/apiError';
+import { announceSupportEmailChange } from '@/components/SupportContactProvider';
 
 type Value = string | number | boolean;
 interface SettingRow {
@@ -172,6 +173,7 @@ export default function AdminSettingsPage() {
     setSaving(true);
     try {
       await adminFetch('/api/admin/settings', { method: 'PATCH', json: body, action: 'save the settings' });
+      if (typeof body['support.email'] === 'string') announceSupportEmailChange(body['support.email']);
       toast('Settings saved.');
       touched.current.clear();
       reload();

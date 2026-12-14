@@ -7,7 +7,7 @@
  * own details) comes from config or the API.
  */
 
-export const SUPPORT_EMAIL = 'om.cofounder@staad.in';
+export const SUPPORT_EMAIL = 'support@staad.in';
 export const SUPPORT_HOURS = 'Weekdays, 09:00 — 18:00 IST';
 
 export type HelpCategory = 'Sessions' | 'Billing' | 'Privacy' | 'Clients';

@@ -18,7 +18,7 @@ export const SETTING_DEFAULTS = {
   'billing.customTopUp.aiReportInr': 0,
   'billing.customTopUp.sttMinuteInr': 0,
   'retention.transcriptHours': 24,
-  'support.email': 'om.cofounder@staad.in',
+  'support.email': 'support@staad.in',
   // INR cost estimates for the Usage page.
   'costs.aiAnalysisInr': 1.5,
   'costs.transcriptionMinuteInr': 0.5,

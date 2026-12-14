@@ -1,22 +1,33 @@
+'use client';
+
 import React from 'react';
 import { Btn } from '@/components/staad/parts';
 import { IconArrowRightXs } from '@/components/staad/icons';
 import type { PolicyBlock, PolicySection } from '@/content/legal';
+import { SUPPORT_EMAIL as DEFAULT_SUPPORT_EMAIL } from '@/content/help';
+import { useSupportEmail } from '@/components/SupportContactProvider';
 import CookieSettingsButton from '@/components/CookieSettingsButton';
 
 const para: React.CSSProperties = { margin: '0 0 14px', fontSize: 15, lineHeight: '25px', color: 'var(--ink)' };
 
-function Block({ block }: { block: PolicyBlock }) {
+function contactText(text: string, supportEmail: string) {
+  const parts = text.split(DEFAULT_SUPPORT_EMAIL);
+  return parts.flatMap((part, index) => index === parts.length - 1
+    ? [part]
+    : [part, <a key={`${index}-${part}`} href={`mailto:${supportEmail}`} style={{ color: 'var(--sage)', textDecoration: 'underline' }}>{supportEmail}</a>]);
+}
+
+function Block({ block, supportEmail }: { block: PolicyBlock; supportEmail: string }) {
   if (Array.isArray(block)) {
     return (
       <ul style={{ ...para, paddingLeft: 22, display: 'grid', gap: 8 }}>
         {block.map((item) => (
-          <li key={item}>{item}</li>
+          <li key={item}>{contactText(item, supportEmail)}</li>
         ))}
       </ul>
     );
   }
-  return <p style={para}>{block}</p>;
+  return <p style={para}>{contactText(block, supportEmail)}</p>;
 }
 
 interface Props {
@@ -38,6 +49,7 @@ const LEGAL_LINKS = [
 // Public pages: reachable signed out (see AuthProvider) so they can be linked
 // from sign-up, the session consent prompt and guest invites.
 export default function LegalPage({ title, updated, intro, sections, current }: Props) {
+  const supportEmail = useSupportEmail();
   return (
     <main className="staad-ui" style={{ padding: '48px 16px 80px' }}>
       <article style={{ maxWidth: 760, margin: '0 auto' }}>
@@ -50,7 +62,7 @@ export default function LegalPage({ title, updated, intro, sections, current }: 
         </header>
 
         {intro.map((p) => (
-          <p key={p} style={para}>{p}</p>
+          <p key={p} style={para}>{contactText(p, supportEmail)}</p>
         ))}
 
         <nav
@@ -74,7 +86,7 @@ export default function LegalPage({ title, updated, intro, sections, current }: 
               {i + 1}. {s.title}
             </h2>
             {s.body.map((b, j) => (
-              <Block key={j} block={b} />
+              <Block key={j} block={b} supportEmail={supportEmail} />
             ))}
           </section>
         ))}

@@ -29,6 +29,17 @@ const supportLimit = limitByIp(
   "You've sent several requests in the last hour. Please wait a little, or email us directly."
 );
 
+// GET /api/support/contact — the support address is public and used by the
+// signed-out login/help pages as well as the public legal pages.
+router.get('/support/contact', handle(async (_req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    return res.json({ email: await getSetting('support.email') });
+  } catch (error) {
+    return send(res, errorResponse(error, 'Support contact GET error', "We couldn't load the support contact."));
+  }
+}));
+
 router.post('/support', supportLimit, handle(async (req, res) => {
   try {
     const body = req.body;

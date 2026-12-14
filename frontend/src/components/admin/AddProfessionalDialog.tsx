@@ -181,7 +181,7 @@ export function AddProfessionalDialog({
         </Field>
       </div>
       <Field label="Email" hint="They sign in with this email.">
-        <Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="name@example.com" autoComplete="off" />
+        <Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="Email address" autoComplete="off" />
       </Field>
       <Field label="Phone number" hint="Include the country code. 10 digits are treated as an Indian number.">
         <Input type="tel" value={form.phoneNumber} onChange={(e) => set('phoneNumber', e.target.value)} placeholder="+91 98765 43210" autoComplete="off" />

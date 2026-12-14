@@ -19,7 +19,8 @@ import { Label } from '@/components/ui/label';
 import { Heart, Sparkles, Video, ShieldCheck, Mail, Clock, Eye, EyeOff, Link2, Lock } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { handOverForgotEmail } from '@/lib/forgotPassword';
-import { SUPPORT_EMAIL, SUPPORT_HOURS } from '@/content/help';
+import { SUPPORT_HOURS } from '@/content/help';
+import { useSupportEmail } from '@/components/SupportContactProvider';
 import { toast } from '@/components/practice/ui';
 import SetPasswordDialog from '@/components/auth/SetPasswordDialog';
 import { SiteBanner } from '@/components/SiteBanner';
@@ -28,6 +29,7 @@ import { PasswordChecklist } from '@/components/auth/NewPasswordFields';
 import { MAX_PASSWORD, passwordPolicyError } from '@/lib/passwordPolicy';
 
 function AuthForm() {
+  const supportEmail = useSupportEmail();
   const [isLogin, setIsLogin] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -709,11 +711,11 @@ function AuthForm() {
           >
             <p className="font-semibold uppercase tracking-wide">Need help? Contact us</p>
             <a
-              href={`mailto:${SUPPORT_EMAIL}`}
+              href={`mailto:${supportEmail}`}
               className="inline-flex items-center gap-1.5 font-semibold hover:underline"
               style={{ color: 'var(--sage)' }}
             >
-              <Mail className="h-3.5 w-3.5" /> {SUPPORT_EMAIL}
+              <Mail className="h-3.5 w-3.5" /> {supportEmail}
             </a>
             <p className="flex items-center justify-center gap-1.5">
               <Clock className="h-3.5 w-3.5" /> {SUPPORT_HOURS}
