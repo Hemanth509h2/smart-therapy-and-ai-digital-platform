@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Drawer, EmptyState, toast } from '@/components/practice/ui';
+import { EmptyState, toast } from '@/components/practice/ui';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import SessionReportView from '@/components/report/SessionReportView';
 import { Loader2, Sparkles, RefreshCw, Pencil, Save } from 'lucide-react';
 import { fmtListDate, fullName, type PracticeSession } from '@/lib/practice';
@@ -150,88 +151,97 @@ export default function SessionReportDrawer({
   };
 
   return (
-    <Drawer
-      open={!!session}
-      onClose={onClose}
-      title="Session report"
-      subtitle={session ? `${fullName(session.client)} · ${fmtListDate(session.scheduledAt)}` : undefined}
-      wide
-    >
-      {reportLoading || generating ? (
-        <div className="flex flex-col items-center justify-center gap-3 py-16">
-          <Loader2 className="h-7 w-7 animate-spin" style={{ color: 'var(--ds-clay)' }} />
-          <p className="ds-muted text-[13.5px]">{generating ? 'Generating report…' : 'Loading…'}</p>
-        </div>
-      ) : !report ? (
-        <EmptyState compact title="No report yet" body="Generate an AI draft from the session transcript and notes.">
+    <Dialog open={!!session} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent
+        showCloseButton
+        className="staad-ui ds-dialog flex max-h-[88vh] w-[min(960px,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden p-0"
+      >
+        <div className="shrink-0 border-b px-6 py-5" style={{ borderColor: 'var(--ds-border)' }}>
+          <DialogTitle className="ds-title text-[24px] leading-tight">Session report</DialogTitle>
           {session && (
-            <button className="ds-btn ds-btn-clay" onClick={() => generateReport(session.id)}>
-              <Sparkles className="h-4 w-4" /> Generate report
-            </button>
+            <p className="ds-muted mt-0.5 text-[13px]">
+              {fullName(session.client)} · {fmtListDate(session.scheduledAt)}
+            </p>
           )}
-        </EmptyState>
-      ) : (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="ds-muted text-[12px]">
-              {report.editedByTherapist ? 'Edited by therapist' : 'AI-generated draft'}
-              {report.model ? ` · ${report.model}` : ''}
-            </span>
-            {!editing && session && (
-              <div className="flex gap-2">
-                <button className="ds-btn ds-btn-sm ds-btn-outline" onClick={() => generateReport(session.id)}>
-                  <RefreshCw className="h-4 w-4" /> Regenerate
-                </button>
-                <button
-                  className="ds-btn ds-btn-sm ds-btn-clay"
-                  onClick={() => {
-                    setDraft(report.content);
-                    setEditing(true);
+        </div>
+        <div className="min-h-0 overflow-y-auto px-6 py-5">
+          {reportLoading || generating ? (
+          <div className="flex flex-col items-center justify-center gap-3 py-16">
+            <Loader2 className="h-7 w-7 animate-spin" style={{ color: 'var(--ds-clay)' }} />
+            <p className="ds-muted text-[13.5px]">{generating ? 'Generating report…' : 'Loading…'}</p>
+          </div>
+        ) : !report ? (
+          <EmptyState compact title="No report yet" body="Generate an AI draft from the session transcript and notes.">
+            {session && (
+              <button className="ds-btn ds-btn-clay" onClick={() => generateReport(session.id)}>
+                <Sparkles className="h-4 w-4" /> Generate report
+              </button>
+            )}
+          </EmptyState>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="ds-muted text-[12px]">
+                {report.editedByTherapist ? 'Edited by therapist' : 'AI-generated draft'}
+                {report.model ? ` · ${report.model}` : ''}
+              </span>
+              {!editing && session && (
+                <div className="flex gap-2">
+                  <button className="ds-btn ds-btn-sm ds-btn-outline" onClick={() => generateReport(session.id)}>
+                    <RefreshCw className="h-4 w-4" /> Regenerate
+                  </button>
+                  <button
+                    className="ds-btn ds-btn-sm ds-btn-clay"
+                    onClick={() => {
+                      setDraft(report.content);
+                      setEditing(true);
+                    }}
+                  >
+                    <Pencil className="h-4 w-4" /> Edit
+                  </button>
+                </div>
+              )}
+            </div>
+            {editing ? (
+              <>
+                <textarea
+                  value={draft}
+                  autoFocus
+                  onChange={(e) => setDraft(e.target.value)}
+                  className="ds-input leading-relaxed"
+                  style={{ minHeight: '60vh', resize: 'vertical' }}
+                  aria-label="Report content"
+                />
+                <div className="flex justify-end gap-2">
+                  <button className="ds-btn ds-btn-sm ds-btn-ghost" onClick={() => setEditing(false)}>
+                    Cancel
+                  </button>
+                  <button className="ds-btn ds-btn-sm ds-btn-clay" onClick={saveReport} disabled={savingReport}>
+                    {savingReport ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="rounded-2xl p-5" style={{ background: '#ffffff', border: '1px solid var(--ds-border)' }}>
+                <SessionReportView
+                  content={report.content}
+                  stats={reportStats}
+                  meta={{
+                    clientName: fullName(session?.client) || undefined,
+                    dateLabel: new Date(report.generatedAt || session?.scheduledAt || Date.now()).toLocaleDateString('en-GB', {
+                      day: 'numeric',
+                      month: 'long',
+                      year: 'numeric',
+                    }),
+                    statusLabel: report.editedByTherapist ? 'Edited by therapist' : 'AI-generated draft',
                   }}
-                >
-                  <Pencil className="h-4 w-4" /> Edit
-                </button>
+                />
               </div>
             )}
           </div>
-          {editing ? (
-            <>
-              <textarea
-                value={draft}
-                autoFocus
-                onChange={(e) => setDraft(e.target.value)}
-                className="ds-input leading-relaxed"
-                style={{ minHeight: '60vh', resize: 'vertical' }}
-                aria-label="Report content"
-              />
-              <div className="flex justify-end gap-2">
-                <button className="ds-btn ds-btn-sm ds-btn-ghost" onClick={() => setEditing(false)}>
-                  Cancel
-                </button>
-                <button className="ds-btn ds-btn-sm ds-btn-clay" onClick={saveReport} disabled={savingReport}>
-                  {savingReport ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="rounded-2xl p-5" style={{ background: '#ffffff', border: '1px solid var(--ds-border)' }}>
-              <SessionReportView
-                content={report.content}
-                stats={reportStats}
-                meta={{
-                  clientName: fullName(session?.client) || undefined,
-                  dateLabel: new Date(report.generatedAt || session?.scheduledAt || Date.now()).toLocaleDateString('en-GB', {
-                    day: 'numeric',
-                    month: 'long',
-                    year: 'numeric',
-                  }),
-                  statusLabel: report.editedByTherapist ? 'Edited by therapist' : 'AI-generated draft',
-                }}
-              />
-            </div>
           )}
         </div>
-      )}
-    </Drawer>
+      </DialogContent>
+    </Dialog>
   );
 }
