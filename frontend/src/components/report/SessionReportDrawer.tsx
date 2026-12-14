@@ -154,7 +154,12 @@ export default function SessionReportDrawer({
     <Dialog open={!!session} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent
         showCloseButton
-        className="staad-ui ds-dialog flex max-h-[88vh] w-[min(960px,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden p-0"
+        className="staad-ui ds-dialog flex flex-col gap-0 overflow-hidden p-0"
+        style={{
+          width: 'min(960px, calc(100vw - 32px))',
+          maxWidth: 'none',
+          maxHeight: 'calc(100dvh - 32px)',
+        }}
       >
         <div className="shrink-0 border-b px-6 py-5" style={{ borderColor: 'var(--ds-border)' }}>
           <DialogTitle className="ds-title text-[24px] leading-tight">Session report</DialogTitle>
