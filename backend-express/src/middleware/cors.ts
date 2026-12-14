@@ -1,5 +1,4 @@
 import type { NextFunction, Request, Response } from 'express';
-import { authBypassActive } from '@/lib/http/apiAuth';
 
 /**
  * The frontend is deployed separately, so every API response needs CORS
@@ -33,13 +32,12 @@ function corsHeaders(req: Request): Record<string, string> {
     ...(isAllowedOrigin(origin) ? { 'Access-Control-Allow-Origin': origin } : {}),
     Vary: 'Origin',
     'Access-Control-Allow-Methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS',
-    // The dev frontend (next dev) always sends the dev identity headers, so
-    // allow them outside production even when the bypass is off, or the
-    // browser's preflight fails. They are only acted on while the
-    // AUTH_DISABLED bypass is active (never in production).
-    'Access-Control-Allow-Headers': authBypassActive() || process.env.NODE_ENV !== 'production'
-      ? 'Content-Type,Authorization,X-Cron-Secret,x-dev-uid,x-dev-email'
-      : 'Content-Type,Authorization,X-Cron-Secret',
+    // The dev frontend (next dev) always sends the dev identity headers, and
+    // a local backend often runs with NODE_ENV=production from its .env, so
+    // always allow them or the browser's preflight fails ("Failed to
+    // fetch"). Allowing them is harmless: they are only acted on while the
+    // AUTH_DISABLED bypass is active, which is refused in production.
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Cron-Secret,x-dev-uid,x-dev-email',
     'Access-Control-Max-Age': '86400',
   };
 }

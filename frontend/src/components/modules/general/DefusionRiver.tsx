@@ -5,20 +5,25 @@ import { doc, onSnapshot, updateDoc } from 'firebase/firestore'
 import {
   Leaf as LeafIcon, MessageCircle, Eye, Sparkles, Waves, Cloud, Heart,
   Lightbulb, HelpCircle, Pause, Play, ArrowRight, Wind, RotateCcw, Volume2,
+  Sun, Trees, Sunset, Moon, type LucideIcon,
 } from 'lucide-react'
 import { db } from '@/lib/firestore'
 import { logModuleEvent } from '@/lib/sessionEvents'
 import { staadSpeak, type VoiceLanguage } from '@/lib/voice/staadVoice'
 import { useVoiceLanguage } from '@/lib/voice/useVoiceLanguage'
 import VoiceLanguageToggle from '@/components/modules/VoiceLanguageToggle'
+import {
+  RiverScene, RIVER_SCENES, DEFAULT_RIVER_SCENE, isRiverScene, riverSceneMeta, type RiverSceneId,
+} from './DefusionRiverScenes'
 
 /* ---------------------------------------------------------------------------
-   Art assets. The Background folder name is clean but the file name carries a
-   space and a trailing underscore, so the segment is encoded individually —
-   encodeURI() would have left the (legal but fragile) raw space in place.
-   Same helper shape as WorryVault, the first module redesigned this way.
+   Scenery. The backdrop is one of five animated SVG landscapes (meadow, forest,
+   sunset, autumn, night) from DefusionRiverScenes. The therapist picks it and
+   it syncs as moduleState.drScene, so both screens show the same river.
 --------------------------------------------------------------------------- */
-const DR_SCENE = `/assets/modules/Background/${encodeURIComponent('Defusion river_.png')}`
+const SCENE_ICONS: Record<RiverSceneId, LucideIcon> = {
+  meadow: Sun, forest: Trees, sunset: Sunset, autumn: LeafIcon, night: Moon,
+}
 
 /* ---------------------------------------------------------------------------
    Palette — nature greens on white cards, dark ink on every pale surface.
@@ -115,6 +120,9 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
   const [paused, setPaused] = useState(false)
   const [step, setStep] = useState(0)
   const [input, setInput] = useState('')
+  const [scene, setScene] = useState<RiverSceneId>(DEFAULT_RIVER_SCENE)
+  const sceneInfo = riverSceneMeta(scene)
+  const leafPal = sceneInfo.leaf
 
   /* Local-only, never synced: the mockup's "Help & Tips" popover. */
   const [showTips, setShowTips] = useState(false)
@@ -138,6 +146,7 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
       if (Array.isArray(s.drLeaves)) setLeaves(s.drLeaves)
       if (typeof s.drPaused === 'boolean') setPaused(s.drPaused)
       if (typeof s.drStep === 'number') setStep(s.drStep)
+      if (isRiverScene(s.drScene)) setScene(s.drScene)
       setLoaded(true)
     })
     return () => unsub()
@@ -165,6 +174,11 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
   }, [isT, input, leaves, write, sessionId])
 
   const releaseAll = useCallback(() => { if (isT) write({ 'moduleState.drLeaves': [] }) }, [isT, write])
+  const pickScene = useCallback((id: RiverSceneId) => {
+    if (!isT) return
+    setScene(id) // instant locally; the snapshot confirms it
+    write({ 'moduleState.drScene': id })
+  }, [isT, write])
   const togglePause = useCallback(() => { if (isT) write({ 'moduleState.drPaused': !paused }) }, [isT, paused, write])
   /* Next Step both advances the instruction AND releases any leaf still
      waiting at the near bank — that is the moment the thought is let go. */
@@ -259,6 +273,7 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
         .dr-cta:not(:disabled):hover { background: #1a6b3b; }
         .dr-ghost:hover { border-color: ${GREEN}; color: ${GREEN}; }
         .dr-link:hover { color: ${GREEN}; text-decoration: underline; }
+        .dr-scene:hover { transform: scale(1.12) !important; }
       `}</style>
 
       {/* ---- Three-step instruction list ----
@@ -309,14 +324,15 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
         flex: 1, minHeight: 0, position: 'relative',
         borderRadius: 20, overflow: 'hidden',
         border: `1px solid ${BORDER}`,
-        /* Gradient underneath is the fallback if the scene PNG is slow or
-           missing — the copy stays dark-on-pale either way. */
-        backgroundColor: '#cfeaf7',
-        backgroundImage: `url("${DR_SCENE}"), linear-gradient(180deg, #d8f0fb 0%, #a9dcf2 48%, #6fc0e6 100%)`,
-        backgroundSize: 'cover, cover',
-        backgroundPosition: 'center center, center center',
-        backgroundRepeat: 'no-repeat, no-repeat',
+        /* Solid colour shows only while the SVG paints. */
+        backgroundColor: sceneInfo.fallback,
+        transition: 'background-color .6s',
       }}>
+
+        {/* ===== Scenery: animated landscape behind everything ===== */}
+        <div aria-hidden style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none' }}>
+          <RiverScene scene={scene} />
+        </div>
 
         {/* ===== Water layer: ripples, drifting leaves, sparkles. Sits behind
             every card so a leaf can float the full width of the scene. ===== */}
@@ -357,7 +373,7 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
           ].map((g, k) => (
             <span key={k} style={{
               position: 'absolute', left: `${g.l}%`, top: `${g.t}%`, width: 16, height: 3, borderRadius: 2,
-              background: 'rgba(255,255,255,0.85)', boxShadow: '0 0 6px rgba(255,255,255,0.8)',
+              background: sceneInfo.glint, boxShadow: `0 0 6px ${sceneInfo.glint}`,
               animation: 'dr-glint 3.2s ease-in-out infinite', animationDelay: g.d,
               animationPlayState: paused ? 'paused' : 'running',
             }} />
@@ -414,14 +430,14 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
                   <svg width={w} height={h} viewBox="0 0 185 120" style={{ position: 'absolute', inset: 0, filter: 'drop-shadow(0 6px 12px rgba(20,60,40,0.30))' }}>
                     <defs>
                       <linearGradient id={`dr-lg-${leaf.id}`} x1="0.1" y1="0" x2="0.75" y2="1">
-                        <stop offset="0%" stopColor="#A8D95F" />
-                        <stop offset="55%" stopColor="#7BC24E" />
-                        <stop offset="100%" stopColor="#4E9B3F" />
+                        <stop offset="0%" stopColor={leafPal.light} />
+                        <stop offset="55%" stopColor={leafPal.mid} />
+                        <stop offset="100%" stopColor={leafPal.dark} />
                       </linearGradient>
                     </defs>
                     <path
                       d="M12,74 C18,34 60,8 108,8 C146,8 172,26 178,50 C170,88 128,112 82,112 C46,112 18,98 12,74 Z"
-                      fill={`url(#dr-lg-${leaf.id})`} stroke="#37793A" strokeWidth="2.2"
+                      fill={`url(#dr-lg-${leaf.id})`} stroke={leafPal.stroke} strokeWidth="2.2"
                     />
                     <path d="M16,76 C60,66 128,40 176,50" stroke="rgba(255,255,255,0.62)" strokeWidth="2.6" fill="none" strokeLinecap="round" />
                     <g stroke="rgba(255,255,255,0.34)" strokeWidth="1.7" fill="none" strokeLinecap="round">
@@ -435,7 +451,7 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
                       a bright yellow-green, so white type would disappear on it. */}
                   <div style={{
                     position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: focus ? 22 : 17, fontWeight: 800, color: '#173D1C', textAlign: 'center',
+                    fontSize: focus ? 22 : 17, fontWeight: 800, color: leafPal.ink, textAlign: 'center',
                     padding: `0 ${Math.round(w * 0.17)}px`, lineHeight: 1.2,
                     textShadow: '0 1px 0 rgba(255,255,255,0.65), 0 0 10px rgba(255,255,255,0.5)',
                     wordBreak: 'break-word',
@@ -746,6 +762,49 @@ export default function DefusionRiver({ sessionId, role }: DefusionRiverProps) {
           </div>
           )}
         </div>
+
+        {/* Scene picker — therapist only; the client just sees the result. */}
+        {isT && (
+          <div
+            role="radiogroup"
+            aria-label="River scene"
+            style={{
+              position: 'absolute', top: 12, right: 12, zIndex: 2,
+              display: 'flex', alignItems: 'center', gap: 6,
+              padding: '6px 8px 6px 12px', borderRadius: 999,
+              background: 'rgba(255,255,255,0.92)', border: `1px solid ${BORDER}`,
+              boxShadow: CARD_SHADOW, backdropFilter: 'blur(6px)',
+            }}
+          >
+            <span style={{ fontSize: 14, fontWeight: 700, color: HEAD, marginRight: 2 }}>Scene</span>
+            {RIVER_SCENES.map(sc => {
+              const on = sc.id === scene
+              const Icon = SCENE_ICONS[sc.id]
+              return (
+                <button
+                  key={sc.id}
+                  role="radio"
+                  aria-checked={on}
+                  aria-label={sc.label}
+                  title={sc.label}
+                  onClick={() => pickScene(sc.id)}
+                  className="dr-scene"
+                  style={{
+                    width: 34, height: 34, borderRadius: '50%', padding: 0, cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    background: sc.swatch,
+                    border: '2px solid #ffffff',
+                    boxShadow: on ? `0 0 0 2.5px ${GREEN}, 0 3px 8px rgba(0,0,0,0.2)` : '0 1px 4px rgba(0,0,0,0.2)',
+                    transform: on ? 'scale(1.08)' : 'scale(1)',
+                    transition: 'transform .15s, box-shadow .15s',
+                  }}
+                >
+                  <Icon size={15} color="#ffffff" strokeWidth={2.4} style={{ filter: 'drop-shadow(0 1px 1.5px rgba(0,0,0,0.55))' }} />
+                </button>
+              )
+            })}
+          </div>
+        )}
 
         {/* Empty state — dark copy inside a near-opaque pill, never bare text
             over the artwork. */}
