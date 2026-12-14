@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Plus, RotateCcw, Save, Send, X } from 'lucide-react';
+import { AlertTriangle, AtSign, CircleHelp, Plus, RotateCcw, Save, Send, Server, ShieldCheck, Users, X } from 'lucide-react';
 import { AdminPage, Badge, Btn, Card, EmptyState, ErrorBanner, Input, Section, Spinner, useAdminQuery, type Tone } from '@/components/admin/kit';
 import { toast } from '@/components/practice/ui';
 import { adminFetch, fmtDateTime } from '@/lib/adminApi';
@@ -117,9 +117,9 @@ export default function AdminMailPage() {
     if (!f) return null;
     const changed = (form[key] ?? '').trim() !== f.value;
     return (
-      <div key={key} className="space-y-1.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor={key} className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>{label}</label>
+      <div key={key} className="rounded-2xl border p-4 sm:p-5" style={{ borderColor: 'var(--glass-border)', background: 'var(--glass-bg)' }}>
+        <div className="mb-2.5 flex flex-wrap items-center gap-2">
+          <label htmlFor={key} className="text-sm font-bold" style={{ color: 'var(--ink)' }}>{label}</label>
           <Badge tone={SOURCE[f.source].tone}>{SOURCE[f.source].label}</Badge>
           {changed && <Badge tone="warn">Unsaved</Badge>}
         </div>
@@ -156,18 +156,21 @@ export default function AdminMailPage() {
           {extra}
         </div>
         )}
-        <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-          {hint} In use now: <strong>{f.effective || (f.key.startsWith('mail.replyTo.') ? 'replies go to the sender' : 'nobody')}</strong>. .env: <code>{f.env}</code>{f.envValue ? '' : ' (empty)'}.
-          {f.updatedAt ? ` Last changed ${fmtDateTime(f.updatedAt)}${f.updatedBy ? ` by ${f.updatedBy}` : ''}.` : ''}
+        <p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
+          {hint}{hint ? ' ' : ''}In use: <strong style={{ color: 'var(--ink)' }}>{f.effective || (f.key.startsWith('mail.replyTo.') ? 'Replies go to sender' : 'Nobody')}</strong>
         </p>
+        <details className="mt-2 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+          <summary className="w-fit cursor-pointer select-none font-semibold">Configuration details</summary>
+          <p className="mt-1.5">Environment key: <code>{f.env}</code>{f.envValue ? ` · .env value: ${f.envValue}` : ' · .env value is empty'}{f.updatedAt ? ` · Changed ${fmtDateTime(f.updatedAt)}${f.updatedBy ? ` by ${f.updatedBy}` : ''}` : ''}</p>
+        </details>
       </div>
     );
   };
 
   return (
     <AdminPage
-      title="Mail"
-      description="Sender and recipient addresses for every email the platform sends. Leave a field empty to use the value from the server's .env file."
+      title="Mail center"
+      description="Manage delivery, sender identities, alert routing and reply addresses from one place."
       permission="settings"
       actions={
         <Btn icon={<Save className="h-4 w-4" />} onClick={save} loading={saving} disabled={!dirty.length || data?.canEdit === false} title={data?.canEdit === false ? 'Only a super admin can change mail addresses' : undefined}>
@@ -180,43 +183,66 @@ export default function AdminMailPage() {
         <div className="flex justify-center py-20"><Spinner /></div>
       ) : data ? (
         <>
-          <Card className="space-y-1 text-sm">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold">Mail server (SMTP)</span>
-              <Badge tone={data.smtp.configured ? 'good' : 'bad'}>{data.smtp.configured ? 'Configured' : 'Not configured'}</Badge>
-              {data.smtp.user && <span style={{ color: 'var(--ink-muted)' }}>signs in as <strong>{data.smtp.user}</strong></span>}
+          <Card className="overflow-hidden p-0">
+            <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+              <div className="flex items-start gap-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl" style={{ background: data.smtp.configured ? 'var(--ok-soft)' : 'var(--red-soft)', color: data.smtp.configured ? 'var(--ok)' : 'var(--red)' }}>
+                  {data.smtp.configured ? <Server className="h-5 w-5" /> : <AlertTriangle className="h-5 w-5" />}
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-heading text-lg" style={{ color: 'var(--ink)' }}>SMTP delivery</h2>
+                    <Badge tone={data.smtp.configured ? 'good' : 'bad'}>{data.smtp.configured ? 'Ready to send' : 'Needs configuration'}</Badge>
+                  </div>
+                  <p className="mt-1 text-sm" style={{ color: 'var(--ink-muted)' }}>
+                    {data.smtp.user ? <>Authenticated as <strong style={{ color: 'var(--ink)' }}>{data.smtp.user}</strong>. Sender addresses must be this mailbox or an approved Zoho alias.</> : 'Configure SMTP credentials on the server before sending email.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold" style={{ background: 'var(--glass-bg)', color: 'var(--ink-muted)' }}>
+                <ShieldCheck className="h-4 w-4" /> Settings sync across servers in about a minute
+              </div>
             </div>
-            <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-              Every sender address must be {data.smtp.user ? <strong>{data.smtp.user}</strong> : 'the SMTP mailbox'} or a “Send mail as” alias added to it in Zoho Mail; otherwise those emails are refused.
-              Use <strong>Send test</strong> to check an address before relying on it. Changes reach every server within about a minute.
-            </p>
           </Card>
 
-          <Section title="Senders (From)" description="Who each kind of email comes from. A kind left empty uses the default sender.">
-            <Card className="space-y-5">
-              {row('mail.from.default', 'Default sender', 'Used by every kind below that has no sender of its own.')}
-              {KINDS.map((k) =>
-                row(`mail.from.${k.kind}`, k.label, k.hint, (
+          <nav aria-label="Mail settings" className="flex w-full gap-2 overflow-x-auto pb-1">
+            {[
+              { href: '#senders', label: 'Senders', icon: <Send className="h-3.5 w-3.5" /> },
+              { href: '#alerts', label: 'Alert routing', icon: <Users className="h-3.5 w-3.5" /> },
+              { href: '#replies', label: 'Reply addresses', icon: <AtSign className="h-3.5 w-3.5" /> },
+            ].map((item) => <a key={item.href} href={item.href} className="inline-flex shrink-0 items-center gap-2 rounded-full border px-4 py-2 text-xs font-bold transition-colors hover:opacity-80" style={{ borderColor: 'var(--glass-border)', color: 'var(--ink-muted)', background: 'var(--glass-bg)' }}>{item.icon}{item.label}</a>)}
+          </nav>
+
+          <div id="senders" className="scroll-mt-6">
+            <Section title="Sender identities" description="Choose the From address for each email category. Empty categories inherit the default sender." >
+              <div className="grid gap-3 xl:grid-cols-2">
+                {row('mail.from.default', 'Default sender', 'Used when a category does not have its own sender.')}
+                {KINDS.map((k) => row(`mail.from.${k.kind}`, k.label, k.hint, (
                   <Btn variant="ghost" size="sm" icon={<Send className="h-3.5 w-3.5" />} loading={testing === k.kind} disabled={!data.smtp.configured || !!testing} onClick={() => test(k.kind)} title={data.you ? `Send a test email to ${data.you}` : 'Send a test email to yourself'}>
                     Send test
                   </Btn>
-                ))
-              )}
-            </Card>
-          </Section>
+                )))}
+              </div>
+              <p className="mt-3 flex items-center gap-1.5 text-xs" style={{ color: 'var(--ink-muted)' }}><CircleHelp className="h-3.5 w-3.5" /> Test emails go to your signed-in address{data.you ? ` (${data.you})` : ''}.</p>
+            </Section>
+          </div>
 
-          <Section title="Admin alert recipients" description="Who receives alerts for STAAD admins. Add as many addresses as you need (up to 20 per list): type one and press Enter or Add. An area left empty uses the general list; an empty general list uses the support email from Settings.">
-            <Card className="space-y-5">
-              {row('alerts.emails', 'All alerts (general list)', `Falls back to the support email (${data.supportEmail}).`)}
-              {AREAS.map((a) => row(`alerts.emails.${a.area}`, a.label, a.hint))}
-            </Card>
-          </Section>
+          <div id="alerts" className="scroll-mt-6">
+            <Section title="Alert routing" description="Route operational and safety notifications to the right people. Add several recipients by entering each address and pressing Enter or Add, or paste a comma-separated list. Up to 20 per list; an empty category inherits the general list, which falls back to the support email." >
+              <div className="grid gap-3 xl:grid-cols-2">
+                {row('alerts.emails', 'All alerts', `General recipient list. Falls back to ${data.supportEmail}.`)}
+                {AREAS.map((a) => row(`alerts.emails.${a.area}`, a.label, a.hint))}
+              </div>
+            </Section>
+          </div>
 
-          <Section title="Reply-To (optional)" description="Where replies go for each kind of email. Empty: replies go to the sender. Support ticket emails already reply to the right person.">
-            <Card className="space-y-5">
-              {KINDS.map((k) => row(`mail.replyTo.${k.kind}`, k.label, ''))}
-            </Card>
-          </Section>
+          <div id="replies" className="scroll-mt-6">
+            <Section title="Reply addresses" description="Set an optional reply address by email category. When empty, replies go to the sender; support tickets already reply directly to the requester." >
+              <div className="grid gap-3 xl:grid-cols-2">
+                {KINDS.map((k) => row(`mail.replyTo.${k.kind}`, k.label, ''))}
+              </div>
+            </Section>
+          </div>
         </>
       ) : !loading ? (
         <EmptyState title="Nothing to show" />
@@ -259,6 +285,12 @@ function AddressListInput({ id, value, placeholder, onChange }: { id: string; va
 
   return (
     <div className="min-w-0 flex-1 space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-[11px] font-bold uppercase tracking-wide" style={{ color: 'var(--ink-muted)' }}>Recipients</span>
+        <span className="rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums" style={{ background: list.length ? 'var(--sage-light)' : 'var(--glass-bg)', color: list.length ? 'var(--sage)' : 'var(--ink-muted)' }}>
+          {list.length} / 20 added
+        </span>
+      </div>
       {list.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {list.map((a) => (
@@ -282,14 +314,15 @@ function AddressListInput({ id, value, placeholder, onChange }: { id: string; va
           type="email"
           autoComplete="off"
           spellCheck={false}
-          placeholder={list.length ? 'Add another address' : placeholder}
+          placeholder={list.length ? 'Add another recipient email' : placeholder || 'Add recipient emails'}
+          aria-describedby={`${id}-recipients-help`}
           value={draft}
           onChange={(e) => {
             setDraft(e.target.value);
             setBad('');
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ',') {
+            if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
               e.preventDefault();
               add(draft);
             } else if (e.key === 'Backspace' && !draft && list.length) {
@@ -306,9 +339,12 @@ function AddressListInput({ id, value, placeholder, onChange }: { id: string; va
           onBlur={() => draft.trim() && add(draft)}
         />
         <Btn variant="ghost" size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => add(draft)} disabled={!draft.trim()}>
-          Add
+          Add recipient
         </Btn>
       </div>
+      <p id={`${id}-recipients-help`} className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+        Press Enter or use commas between addresses. You can paste a comma-separated list.
+      </p>
       {bad && <p className="text-xs" style={{ color: '#dc2626' }}>{bad}</p>}
     </div>
   );
