@@ -1,5 +1,5 @@
 # =============================================================================
-# STAAD n8n - Docker image
+# STAAD n8n - Docker image (low memory)
 # =============================================================================
 #
 # What this is:
@@ -30,20 +30,41 @@
 # After the first start, in the n8n editor:
 #   Create the credentials (x-api-key header auth, WhatsApp, Anthropic), pick
 #   them on the nodes, then activate the workflows. See README.md.
+#
+# Kept light (the official image is already a small Alpine image, so the
+# saving is in RAM and in the data volume):
+#   - Node's memory is capped by NODE_MAX_OLD_SPACE_MB (default 512 MB).
+#   - Telemetry, version checks, the template gallery and onboarding surveys
+#     are off.
+#   - Execution history stays small: successful runs are not stored, failed
+#     ones are pruned after 7 days (at most 2000 kept), and the SQLite database
+#     is compacted on start.
+#   Want successful runs in the history again (e.g. while debugging)?
+#     docker run -e EXECUTIONS_DATA_SAVE_ON_SUCCESS=all ...
 # =============================================================================
 
 
 # Start from the official n8n image (pinned version).
 FROM n8nio/n8n:2.43.7
 
-# The workflows are scheduled in India time.
-ENV GENERIC_TIMEZONE=Asia/Kolkata
-ENV TZ=Asia/Kolkata
+# The workflows are scheduled in India time; then the memory settings above.
+ENV GENERIC_TIMEZONE=Asia/Kolkata \
+    TZ=Asia/Kolkata \
+    NODE_MAX_OLD_SPACE_MB=512 \
+    N8N_DIAGNOSTICS_ENABLED=false \
+    N8N_VERSION_NOTIFICATIONS_ENABLED=false \
+    N8N_TEMPLATES_ENABLED=false \
+    N8N_PERSONALIZATION_ENABLED=false \
+    N8N_HIRING_BANNER_ENABLED=false \
+    EXECUTIONS_DATA_SAVE_ON_SUCCESS=none \
+    EXECUTIONS_DATA_SAVE_ON_PROGRESS=false \
+    EXECUTIONS_DATA_PRUNE=true \
+    EXECUTIONS_DATA_MAX_AGE=168 \
+    EXECUTIONS_DATA_PRUNE_MAX_COUNT=2000 \
+    DB_SQLITE_VACUUM_ON_STARTUP=true
 
-# Copy the four workflow files.
+# The four workflow files and the start script that imports them once.
 COPY --chown=node:node 0*.json /staad/workflows/
-
-# Copy the start script that imports them once.
 COPY --chown=node:node docker/entrypoint.sh /staad/entrypoint.sh
 
 # The port n8n listens on.
@@ -53,5 +74,6 @@ EXPOSE 5678
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD wget -qO- http://127.0.0.1:5678/healthz > /dev/null || exit 1
 
-# Run our start script first. It then starts n8n the normal way.
-ENTRYPOINT ["tini", "--", "/bin/sh", "/staad/entrypoint.sh"]
+# Set NODE_OPTIONS from NODE_MAX_OLD_SPACE_MB (so it can be changed per
+# container), then run our start script, which starts n8n the normal way.
+ENTRYPOINT ["tini", "--", "/bin/sh", "-c", "export NODE_OPTIONS=\"--max-old-space-size=${NODE_MAX_OLD_SPACE_MB} ${NODE_OPTIONS:-}\"; exec /bin/sh /staad/entrypoint.sh \"$@\"", "--"]

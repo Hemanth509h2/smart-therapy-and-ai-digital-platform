@@ -9,6 +9,8 @@ import { audit } from '@/lib/admin/audit';
 import { mailConfigured, sendMail } from '@/lib/core/mail';
 import { can } from '@/lib/admin/adminRoles';
 import { handle, send } from '@/lib/http/reply';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { adminMessageEmail } from '@/lib/email/templates';
 
 export const router = Router();
 
@@ -345,7 +347,10 @@ router.post('/admin/therapists/:id/grant', handle(async (req, res) => {
     if (!therapist) return res.status(404).json({ error: "We couldn't find this professional. Their account may have been removed." });
 
     const plan = planId ? await appDb.plan.findUnique({ where: { id: String(planId) } }) : null;
-    if (!plan) return res.status(404).json({ error: "We couldn't find this plan. It may have been deleted." });
+    if (!plan || plan.deletedAt) return res.status(404).json({ error: "We couldn't find this plan. It may have been deleted." });
+    if (plan.ownerTherapistId && plan.ownerTherapistId !== therapist.id) {
+      return res.status(400).json({ error: 'That plan was made for another professional. Pick one of the regular plans or one made for them.' });
+    }
 
     const months_ = Number(months);
     if (!Number.isInteger(months_) || months_ < 1 || months_ > 36) {
@@ -408,7 +413,6 @@ router.post('/admin/therapists/:id/grant', handle(async (req, res) => {
 
 // ---- /api/admin/therapists/:id/message -----------------------------------------
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // POST /api/admin/therapists/[id]/message — email the therapist from the
 // admin portal (support follow-up). Body: { subject, body }. Needs the
@@ -417,6 +421,7 @@ router.post('/admin/therapists/:id/message', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req);
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'admin-therapist-message', limit: 60, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
     if (!can(auth.adminRole, 'support') && !can(auth.adminRole, 'people.write')) {
       return res.status(403).json({ error: "Your admin role doesn't allow this. Ask a super admin if you need access.", code: 'ADMIN_FORBIDDEN' });
     }
@@ -441,9 +446,7 @@ router.post('/admin/therapists/:id/message', handle(async (req, res) => {
     await sendMail('account', {
       to,
       replyTo: auth.email || undefined,
-      subject: subj,
-      text,
-      html: `<div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5"><p style="white-space:pre-wrap">${esc(text)}</p></div>`,
+      ...adminMessageEmail({ subject: subj, text }),
     });
 
     await audit(req, auth, 'therapist.message', { type: 'ProfileTherapist', id: therapist.id }, { after: { to, subject: subj } });

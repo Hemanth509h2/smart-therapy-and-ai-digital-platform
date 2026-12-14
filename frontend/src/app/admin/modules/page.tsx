@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Play } from 'lucide-react';
 import { AdminPage, Badge, Card, Checkbox, EmptyState, ErrorBanner, SearchInput, Section, Select, Spinner, Toolbar, useAdminQuery } from '@/components/admin/kit';

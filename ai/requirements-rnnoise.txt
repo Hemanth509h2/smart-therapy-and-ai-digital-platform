@@ -1,0 +1,7 @@
+# RNNoise noise suppression for speech-to-text (stt/denoise.py).
+# Install WITHOUT dependencies:
+#   pip install --no-deps -r requirements-rnnoise.txt
+# pyrnnoise bundles the prebuilt RNNoise C library (Windows, Linux, macOS);
+# stt/denoise.py loads only that library, so pyrnnoise's own dependencies
+# (matplotlib, audiolab, ...) are not needed. numpy is in requirements.txt.
+pyrnnoise==0.4.5

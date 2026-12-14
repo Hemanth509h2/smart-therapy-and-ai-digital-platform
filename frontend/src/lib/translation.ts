@@ -27,12 +27,18 @@ export interface TranslationSettings {
   therapist: string
   /** Language the client SPEAKS. */
   client: string
+  /** Read the therapist's translated lines aloud on the client's device. */
+  speakToClient: boolean
+  /** Read the client's translated lines aloud on the therapist's device. */
+  speakToTherapist: boolean
 }
 
 const DEFAULT_TRANSLATION: TranslationSettings = {
   enabled: false,
   therapist: 'en',
   client: 'hi',
+  speakToClient: false,
+  speakToTherapist: false,
 }
 
 function parse(raw: unknown): TranslationSettings {
@@ -42,6 +48,8 @@ function parse(raw: unknown): TranslationSettings {
     enabled: r.enabled === true,
     therapist: isTranslationLanguage(r.therapist) ? r.therapist : DEFAULT_TRANSLATION.therapist,
     client: isTranslationLanguage(r.client) ? r.client : DEFAULT_TRANSLATION.client,
+    speakToClient: r.speakToClient === true,
+    speakToTherapist: r.speakToTherapist === true,
   }
 }
 
@@ -70,6 +78,8 @@ export async function writeTranslationSettings(
   if (patch.enabled !== undefined) update['moduleState.translation.enabled'] = patch.enabled
   if (patch.therapist !== undefined) update['moduleState.translation.therapist'] = patch.therapist
   if (patch.client !== undefined) update['moduleState.translation.client'] = patch.client
+  if (patch.speakToClient !== undefined) update['moduleState.translation.speakToClient'] = patch.speakToClient
+  if (patch.speakToTherapist !== undefined) update['moduleState.translation.speakToTherapist'] = patch.speakToTherapist
   try {
     await updateDoc(doc(db, 'liveSessions', sessionId), update)
   } catch {

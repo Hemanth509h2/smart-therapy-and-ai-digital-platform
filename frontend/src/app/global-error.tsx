@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 import ErrorScreen from '@/components/ErrorScreen';
-import { Toaster } from '@/components/practice/ui';
+import Toaster from '@/components/LazyToaster';
 import './globals.css';
 import './staad-design.css';
 import './staad-extras.css';

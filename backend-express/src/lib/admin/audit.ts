@@ -4,6 +4,7 @@
 import type { Request } from 'express';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/core/db';
+import { clientIp } from '@/lib/http/rateLimit';
 
 export async function audit(
   request: Request,
@@ -22,10 +23,9 @@ export async function audit(
         targetId: target.id ?? null,
         before: toJson(change.before),
         after: toJson(change.after),
-        ip:
-          request.get('x-forwarded-for')?.split(',')[0].trim() ||
-          request.get('x-real-ip') ||
-          null,
+        // req.ip honours trust proxy (see app.ts); the raw first
+        // X-Forwarded-For entry is whatever the caller chose to send.
+        ip: clientIp(request) === 'unknown' ? null : clientIp(request),
       },
     });
   } catch (err: any) {

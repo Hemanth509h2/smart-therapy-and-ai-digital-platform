@@ -31,7 +31,7 @@ export const ADMIN_ROLE_LABELS: Record<AdminRole, { label: string; description: 
   SUPER_ADMIN: { label: 'Super admin', description: 'Everything, including managing admins' },
   BILLING: { label: 'Billing', description: 'Plans and subscriptions' },
   SUPPORT: { label: 'Support', description: 'Read-only on people and billing; support inbox and messages' },
-  CONTENT: { label: 'Content', description: 'Module library and app settings' },
+  CONTENT: { label: 'Content', description: 'Module library, feature switches and cost settings' },
 };
 
 export function adminRoleOf(profile: any): AdminRole {

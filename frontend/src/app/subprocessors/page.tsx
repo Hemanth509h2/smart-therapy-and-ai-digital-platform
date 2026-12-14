@@ -1,9 +1,12 @@
+import type { Metadata } from 'next';
 import LegalPage from '@/components/LegalPage';
 import type { PolicySection } from '@/content/legal';
 import { SUBPROCESSORS, SUBPROCESSORS_UPDATED } from '@/content/subprocessors';
 
-export const metadata = {
-  title: 'Sub-processors — STAAD',
+export const metadata: Metadata = {
+  // The root layout's title template adds " — STAAD".
+  title: 'Sub-processors',
+  alternates: { canonical: '/subprocessors' },
   description: 'Every outside company that receives personal data from STAAD: what it receives, why, where, and when.',
 };
 

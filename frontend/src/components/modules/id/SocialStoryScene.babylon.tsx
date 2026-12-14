@@ -10,14 +10,46 @@
 // built from primitives and animated procedurally with the shared pose data.
 
 import { useEffect, useRef, useState } from 'react'
-import {
-  Color3, Color4, DefaultRenderingPipeline, DirectionalLight, Engine, HemisphericLight,
-  Matrix, Mesh, MeshBuilder, PBRMaterial, PointerEventTypes, Scene, ShadowGenerator,
-  TransformNode, UniversalCamera, Vector3, SceneLoader, AbstractMesh,
-} from '@babylonjs/core'
-import '@babylonjs/loaders/glTF'
+// Deep imports, not the '@babylonjs/core' barrel: the barrel pulls in every
+// Babylon module (a ~7 MB chunk). Each non-".pure" module below also registers
+// its own side effects (scene components, shader stores).
+import { Engine } from '@babylonjs/core/Engines/engine'
+import { Scene } from '@babylonjs/core/scene'
+import { Color3, Color4 } from '@babylonjs/core/Maths/math.color'
+import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector'
+import { Mesh } from '@babylonjs/core/Meshes/mesh'
+import { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh'
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode'
+import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder'
+import { CreateCapsule } from '@babylonjs/core/Meshes/Builders/capsuleBuilder'
+import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder'
+import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder'
+import { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder'
+import { CreateTube } from '@babylonjs/core/Meshes/Builders/tubeBuilder'
+import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial'
+import { PointerEventTypes } from '@babylonjs/core/Events/pointerEvents'
+import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight'
+import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight'
+import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator'
+import { UniversalCamera } from '@babylonjs/core/Cameras/universalCamera'
+import { SceneLoader } from '@babylonjs/core/Loading/sceneLoader'
+import { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline'
+// Side effects the barrel used to provide:
+import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent' // shadow maps render per frame
+import '@babylonjs/core/PostProcesses/RenderPipeline/postProcessRenderPipelineManagerSceneComponent' // pipelines attach to the scene
+import '@babylonjs/core/Culling/ray' // scene.pick, used by pointer picking (tap to walk)
+// Registers the .glb/.gltf loader (and its extensions) as on-demand chunks:
+// the glTF 2.0 code downloads the first time a story world is loaded, and
+// only the glTF extensions a model actually uses are fetched.
+import { registerBuiltInLoaders } from '@babylonjs/loaders/dynamic'
+
 import type { SocialStoryScene3DProps, SceneSpot } from './SocialStoryScene3D'
 import { evalPose, KID_POSES, HELD, STORY_DATA, PARK_FACING, type NpcDef, type Pose, type V3 } from './socialStoryShared'
+
+// Only the builders this scene uses, under the familiar MeshBuilder name.
+const MeshBuilder = { CreateBox, CreateCapsule, CreateCylinder, CreateSphere, CreateTorus, CreateTube }
+
+registerBuiltInLoaders()
 
 /* ---------- small helpers ---------- */
 

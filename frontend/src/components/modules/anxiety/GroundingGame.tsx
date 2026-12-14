@@ -285,6 +285,7 @@ export default function GroundingGame({ sessionId, role, isLocked }: GroundingGa
           module: 'grounding-game',
           type: 'completed',
           detail: `Completed the 5-4-3-2-1 grounding exercise (named 15 things across the senses)${startMood ? `, having started feeling "${startMood}"` : ''}`,
+          metrics: startMood ? { mood: startMood, moodWhen: 'before' } : undefined,
         })
         setTimeout(() => setTransitioning(false), 100)
       }
@@ -314,6 +315,7 @@ export default function GroundingGame({ sessionId, role, isLocked }: GroundingGa
         module: 'grounding-game',
         type: 'mood_check',
         detail: `After grounding, reported feeling "${mood}"`,
+        metrics: { mood, moodWhen: 'after' },
       })
     }
   }

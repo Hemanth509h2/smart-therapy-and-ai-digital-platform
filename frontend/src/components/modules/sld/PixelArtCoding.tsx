@@ -18,7 +18,7 @@ const A = (f: string) =>
 /* Pale-mint games ground with faint line-art motifs (controller, sword,
    castle, trophy, trees) — painted cover so the motifs always reach the
    canvas edges however wide the stage gets. */
-const PAC_SCENE = `/assets/modules/Background/${encodeURIComponent('pixel art coding.png')}`
+const PAC_SCENE = `/assets/modules/Background/${encodeURIComponent('pixel art coding.webp')}`
 
 const TOOL_ICON = {
   paint: A('tool-paint.svg'),

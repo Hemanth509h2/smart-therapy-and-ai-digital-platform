@@ -1,8 +1,11 @@
+import type { Metadata } from 'next';
 import LegalPage from '@/components/LegalPage';
 import { REFUNDS_INTRO, REFUNDS_SECTIONS, REFUNDS_UPDATED } from '@/content/refunds';
 
-export const metadata = {
-  title: 'Refund Policy — STAAD',
+export const metadata: Metadata = {
+  // The root layout's title template adds " — STAAD".
+  title: 'Refund Policy',
+  alternates: { canonical: '/refunds' },
   description: 'How STAAD Plans are paid, how to cancel, and when and how you can get a refund.',
 };
 

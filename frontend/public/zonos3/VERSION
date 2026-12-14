@@ -1,0 +1,4 @@
+source: https://github.com/Zyphra/ZONOS3-Mini.git
+commit: a50e14117d99181ba7f28047b451ba03ba1a09a9
+built:  2026-12-03T05:05:01Z
+Built by frontend/scripts/build-zonos3-engine.sh. Do not edit by hand.

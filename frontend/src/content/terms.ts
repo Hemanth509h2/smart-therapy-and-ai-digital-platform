@@ -134,7 +134,7 @@ export const TERMS_SECTIONS: PolicySection[] = [
       'STAAD offers a free tier and paid Plans. Each Plan sets which therapy tools you can use and may limit the number of active clients, sessions per month or AI session reports per month. The features and prices of each Plan are shown on the Plans page at the time you choose it.',
       'How paid Plans work:',
       [
-        'Paid Plans are bought in advance for a fixed term — currently 1, 3, 6 or 12 months — and the total price is shown in Indian Rupees before you pay.',
+        'Paid Plans are bought in advance for a fixed term — currently 1 or 3 months — and the total price is shown in Indian Rupees before you pay.',
         'No hidden fees: the total shown before you pay is the full amount you are charged, including any applicable taxes. There are no setup, cancellation or other extra fees. Your bank or card issuer may charge its own fees, such as for foreign-currency cards, which we do not control.',
         'Some Plan requests, such as Plans with a chosen set of tools, are reviewed by an Administrator before they take effect. We may decline a request, in which case any amount you have paid for it will be refunded.',
         'Payments are processed by our payment provider, Cashfree Payments. You agree to their terms when you pay, and STAAD never receives your card, UPI or bank details.',

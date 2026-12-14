@@ -13,6 +13,9 @@ import { resolveCurrent } from '@/lib/billing/subscriptions';
 import { ALL_MODULE_IDS } from '@/lib/modules/modules';
 import { errorResponse, logError } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { passwordPolicyError } from '@/lib/auth/passwordPolicy';
+import { professionalWelcomeEmail } from '@/lib/email/templates';
 
 export const router = Router();
 
@@ -99,7 +102,7 @@ router.get('/admin/professionals', handle(async (req, res) => {
       appDb.profileTherapist.count({ where }),
       appDb.profileTherapist.findMany({ where, select: { id: true }, orderBy, ...(dbSort ? { skip, take } : {}) }),
       appDb.profileTherapist.count({ where: { subscriptions: { some: currentTerm } } }),
-      appDb.plan.findMany({ select: { id: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+      appDb.plan.findMany({ where: { deletedAt: null }, select: { id: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
     ]);
 
     let ids = idRows.map((r) => r.id);
@@ -165,38 +168,43 @@ const latest = (a: Date | null | undefined, b: Date | null | undefined) =>
   !a ? b ?? null : !b ? a : a > b ? a : b;
 
 // Session counts, distinct clients (linked or seen in a session) and last
-// activity (latest sign-in or session) for a set of therapists, in a handful
-// of grouped queries.
+// activity (latest sign-in or session) for a set of therapists. Everything is
+// totalled per therapist in SQL (two queries), with the ids sent as one array
+// parameter, so no session or client rows are loaded.
 async function statsFor(ids: string[], now: Date, lastSeen: (id: string) => Date | null) {
   const out = new Map<string, { sessionsTotal: number; sessionsCompleted: number; clients: number; lastActive: Date | null }>();
   for (const id of ids) out.set(id, { sessionsTotal: 0, sessionsCompleted: 0, clients: 0, lastActive: lastSeen(id) });
   if (!ids.length) return out;
 
-  const [byStatus, started, scheduled, sessionClients, linkedClients] = await Promise.all([
-    prisma.session.groupBy({ by: ['therapistId', 'status'], where: { therapistId: { in: ids } }, _count: { _all: true } }),
-    prisma.session.groupBy({ by: ['therapistId'], where: { therapistId: { in: ids } }, _max: { startedAt: true } }),
-    prisma.session.groupBy({ by: ['therapistId'], where: { therapistId: { in: ids }, scheduledAt: { lte: now } }, _max: { scheduledAt: true } }),
-    prisma.session.groupBy({ by: ['therapistId', 'clientId'], where: { therapistId: { in: ids } } }),
-    prisma.profileClient.findMany({ where: { therapistId: { in: ids } }, select: { id: true, therapistId: true } }),
+  const [sessions, clients] = await Promise.all([
+    prisma.$queryRaw<{ therapistId: string; total: number; completed: number; lastStarted: Date | null; lastScheduled: Date | null }[]>`
+      SELECT "therapistId",
+             count(*)::int AS total,
+             (count(*) FILTER (WHERE status = 'COMPLETED'))::int AS completed,
+             max("startedAt") AS "lastStarted",
+             max("scheduledAt") FILTER (WHERE "scheduledAt" <= ${now}) AS "lastScheduled"
+      FROM "Session" WHERE "therapistId" = ANY(${ids}::text[])
+      GROUP BY 1`,
+    prisma.$queryRaw<{ therapistId: string; n: number }[]>`
+      SELECT "therapistId", count(DISTINCT "clientId")::int AS n FROM (
+        SELECT "therapistId", "clientId" FROM "Session" WHERE "therapistId" = ANY(${ids}::text[])
+        UNION SELECT "therapistId", id AS "clientId" FROM "ProfileClient" WHERE "therapistId" = ANY(${ids}::text[])
+      ) c GROUP BY 1`,
   ]);
 
-  for (const g of byStatus) {
-    const s = out.get(g.therapistId)!;
-    s.sessionsTotal += g._count._all;
-    if (g.status === 'COMPLETED') s.sessionsCompleted += g._count._all;
+  for (const g of sessions) {
+    const s = out.get(g.therapistId);
+    if (!s) continue;
+    s.sessionsTotal = g.total;
+    s.sessionsCompleted = g.completed;
+    // Raw rows may carry timestamps as strings depending on the driver.
+    const date = (v: Date | string | null) => (v ? new Date(v) : null);
+    s.lastActive = latest(latest(s.lastActive, date(g.lastStarted)), date(g.lastScheduled));
   }
-  for (const g of [...started.map((x) => [x.therapistId, x._max.startedAt] as const), ...scheduled.map((x) => [x.therapistId, x._max.scheduledAt] as const)]) {
-    const s = out.get(g[0])!;
-    s.lastActive = latest(s.lastActive, g[1]);
+  for (const g of clients) {
+    const s = out.get(g.therapistId);
+    if (s) s.clients = g.n;
   }
-  const clientSets = new Map<string, Set<string>>();
-  const addClient = (tid: string, cid: string) => {
-    if (!clientSets.has(tid)) clientSets.set(tid, new Set());
-    clientSets.get(tid)!.add(cid);
-  };
-  for (const g of sessionClients) addClient(g.therapistId, g.clientId);
-  for (const c of linkedClients) if (c.therapistId) addClient(c.therapistId, c.id);
-  for (const [tid, set] of clientSets) out.get(tid)!.clients = set.size;
   return out;
 }
 
@@ -211,6 +219,7 @@ router.post('/admin/professionals', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'people.write');
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'admin-professional-create', limit: 60, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
     const stepUp = requireRecentLogin(auth);
     if (stepUp) return send(res, stepUp);
 
@@ -227,8 +236,9 @@ router.post('/admin/professionals', handle(async (req, res) => {
       return res.status(400).json({ error: "Enter the professional's email address." });
     }
     if (!firstName) return res.status(400).json({ error: "Enter the professional's first name." });
-    if (password && password.length < 8) {
-      return res.status(400).json({ error: 'The password must be at least 8 characters.' });
+    if (password) {
+      const weak = passwordPolicyError(password, { email, names: [firstName, lastName] });
+      if (weak) return res.status(400).json({ error: weak });
     }
     // Same rule as onboarding: digits with country code, default 91.
     const digits = String(body.phoneNumber ?? '').replace(/\D/g, '');
@@ -336,7 +346,7 @@ router.post('/admin/professionals', handle(async (req, res) => {
       return res.status(409).json({ error: 'An account with that email already exists.' });
     }
     if (error?.code === 'auth/invalid-password') {
-      return res.status(400).json({ error: 'That password is too weak. Use at least 8 characters.' });
+      return res.status(400).json({ error: 'That password is too weak. Use at least 8 characters with uppercase and lowercase letters, a number and a special character.' });
     }
     return send(res, errorResponse(error, 'Admin professionals POST error', "We couldn't create the professional's account. Please try again."));
   }
@@ -350,28 +360,7 @@ async function sendWelcomeEmail(to: string, firstName: string, link: string, cre
     return false;
   }
   try {
-    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const by = createdBy ? ` by ${createdBy}` : '';
-    await sendMail('account', {
-      to,
-      subject: 'Your STAAD account is ready',
-      text: [
-        `Hi ${firstName},`,
-        '',
-        `A STAAD professional account has been created for you${by}.`,
-        `Set your password to sign in: ${link}`,
-        '',
-        `Then sign in with ${to}. If you weren't expecting this, you can ignore this email.`,
-      ].join('\n'),
-      html: `
-        <div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5">
-          <h2 style="margin:0 0 8px">Welcome to STAAD</h2>
-          <p>Hi ${esc(firstName)}, a STAAD professional account has been created for you${esc(by)}.</p>
-          <p><a href="${esc(link)}" style="display:inline-block;background:#4a7c59;color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none;font-weight:600">Set your password</a></p>
-          <p style="color:#6b7280;font-size:13px">Then sign in with ${esc(to)}. If you weren't expecting this, you can ignore this email.</p>
-        </div>
-      `,
-    });
+    await sendMail('account', { to, ...professionalWelcomeEmail({ to, firstName, link, createdBy }) });
     return true;
   } catch (e: any) {
     logError('Professional welcome email failed', e);
@@ -391,6 +380,7 @@ router.post('/admin/professionals/bulk', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'people.write');
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'admin-professional-bulk', limit: 10, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
 
     const body = req.body;
     const { action } = body ?? {};

@@ -2,22 +2,24 @@
 //
 // Builds a PDF progress report for one client, server-side, using jsPDF.
 // Pulls real session history + the same metrics calculated in
-// measurementService.js — no dummy data.
+// measurementService.js — no dummy data. Only the given therapist's sessions
+// and metrics with this client are included.
 
 import { jsPDF } from 'jspdf';
 import { getClientMetrics } from '../measurement/measurementService.js';
 import { PublicError } from '@/lib/http/apiError';
 
-export async function generateClientReportPdf(prisma, clientId) {
+export async function generateClientReportPdf(prisma, clientId, therapistId) {
+  if (!therapistId) throw new Error('generateClientReportPdf: therapistId is required');
   const client = await prisma.profileClient.findUnique({ where: { id: clientId } });
   if (!client) {
     throw new PublicError("We couldn't find that client. They may have been removed.", 404);
   }
 
-  const metrics = await getClientMetrics(prisma, clientId);
+  const metrics = await getClientMetrics(prisma, clientId, therapistId);
 
   const sessions = await prisma.session.findMany({
-    where: { clientId },
+    where: { clientId, therapistId },
     orderBy: { scheduledAt: 'desc' },
     take: 50, // most recent 50 — keeps the PDF a reasonable length
   });

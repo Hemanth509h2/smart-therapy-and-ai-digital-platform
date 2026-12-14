@@ -4,6 +4,10 @@ Sarvam's streaming endpoint takes the API key as an HTTP header, which browsers
 cannot set on a WebSocket. The browser connects here without a key; the key is
 read from the environment and attached to the upstream connection only.
 Nothing in this file logs the key, headers, query strings, or transcript text.
+
+Live translation: with `translate_to=<code>` in the query (never forwarded to
+Sarvam), or after a {"staad": {"translate_to": ...}} message from the browser,
+each finished transcript also carries the line in that language (translate.py).
 """
 
 import asyncio
@@ -20,6 +24,8 @@ from urllib.parse import urlencode
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.protocol import State
+
+from stt import denoise, translate
 
 log = logging.getLogger("stt-proxy")
 
@@ -119,12 +125,55 @@ async def handle_proxy_connection(client, query, env=os.environ):
         return await _safe_close(client, 1011, "STT not configured")
 
     queue = []  # browser audio that arrives before Sarvam is ready
-    state = {"upstream": None}
+    # RNNoise cleans the audio before Sarvam hears it (None = pass through).
+    state = {
+        "upstream": None,
+        "denoiser": denoise.denoiser_for(query, env),
+        # Language the other participant reads; None = English captions only.
+        "target": translate.target_code(query.get("translate_to")),
+    }
+
+    max_delay = denoise.max_delay_seconds(env)
+    # How far denoising has fallen behind real time. The browser sends audio in
+    # real time, so each message that takes longer to denoise than the audio it
+    # carries adds to a backlog (waiting in the socket, where we can't see it);
+    # faster messages pay it back.
+    behind = {"seconds": 0.0}
+
+    async def clean(text):
+        denoiser = state["denoiser"]
+        if denoiser is None:
+            return text
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        try:
+            cleaned, audio_seconds = await denoiser.denoise_message(text)
+        except Exception as e:
+            # Never let noise suppression break transcription: fall back to the
+            # original audio for the rest of this connection.
+            log.error("[stt-proxy] noise suppression failed, sending original audio: %s", type(e).__name__)
+            state["denoiser"] = None
+            denoiser.close()
+            return text
+        behind["seconds"] = max(0.0, behind["seconds"] + (loop.time() - started) - audio_seconds)
+        if behind["seconds"] > max_delay:
+            # Server too busy to denoise in real time: better unfiltered than late.
+            log.warning("[stt-proxy] noise suppression fell behind, sending original audio for this stream")
+            state["denoiser"] = None
+            denoiser.close()
+        return cleaned
 
     async def pump_client():
         try:
             async for msg in client:
                 text = _as_text(msg)
+                is_control, target = translate.control_target(text)
+                if is_control:  # ours, not audio: never forwarded to Sarvam
+                    state["target"] = target
+                    continue
+                text = await clean(text)
+                if text is None:  # audio still buffered in the denoiser
+                    continue
                 upstream = state["upstream"]
                 if upstream is not None:
                     await upstream.send(text)
@@ -163,8 +212,11 @@ async def handle_proxy_connection(client, query, env=os.environ):
         async def pump_upstream():
             try:
                 async for msg in upstream:
+                    text = _as_text(msg)
+                    if state["target"]:
+                        text = await translate.add_translation(text, state["target"], api_key, env)
                     if client.state is State.OPEN:
-                        await client.send(_as_text(msg))
+                        await client.send(text)
             except ConnectionClosed:
                 pass
 
@@ -187,3 +239,5 @@ async def handle_proxy_connection(client, query, env=os.environ):
             await _safe_close(client)
     finally:
         client_task.cancel()
+        if state["denoiser"] is not None:
+            state["denoiser"].close()

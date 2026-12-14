@@ -7,7 +7,9 @@ import { errorResponse } from '@/lib/http/apiError';
 import { audit } from '@/lib/admin/audit';
 import { mailConfigured, sendMail } from '@/lib/core/mail';
 import { getSetting } from '@/lib/core/settings';
-import { handle, reply, send } from '@/lib/http/reply';
+import { handle, send } from '@/lib/http/reply';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { supportReplyEmail } from '@/lib/email/templates';
 
 export const router = Router();
 
@@ -148,7 +150,6 @@ router.patch('/admin/support/:id', handle(async (req, res) => {
 
 // ---- /api/admin/support/:id/replies --------------------------------------------
 
-const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // POST /api/admin/support/:id/replies { body, internal }
 // Internal notes are only stored. Public replies are emailed to the user and
@@ -157,6 +158,7 @@ router.post('/admin/support/:id/replies', handle(async (req, res) => {
   try {
     const auth = await requireAdmin(req, 'support');
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'admin-support-reply', limit: 120, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
 
     const payload = req.body;
     const body = typeof payload.body === 'string' ? payload.body.trim().slice(0, 20_000) : '';
@@ -177,11 +179,7 @@ router.post('/admin/support/:id/replies', handle(async (req, res) => {
         await sendMail('support', {
           to: ticket.email,
           replyTo: await getSetting('support.email'),
-          subject: `Re: ${ticket.subject} [${ticket.ref}]`,
-          text: `${body}\n\n— STAAD Support\nTicket ${ticket.ref}`,
-          html: `<div style="font-family:system-ui,Arial,sans-serif;color:#1f2937;line-height:1.5">
-            <p style="white-space:pre-wrap">${escapeHtml(body)}</p>
-            <p style="color:#6b7280">— STAAD Support<br/>Ticket ${escapeHtml(ticket.ref)}</p></div>`,
+          ...supportReplyEmail({ ticketSubject: ticket.subject, ref: ticket.ref, body }),
         });
         reply = await prisma.supportReply.update({ where: { id: reply.id }, data: { emailed: true } });
       } catch (e: any) {

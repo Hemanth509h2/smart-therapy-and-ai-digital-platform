@@ -1,5 +1,5 @@
 import { auth } from '@/lib/firebase';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, apiFetchCached } from '@/lib/api';
 import { apiErrorMessage } from '@/lib/apiError';
 
 /**
@@ -20,7 +20,10 @@ async function progressFetch(input: string, init: RequestInit = {}, action = 'lo
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await apiFetch(input, { ...init, headers });
+  // Reads are cached for a minute and shared between pages (any write clears
+  // the cache); writes go straight through.
+  const method = (init.method || 'GET').toUpperCase();
+  const res = method === 'GET' && !init.body ? await apiFetchCached(input) : await apiFetch(input, { ...init, headers });
   if (!res.ok) throw new Error(await apiErrorMessage(res, action));
   return res.json();
 }
@@ -86,14 +89,6 @@ export const createMetric = (payload: {
     body: JSON.stringify(payload),
   }, 'save the measurement').then((d) => d.metric as ProgressMetric);
 
-const updateMetric = (
-  id: string,
-  payload: Partial<Pick<ProgressMetric, 'value' | 'unit' | 'notes' | 'metricType' | 'recordedAt'>>
-) =>
-  progressFetch(`/api/progress/metrics/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  }, 'update the measurement').then((d) => d.metric as ProgressMetric);
 
 export const fetchClientNotes = (clientId: string) =>
   progressFetch(`/api/progress/notes?clientId=${encodeURIComponent(clientId)}`, {}, 'load the notes').then(
@@ -111,15 +106,3 @@ export const fetchClientReports = (clientId: string) =>
     (d) => d.reports as ProgressReport[]
   );
 
-const createReport = (payload: {
-  clientId: string;
-  title?: string;
-  periodStart: string;
-  periodEnd: string;
-  summary: string;
-  status?: 'DRAFT' | 'FINAL';
-}) =>
-  progressFetch('/api/progress/reports', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  }, 'create the report').then((d) => d.report as ProgressReport);

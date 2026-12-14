@@ -32,11 +32,11 @@ function corsHeaders(req: Request): Record<string, string> {
     ...(isAllowedOrigin(origin) ? { 'Access-Control-Allow-Origin': origin } : {}),
     Vary: 'Origin',
     'Access-Control-Allow-Methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS',
-    // The dev frontend (next dev) always sends the dev identity headers, and
-    // a local backend often runs with NODE_ENV=production from its .env, so
-    // always allow them or the browser's preflight fails ("Failed to
-    // fetch"). Allowing them is harmless: they are only acted on while the
-    // AUTH_DISABLED bypass is active, which is refused in production.
+    // The frontend dev server always sends the dev identity headers
+    // (x-dev-uid, x-dev-email). They are allowed through CORS so a local
+    // frontend works with any backend, but the backend only TRUSTS them while
+    // the local AUTH_DISABLED bypass is active (lib/http/apiAuth.ts); otherwise
+    // they are ignored and the Firebase token is checked as usual.
     'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Cron-Secret,x-dev-uid,x-dev-email',
     'Access-Control-Max-Age': '86400',
   };

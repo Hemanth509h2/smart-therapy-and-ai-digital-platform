@@ -1,12 +1,3 @@
-interface TherapyModule {
-  id: string;
-  name: string;
-  init(sendStateUpdate: (state: any) => void): void;
-  onInput(data: any): void;
-  getState(): any;
-  setState(state: any): void;
-  destroy(): void;
-}
 
 export interface Participant {
   uid: string;

@@ -399,6 +399,7 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
       module: 'maze',
       type: 'session_ended',
       detail: `Therapist ended the maze activity after ${elapsedSeconds}s (${wrongMoves} wrong moves, ${visited.length} cells visited)`,
+      metrics: { errors: wrongMoves },
     })
   }
 
@@ -482,6 +483,7 @@ export default function VirtualMaze({ sessionId, role, isLocked }: VirtualMazePr
         detail:
           `${extra === 0 ? 'Solved the maze on the shortest path' : `Reached the exit with ${extra} extra move${extra === 1 ? '' : 's'} (not the shortest path)`}` +
           ` — ${newMoves} moves vs ${shortestMoves} shortest, ${elapsedSeconds}s, ${wrongMoves} wall bump${wrongMoves === 1 ? '' : 's'}`,
+        metrics: { errors: wrongMoves },
       })
     } else {
       writeToFirestore({

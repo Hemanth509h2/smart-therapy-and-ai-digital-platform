@@ -7,12 +7,14 @@ import { deleteAccount } from '@/lib/core/deleteAccount';
 import { handle, send } from '@/lib/http/reply';
 import { optDate, optStr, strList } from '@/lib/http/validate';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { requirePlanQuota } from '@/lib/billing/planLimits';
 import { CONSENT_MARKETING, CONSENT_TERMS, LEGAL_VERSION } from '@/lib/core/legal';
 import { recordConsent, setMarketingOptIn } from '@/lib/core/consent';
 import { exportAccount } from '@/lib/core/exportAccount';
 import { alertAdmins, deliver, notify } from '@/lib/email/notify';
 import { accountDeletedEmail, dataExportEmail, termsAcceptedEmail, unsubscribedEmail, welcomeEmail } from '@/lib/email/templates';
-import { accountDeletedAlert, newTherapistAlert } from '@/lib/email/alerts';
+import { accountDeletedAlert, newTherapistAlert } from '@/lib/email/templates';
+import { needsEmailCode } from '@/lib/auth/signupCode';
 
 export const router = Router();
 
@@ -55,6 +57,11 @@ router.post('/users/profile', handle(async (req, res) => {
     if (existing) {
       return res.status(409).json({ error: 'This account already has a profile. Refresh the page to go to your dashboard.' });
     }
+    // A new email-and-password account confirms its email with a code first
+    // (routes/signup-code.ts).
+    if (needsEmailCode(auth.decoded)) {
+      return res.status(403).json({ error: 'Confirm your email address with the code we sent you before creating your account.', code: 'EMAIL_NOT_VERIFIED' });
+    }
 
     const roleEnum = role === 'THERAPIST' ? 'THERAPIST' : 'CLIENT';
 
@@ -82,6 +89,19 @@ router.post('/users/profile', handle(async (req, res) => {
       }
     }
 
+    // Claiming a PENDING invite adds a client and a session to the therapist's
+    // plan. With no room left the account is still created, but the invite is
+    // left PENDING (no session) until the therapist upgrades (lib/billing/planLimits.ts).
+    let inviteOverQuota = false;
+    if (roleEnum !== 'THERAPIST' && typeof inviteToken === 'string' && inviteToken) {
+      const pending = await prisma.invite.findUnique({ where: { token: inviteToken }, select: { status: true, therapistId: true } });
+      if (pending?.status === 'PENDING') {
+        inviteOverQuota =
+          !!(await requirePlanQuota(pending.therapistId, 'clients')) ||
+          !!(await requirePlanQuota(pending.therapistId, 'sessions'));
+      }
+    }
+
     // Create user and profile transactionally; claim invite if present.
     // The therapist profile lives in the app database, so that path is not
     // atomic: the User is removed again if the profile can't be created.
@@ -98,9 +118,11 @@ router.post('/users/profile', handle(async (req, res) => {
         return { user: u, profile: null, session: null };
       }
 
-      const invite = inviteToken
+      const found = inviteToken
         ? await tx.invite.findUnique({ where: { token: inviteToken } })
         : null;
+      // An expired invite is treated like no invite (same rule as routes/invites.ts).
+      const invite = found && (!found.expiresAt || found.expiresAt > new Date()) ? found : null;
 
       const profile = await tx.profileClient.create({
         data: {
@@ -116,20 +138,26 @@ router.post('/users/profile', handle(async (req, res) => {
       // If this signup came from a therapist invite, claim it: create the assigned
       // session and mark the invite CLAIMED.
       let session = null;
-      if (inviteToken) {
+      if (inviteToken && !inviteOverQuota) {
         if (invite && invite.status === 'PENDING') {
-          session = await tx.session.create({
-            data: {
-              therapistId: invite.therapistId,
-              clientId: profile.id,
-              scheduledAt: invite.scheduledAt,
-              status: 'SCHEDULED',
-            },
-          });
-          await tx.invite.update({
-            where: { id: invite.id },
+          // Claim first, only while still PENDING: when two signups race for
+          // one invite, exactly one gets count 1 and creates the session.
+          const claimed = await tx.invite.updateMany({
+            where: { id: invite.id, status: 'PENDING' },
             data: { status: 'CLAIMED', claimedClientId: profile.id },
           });
+          if (claimed.count === 1) {
+            session = await tx.session.create({
+              data: {
+                therapistId: invite.therapistId,
+                clientId: profile.id,
+                scheduledAt: invite.scheduledAt,
+                status: 'SCHEDULED',
+              },
+            });
+            // The link now opens this session only (lib/sessions/guest-invite.ts).
+            await tx.invite.update({ where: { id: invite.id }, data: { sessionId: session.id } });
+          }
         }
       }
 
@@ -358,8 +386,26 @@ router.get('/users/profile', handle(async (req, res) => {
       return res.status(404).json({ error: "We couldn't find your account. Sign out and sign in again." });
     }
 
+    // Firestore rules read the role from the ID token's `role` claim (e.g.
+    // who may set the therapist's AI consent). It is set at sign-up, but a
+    // failed write or a token minted before it leaves the browser without it,
+    // and the therapist is then treated as the client side. Repair it here;
+    // `roleClaimRefreshed` tells the browser to fetch a fresh token.
+    let roleClaimRefreshed = false;
+    if (auth.decoded && (found.role === 'THERAPIST' || found.role === 'ADMIN') && auth.decoded.role !== found.role) {
+      try {
+        const record = await adminAuth().getUser(uid);
+        if (record.customClaims?.role !== found.role) {
+          await adminAuth().setCustomUserClaims(uid, { ...(record.customClaims ?? {}), role: found.role });
+        }
+        roleClaimRefreshed = true;
+      } catch (e) {
+        logError(`Failed to repair role claim for ${uid}`, e);
+      }
+    }
+
     const user = { ...found, therapist, admin };
-    return res.json({ user });
+    return res.json({ user, roleClaimRefreshed });
   } catch (error: any) {
     return send(res, errorResponse(error, 'users/profile GET'));
   }

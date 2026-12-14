@@ -35,8 +35,9 @@ router.get('/admin/audit', handle(async (req, res) => {
     const [entries, total, actions, targetTypes] = await Promise.all([
       prisma.auditLog.findMany({ where, orderBy: { createdAt: dir }, skip, take }),
       prisma.auditLog.count({ where }),
-      prisma.auditLog.findMany({ distinct: ['action'], select: { action: true }, orderBy: { action: 'asc' } }),
-      prisma.auditLog.findMany({ distinct: ['targetType'], select: { targetType: true }, orderBy: { targetType: 'asc' } }),
+      // groupBy: distinct values in SQL (findMany distinct would read the whole log).
+      prisma.auditLog.groupBy({ by: ['action'], orderBy: { action: 'asc' } }),
+      prisma.auditLog.groupBy({ by: ['targetType'], orderBy: { targetType: 'asc' } }),
     ]);
 
     return res.json({

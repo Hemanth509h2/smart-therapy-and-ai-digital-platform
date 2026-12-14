@@ -1,25 +1,15 @@
-import { initializeApp, getApps, getApp, cert, type App } from 'firebase-admin/app'
-import { getAuth, type Auth } from 'firebase-admin/auth'
-import { getFirestore, type Firestore } from 'firebase-admin/firestore'
-import { firebasePrivateKey } from '@/lib/core/firebaseKey'
+import { firebaseAuth, type FirebaseAuth } from '@/lib/core/firebaseAuth'
+import { firestore, type Firestore } from '@/lib/core/firestore'
 
-// Lazily initialise the Firebase Admin SDK from server env credentials.
-// Used for privileged operations such as creating admin auth accounts.
-function adminApp(): App {
-  if (getApps().length) return getApp()
-  return initializeApp({
-    credential: cert({
-      projectId: process.env.FIREBASE_PROJECT_ID,
-      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-      privateKey: firebasePrivateKey(),
-    }),
-  })
-}
+// Firebase Auth admin operations and Firestore, from server env credentials
+// (FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY).
+// Both talk to Google's REST APIs instead of using firebase-admin, so they run
+// on Cloudflare Workers as well as Node. The API matches firebase-admin's.
 
-export function adminAuth(): Auth {
-  return getAuth(adminApp())
+export function adminAuth(): FirebaseAuth {
+  return firebaseAuth
 }
 
 export function adminDb(): Firestore {
-  return getFirestore(adminApp())
+  return firestore()
 }

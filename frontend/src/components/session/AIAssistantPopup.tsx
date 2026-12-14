@@ -1,8 +1,10 @@
 'use client'
 
-import { Activity, Gauge, AudioLines, Sparkles, Lock, AlertTriangle, X, GripHorizontal } from 'lucide-react'
+import { Activity, Gauge, AudioLines, Sparkles, Lock, X, GripHorizontal } from 'lucide-react'
 import type { AIInsight } from '@/lib/rag/types'
 import { GLASS } from './roomTheme'
+import RiskAlert from './RiskAlert'
+import { useReducedMotion } from 'motion/react'
 import { moduleName } from '@/lib/modules'
 import { useState, useRef, useEffect } from 'react'
 
@@ -27,6 +29,7 @@ export default function AIAssistantPopup({
   onClose,
   initialPosition = { x: 400, y: 120 },
 }: AIAssistantPopupProps) {
+  const reduceMotion = useReducedMotion()
   const [position, setPosition] = useState(initialPosition)
   const [isDragging, setIsDragging] = useState(false)
   const dragOffset = useRef({ x: 0, y: 0 })
@@ -189,7 +192,7 @@ export default function AIAssistantPopup({
                 height: 6,
                 borderRadius: '50%',
                 background: live ? '#4caf86' : GLASS.inkFaint,
-                animation: live ? 'pulse 1.4s ease infinite' : 'none',
+                animation: live && !reduceMotion ? 'pulse 1.4s ease infinite' : 'none',
               }}
             />
             Live
@@ -218,27 +221,7 @@ export default function AIAssistantPopup({
             AI is analysing session in real-time and generating insights to support therapy progress.
           </p>
 
-          {insight?.riskFlag && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: 7,
-                background: 'rgba(232,137,122,0.18)',
-                border: '1px solid rgba(232,137,122,0.4)',
-                borderRadius: 10,
-                padding: '8px 10px',
-                marginBottom: 10,
-                fontSize: 11,
-                color: '#E8897A',
-                fontWeight: 500,
-                lineHeight: 1.45,
-              }}
-            >
-              <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
-              Risk indicator detected — review transcript and consider crisis protocol if appropriate.
-            </div>
-          )}
+          {insight?.riskFlag && <RiskAlert />}
 
           {/* Insight rows */}
           <div style={{ display: 'flex', flexDirection: 'column' }}>

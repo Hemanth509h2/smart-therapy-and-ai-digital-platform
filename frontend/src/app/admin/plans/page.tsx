@@ -1,14 +1,15 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Archive, ArchiveRestore, Check, Layers, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Archive, ArchiveRestore, Check, Layers, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
 import {
   AdminPage, Badge, Btn, Card, Checkbox, ConfirmDialog, EmptyState, ErrorBanner, Field, Input, Modal, Spinner,
-  Textarea, useAdmin, useAdminQuery,
+  SearchInput, Select, Textarea, useAdmin, useAdminQuery,
 } from '@/components/admin/kit';
 import { adminFetch, inr, num } from '@/lib/adminApi';
 import { caughtErrorMessage } from '@/lib/apiError';
 import { toast } from '@/components/practice/ui';
+import { TopUpPacksSection } from '@/components/admin/TopUpAdmin';
 
 interface Plan {
   id: string;
@@ -23,9 +24,13 @@ interface Plan {
   maxClients: number | null;
   maxSessionsPerMonth: number | null;
   maxAiReportsPerMonth: number | null;
+  maxSttMinutesPerMonth: number | null;
+  ttsIncluded: boolean;
   subscriberCount: number;
   requestCount: number;
   pendingRequestCount: number;
+  // Set on a therapist-specific plan: the one professional who sees it.
+  owner: { id: string; name: string } | null;
 }
 
 const MAX_FEATURES = 10;
@@ -45,25 +50,32 @@ const blankForm = {
   maxClients: '',
   maxSessionsPerMonth: '',
   maxAiReportsPerMonth: '',
+  maxSttMinutesPerMonth: '',
+  ttsIncluded: true,
+  // Therapist-specific plan: the professional it's for; '' = everyone (catalog).
+  ownerId: '',
+  ownerName: '',
 };
 type Form = typeof blankForm;
 
-type Limits = { maxClients: number | null; maxSessionsPerMonth: number | null; maxAiReportsPerMonth: number | null };
+type Limits = { maxClients: number | null; maxSessionsPerMonth: number | null; maxAiReportsPerMonth: number | null; maxSttMinutesPerMonth: number | null; ttsIncluded: boolean };
 
 const limitText = (n: number | null, unit: string, unlimited: string) =>
   n == null ? unlimited : `${n.toLocaleString('en-IN')} ${unit}`;
 
 // Same fallback bullets the therapist /plans page shows when a plan has no
 // features of its own — keep in sync with planFeatures() in app/plans/page.tsx.
-function builtInFeatures(toolQuota: number | null, durationMonths: number, limits: Limits) {
+function builtInFeatures(toolQuota: number | null, limits: Limits) {
   return [
     toolQuota == null ? 'Every therapy tool, including new ones' : `Any ${toolQuota} therapy tools you choose`,
     limitText(limits.maxClients, limits.maxClients === 1 ? 'active client' : 'active clients', 'Unlimited clients'),
     limitText(limits.maxSessionsPerMonth, 'sessions a month', 'Unlimited sessions'),
     limitText(limits.maxAiReportsPerMonth, 'AI session reports a month', 'Unlimited AI session reports'),
+    limitText(limits.maxSttMinutesPerMonth, 'live-transcription minutes a month', 'Unlimited live transcription'),
+    ...(limits.ttsIncluded ? ['Voice: spoken modules and read-aloud translation'] : []),
     'Session notes',
     'Progress tracking with PDF/CSV export',
-    durationMonths > 1 ? `${durationMonths}-month default term` : 'Flexible terms from 1 to 12 months',
+    'Monthly or 3-month terms',
   ];
 }
 
@@ -97,7 +109,7 @@ export default function AdminPlansPage() {
   return (
     <AdminPage
       title="Plans"
-      description="The plans professionals can buy (paid plans check out through Cashfree) or request. Free plans are requested and approved by an admin on the Subscriptions page."
+      description="The plans professionals can buy (paid plans check out through Cashfree) or request. Free plans are requested and approved by an admin on the Subscriptions page. A plan made for one professional is shown only to them."
       permission="billing.read"
       actions={canWrite && <Btn icon={<Plus className="h-4 w-4" />} onClick={() => setEditing('new')}>New plan</Btn>}
     >
@@ -114,6 +126,11 @@ export default function AdminPlansPage() {
                 <div className="min-w-0">
                   <h3 className="font-heading text-xl" style={{ color: 'var(--ink)' }}>{p.name}</h3>
                   <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>{p.description || 'No description'}</p>
+                  {p.owner && (
+                    <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold" style={{ color: 'var(--sage)' }}>
+                      <UserRound className="h-3.5 w-3.5" /> Only for {p.owner.name}
+                    </p>
+                  )}
                 </div>
                 <Badge tone={p.isActive ? 'good' : 'neutral'}>{p.isActive ? 'Active' : 'Archived'}</Badge>
               </div>
@@ -127,6 +144,8 @@ export default function AdminPlansPage() {
                 <Stat label="Clients" value={p.maxClients == null ? 'Unlimited' : num(p.maxClients)} />
                 <Stat label="Sessions / mo" value={p.maxSessionsPerMonth == null ? 'Unlimited' : num(p.maxSessionsPerMonth)} />
                 <Stat label="AI reports / mo" value={p.maxAiReportsPerMonth == null ? 'Unlimited' : num(p.maxAiReportsPerMonth)} />
+                <Stat label="Transcription / mo" value={p.maxSttMinutesPerMonth == null ? 'Unlimited' : `${num(p.maxSttMinutesPerMonth)} min`} />
+                <Stat label="Voice (TTS)" value={p.ttsIncluded ? 'Included' : 'Not included'} />
                 <Stat label="Subscribers" value={num(p.subscriberCount)} />
                 <Stat label="Requests" value={p.pendingRequestCount ? `${num(p.requestCount)} (${num(p.pendingRequestCount)} pending)` : num(p.requestCount)} />
               </dl>
@@ -161,17 +180,20 @@ export default function AdminPlansPage() {
         title={`Delete ${deleting?.name ?? 'plan'}?`}
         body={
           deleting && (deleting.subscriberCount || deleting.requestCount)
-            ? 'This plan has subscriptions or requests on record, so the server will refuse to delete it. Archive it instead to hide it from professionals.'
-            : 'This permanently removes the plan. Only plans that were never requested can be deleted.'
+            ? `${deleting.subscriberCount ? `${num(deleting.subscriberCount)} professional${deleting.subscriberCount === 1 ? ' is' : 's are'} on this plan now. ` : ''}It will disappear from every list and can't be bought or renewed again. Anyone on it keeps it until their paid term ends, and past subscriptions and payments stay in the records.${deleting.pendingRequestCount ? ' Requests still waiting for it are declined.' : ''} This can't be undone.`
+            : 'This permanently removes the plan. Nobody has bought or requested it.'
         }
-        confirmLabel="Delete"
+        confirmLabel="Delete plan"
         danger
         onConfirm={async () => {
-          await adminFetch(`/api/admin/plans/${deleting!.id}`, { method: 'DELETE', action: 'delete this plan' });
-          toast(`${deleting!.name} was deleted.`);
+          const res = await adminFetch<{ requestsDeclined?: number }>(`/api/admin/plans/${deleting!.id}`, { method: 'DELETE', action: 'delete this plan' });
+          const declined = res?.requestsDeclined ?? 0;
+          toast(`${deleting!.name} was deleted.${declined ? ` ${declined} waiting request${declined === 1 ? ' was' : 's were'} declined.` : ''}`);
           reload();
         }}
       />
+
+      <TopUpPacksSection />
     </AdminPage>
   );
 }
@@ -202,6 +224,10 @@ function toForm(p: Plan | 'new' | null): Form {
     maxClients: p.maxClients == null ? '' : String(p.maxClients),
     maxSessionsPerMonth: p.maxSessionsPerMonth == null ? '' : String(p.maxSessionsPerMonth),
     maxAiReportsPerMonth: p.maxAiReportsPerMonth == null ? '' : String(p.maxAiReportsPerMonth),
+    maxSttMinutesPerMonth: p.maxSttMinutesPerMonth == null ? '' : String(p.maxSttMinutesPerMonth),
+    ttsIncluded: p.ttsIncluded !== false,
+    ownerId: p.owner?.id ?? '',
+    ownerName: p.owner?.name ?? '',
   };
 }
 
@@ -227,6 +253,7 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
       ['maxClients', 'Client limit'],
       ['maxSessionsPerMonth', 'Sessions per month'],
       ['maxAiReportsPerMonth', 'AI reports per month'],
+      ['maxSttMinutesPerMonth', 'Transcription minutes per month'],
     ] as const;
     for (const [key, label] of limitFields) {
       const v = form[key].trim();
@@ -235,6 +262,7 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
         return;
       }
     }
+    if (form.ownerId === PICKING) { toast('Pick the professional this plan is for, or choose Everyone.', 'error'); return; }
     const features = form.features.map((f) => f.trim()).filter(Boolean);
     if (features.some((f) => f.length > MAX_FEATURE_LENGTH)) { toast(`Each feature must be ${MAX_FEATURE_LENGTH} characters or fewer.`, 'error'); return; }
     setSaving(true);
@@ -248,6 +276,7 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
       isActive: form.isActive,
       features,
       ...parseLimits(form),
+      ownerTherapistId: form.ownerId || null,
     };
     try {
       if (isNew) await adminFetch('/api/admin/plans', { method: 'POST', json, action: 'create the plan' });
@@ -265,7 +294,7 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
   const quota = form.unlimited ? null : Number(form.toolQuota) || 0;
   const price = Number(form.priceMonthly) || 0;
   const custom = form.features.map((f) => f.trim()).filter(Boolean);
-  const previewFeatures = custom.length ? custom : builtInFeatures(quota, Number(form.durationMonths) || 1, parseLimits(form));
+  const previewFeatures = custom.length ? custom : builtInFeatures(quota, parseLimits(form));
 
   return (
     <Modal
@@ -288,12 +317,24 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
           <Field label="Description">
             <Textarea rows={2} value={form.description} onChange={(e) => set('description', e.target.value)} />
           </Field>
+          <Field label="Who can see it" hint="A plan made for one professional appears only on their Plans page, and only they can buy it.">
+            <OwnerPicker
+              ownerId={form.ownerId}
+              ownerName={form.ownerName}
+              onChange={(id, name) => setForm((f) => ({ ...f, ownerId: id, ownerName: name }))}
+            />
+          </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Price per month (₹)" hint="Shown to professionals; nothing is charged here.">
               <Input type="number" min={0} value={form.priceMonthly} onChange={(e) => set('priceMonthly', e.target.value)} />
             </Field>
-            <Field label="Default term (months)">
-              <Input type="number" min={1} value={form.durationMonths} onChange={(e) => set('durationMonths', e.target.value)} />
+            <Field label="Default term">
+              <Select
+                ariaLabel="Default term"
+                value={form.durationMonths === '3' ? '3' : '1'}
+                onChange={(v) => set('durationMonths', v)}
+                options={[{ value: '1', label: 'Monthly' }, { value: '3', label: '3 months' }]}
+              />
             </Field>
             <Field label="Tool quota">
               <Input type="number" min={1} value={form.toolQuota} disabled={form.unlimited} onChange={(e) => set('toolQuota', e.target.value)} />
@@ -303,15 +344,17 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
             </Field>
           </div>
           <Field label="Usage limits" hint="Leave a box blank for unlimited.">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <LimitInput label="Active clients" value={form.maxClients} onChange={(v) => set('maxClients', v)} />
               <LimitInput label="Sessions / month" value={form.maxSessionsPerMonth} onChange={(v) => set('maxSessionsPerMonth', v)} />
               <LimitInput label="AI reports / month" value={form.maxAiReportsPerMonth} onChange={(v) => set('maxAiReportsPerMonth', v)} />
+              <LimitInput label="Live-transcription (STT) minutes / month" value={form.maxSttMinutesPerMonth} onChange={(v) => set('maxSttMinutesPerMonth', v)} />
             </div>
           </Field>
           <div className="flex flex-wrap gap-4">
             <Checkbox checked={form.unlimited} onChange={(v) => set('unlimited', v)} label="Unlimited (all tools)" />
             <Checkbox checked={form.isActive} onChange={(v) => set('isActive', v)} label="Active (visible to professionals)" />
+            <Checkbox checked={form.ttsIncluded} onChange={(v) => set('ttsIncluded', v)} label="Voice (TTS): spoken modules and read-aloud translation" />
           </div>
 
           <Field label={`Features (${custom.length}/${MAX_FEATURES})`} hint="Bullet points on the plan card. Leave empty to use the built-in list.">
@@ -345,6 +388,7 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--ink-muted)' }}>Preview</p>
           <div className="space-y-3 rounded-2xl p-4" style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)' }}>
             {!form.isActive && <Badge>Hidden — archived</Badge>}
+            {form.ownerId && form.ownerId !== PICKING && <Badge tone="good">Made for you</Badge>}
             <div>
               <p className="font-heading text-lg" style={{ color: 'var(--ink)' }}>{form.name.trim() || 'Plan name'}</p>
               <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>{form.description.trim() || 'Everything your practice needs to run its day.'}</p>
@@ -371,6 +415,70 @@ function PlanModal({ plan, onClose, onSaved }: { plan: Plan | 'new' | null; onCl
   );
 }
 
+// Form value while "One professional" is chosen but nobody is picked yet.
+const PICKING = '__picking__';
+
+interface ProRow { id: string; name: string; email: string }
+
+/** Everyone (catalog plan) or one professional, found by name or email. */
+function OwnerPicker({ ownerId, ownerName, onChange }: { ownerId: string; ownerName: string; onChange: (id: string, name: string) => void }) {
+  const [q, setQ] = useState('');
+  const picking = ownerId === PICKING;
+  const { data, loading, error } = useAdminQuery<{ professionals: ProRow[] }>(
+    picking ? `/api/admin/professionals?pageSize=20&sort=name&dir=asc&q=${encodeURIComponent(q.trim())}` : null,
+    'load the professionals',
+  );
+  const rows = data?.professionals ?? [];
+
+  return (
+    <div className="space-y-2">
+      <Select
+        ariaLabel="Who can see it"
+        value={ownerId ? 'one' : 'all'}
+        onChange={(v) => (v === 'all' ? onChange('', '') : onChange(PICKING, ''))}
+        options={[{ value: 'all', label: 'Everyone (catalog plan)' }, { value: 'one', label: 'One professional' }]}
+      />
+      {ownerId && !picking && (
+        <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-sm" style={{ background: 'var(--sage-light)', color: 'var(--ink)' }}>
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold">
+            <UserRound className="h-4 w-4 shrink-0" style={{ color: 'var(--sage)' }} />
+            <span className="truncate">{ownerName || 'Selected professional'}</span>
+          </span>
+          <Btn size="sm" variant="ghost" onClick={() => onChange(PICKING, '')}>Change</Btn>
+        </div>
+      )}
+      {picking && (
+        <div className="space-y-2">
+          <SearchInput value={q} onChange={setQ} placeholder="Search professionals by name or email" />
+          {error ? (
+            <p className="text-xs" style={{ color: '#b91c1c' }}>{error}</p>
+          ) : loading && !data ? (
+            <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>Loading professionals…</p>
+          ) : rows.length === 0 ? (
+            <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>No professionals match.</p>
+          ) : (
+            <ul className="max-h-48 divide-y overflow-y-auto rounded-xl border" style={{ borderColor: 'var(--glass-border)' }}>
+              {rows.map((r) => (
+                <li key={r.id}>
+                  <button
+                    type="button"
+                    onClick={() => onChange(r.id, r.name || r.email)}
+                    className="w-full px-3 py-2 text-left text-sm hover:bg-[var(--sage-light)]"
+                    style={{ color: 'var(--ink)' }}
+                  >
+                    <span className="font-semibold">{r.name || 'Unnamed professional'}</span>
+                    {r.email && <span className="ml-2 text-xs" style={{ color: 'var(--ink-muted)' }}>{r.email}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Blank boxes mean unlimited (null).
 function parseLimits(form: Form): Limits {
   const v = (s: string) => (s.trim() === '' ? null : Number(s));
@@ -378,6 +486,8 @@ function parseLimits(form: Form): Limits {
     maxClients: v(form.maxClients),
     maxSessionsPerMonth: v(form.maxSessionsPerMonth),
     maxAiReportsPerMonth: v(form.maxAiReportsPerMonth),
+    maxSttMinutesPerMonth: v(form.maxSttMinutesPerMonth),
+    ttsIncluded: form.ttsIncluded,
   };
 }
 

@@ -1519,7 +1519,7 @@ function PlayRoom({ action }: { action: string | null }) {
       {/* toy shelf with a box of blocks */}
       <group position={[-6.4, 0, -4.1]}>
         <Box size={[2.2, 2.0, 0.5]} pos={[0, 1.0, 0]} color="#d9a874" r={0.04} />
-        {[0.3, 1.0, 1.7].map((y, r) => <Box key={y} size={[1.9, 0.06, 0.45]} pos={[0, y, 0.04]} color="#fffaf0" r={0.02} />)}
+        {[0.3, 1.0, 1.7].map((y) => <Box key={y} size={[1.9, 0.06, 0.45]} pos={[0, y, 0.04]} color="#fffaf0" r={0.02} />)}
         {[[-0.6, 0.55, '#d9573f'], [0, 0.55, '#5fa8e0'], [0.6, 0.55, '#f6d65a'], [-0.4, 1.25, '#7cc77a'], [0.4, 1.25, '#9a7fe0']].map(([x, y, c], i) => (
           <Box key={i} size={[0.4, 0.4, 0.35]} pos={[x as number, y as number, 0.05]} color={c as string} r={0.06} />
         ))}

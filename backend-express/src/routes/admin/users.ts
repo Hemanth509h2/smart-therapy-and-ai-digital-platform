@@ -5,6 +5,8 @@ import { deleteAccount } from '@/lib/core/deleteAccount';
 import { requireAdmin, requireRecentLogin, invalidateAccountStatus } from '@/lib/http/apiAuth';
 import { audit } from '@/lib/admin/audit';
 import { adminAuth } from '@/lib/core/firebaseAdmin';
+import { revokeUidFromAllSessions } from '@/lib/sessions/session-provisioning';
+import { logError } from '@/lib/http/apiError';
 import { errorResponse } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
 
@@ -55,7 +57,7 @@ router.delete('/admin/users/:uid', handle(async (req, res) => {
     // 2. Everything else, in both databases and Firestore.
     const result = await deleteAccount(user.id);
     const { warnings = [], ...counts } = result ?? {};
-    invalidateAccountStatus(user.id);
+    await invalidateAccountStatus(user.id);
 
     await audit(req, auth, 'user.delete', { type: 'User', id: user.id }, {
       before: {
@@ -108,6 +110,23 @@ router.patch('/admin/users/:uid/status', handle(async (req, res) => {
       }
     }
 
+    // Cut the Firebase side too, not only our API (requireAuth): Firestore
+    // checks ID tokens, not User.status. Disabled accounts can't sign in or
+    // refresh their token, and revoking ends existing sessions at the next
+    // refresh (an already-issued ID token stays valid until it expires, at most
+    // an hour, so the uid is also taken out of every live room's allowedUids).
+    // Done before the database update, so a Firebase failure changes nothing.
+    // Placeholder accounts (client:/guest: ids) have no Firebase user.
+    try {
+      await adminAuth().updateUser(user.id, { disabled: action === 'suspend' });
+      if (action === 'suspend') await adminAuth().revokeRefreshTokens(user.id);
+    } catch (e: any) {
+      if (e?.code !== 'auth/user-not-found') {
+        logError('Admin user status: Firebase update failed', e);
+        return res.status(502).json({ error: "We couldn't update this account's sign-in, so its status was not changed. Please try again." });
+      }
+    }
+
     const before = { status: user.status, suspendedAt: user.suspendedAt, suspendReason: user.suspendReason };
     const updated = await prisma.user.update({
       where: { id: user.id },
@@ -117,11 +136,20 @@ router.patch('/admin/users/:uid/status', handle(async (req, res) => {
           : { status: 'ACTIVE', suspendedAt: null, suspendReason: null },
       select: { id: true, status: true, suspendedAt: true, suspendReason: true },
     });
-    invalidateAccountStatus(user.id);
+    await invalidateAccountStatus(user.id);
+
+    let roomsRevoked = 0;
+    if (action === 'suspend') {
+      try {
+        roomsRevoked = await revokeUidFromAllSessions(user.id);
+      } catch (e) {
+        logError('Admin user suspend: removing session access failed', e);
+      }
+    }
 
     await audit(req, auth, action === 'suspend' ? 'user.suspend' : 'user.reactivate', { type: 'User', id: user.id }, {
       before: { ...before, email: user.email, role: user.role },
-      after: { status: updated.status, suspendedAt: updated.suspendedAt, suspendReason: updated.suspendReason },
+      after: { status: updated.status, suspendedAt: updated.suspendedAt, suspendReason: updated.suspendReason, roomsRevoked },
     });
 
     return res.json({ user: updated });

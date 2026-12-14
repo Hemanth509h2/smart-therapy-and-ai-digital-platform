@@ -30,6 +30,9 @@ curl -H "x-api-key: $KEY" "https://YOUR-BACKEND-URL/api/automation/doctor/overvi
 
 ## Workflows (import each file: n8n > Workflows > Import from file)
 
+The same four workflows also run on Cloudflare Workflows, with no n8n server: see
+`../automation/README.md`. Run one or the other, not both, or every message goes out twice.
+
 | File | Trigger | What it does |
 |---|---|---|
 | `01-daily-doctor-schedule.json` | Every day 07:00 IST | Gets all doctors' schedules, WhatsApps each doctor who has sessions their day. |

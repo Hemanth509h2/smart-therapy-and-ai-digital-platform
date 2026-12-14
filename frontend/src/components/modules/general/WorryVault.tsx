@@ -14,7 +14,7 @@ import { logModuleEvent } from '@/lib/sessionEvents'
 const WV_ASSET = (file: string) =>
   `/assets/modules/${encodeURIComponent('Anxiety and depression')}/${encodeURIComponent('Asset Worry Vault')}/${encodeURIComponent(file)}`
 
-const WV_VAULT_ART = WV_ASSET('ChatGPT Image Aug 13, 2026, 09_36_42 PM.png')
+const WV_VAULT_ART = WV_ASSET('ChatGPT Image Aug 13, 2026, 09_36_42 PM.webp')
 const WV_PADLOCK_LOCKED = WV_ASSET('worry_vault_padlock_icon.svg')
 const WV_PADLOCK_UNLOCKED = WV_ASSET('worry_vault_UNLOCKED_padlock.svg')
 const WV_NOTE_CARD = WV_ASSET('worry_vault_worry_note_card.svg')
@@ -24,7 +24,7 @@ const WV_CLUNK = WV_ASSET('worry_vault_clunk.wav')
 /* The pastoral scene the mockup frames the module in — rolling hills, clouds
    and leafy foliage at the left/right edges. Painted as a cover background so
    the foliage always hugs the canvas edges however wide the stage gets. */
-const WV_SCENE = `/assets/modules/Background/${encodeURIComponent('worry vault.png')}`
+const WV_SCENE = `/assets/modules/Background/${encodeURIComponent('worry vault.webp')}`
 
 /* ---------------------------------------------------------------------------
    Palette — calm greens on white cards, dark ink on every pale surface.

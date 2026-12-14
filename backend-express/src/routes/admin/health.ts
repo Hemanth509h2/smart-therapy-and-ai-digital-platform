@@ -7,6 +7,7 @@ import { requireAdmin } from '@/lib/http/apiAuth';
 import { firebasePrivateKey } from '@/lib/core/firebaseKey';
 import { errorResponse } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
+import { transcriptEncryptionState } from '@/lib/sessions/transcript-crypto';
 
 export const router = Router();
 
@@ -29,9 +30,9 @@ router.get('/admin/health', handle(async (req, res) => {
     const auth = await requireAdmin(req, 'settings');
     if (!auth.ok) return send(res, auth.response);
 
-    const checks = await Promise.all([checkDb(), checkAppDb(), checkLiveKit(), ...(await checkAiService()), checkAutomation(), checkSmtp(), checkFirebase()]);
+    const checks = await Promise.all([checkDb(), checkAppDb(), checkLiveKit(), ...(await checkAiService()), checkAutomation(), checkSmtp(), checkFirebase(), checkTranscriptEncryption()]);
 
-    const jobs = await appDb.cronRun.findMany({ distinct: ['job'], select: { job: true } });
+    const jobs = await appDb.cronRun.groupBy({ by: ['job'] });
     const names = Array.from(new Set(['cleanup-transcripts', ...jobs.map((j) => j.job)]));
     const cron = await Promise.all(
       names.map(async (job) => ({
@@ -46,6 +47,18 @@ router.get('/admin/health', handle(async (req, res) => {
   }
 }));
 
+// Not a network check: says whether live transcripts and captions are
+// encrypted before they are stored in Firestore.
+async function checkTranscriptEncryption(): Promise<Check> {
+  const state = transcriptEncryptionState();
+  const base = { id: 'transcript-encryption', label: 'Transcript encryption', latencyMs: null };
+  if (state === 'on') return { ...base, status: 'ok', message: 'Transcripts and captions are encrypted before they are stored.' };
+  if (state === 'broken') {
+    return { ...base, status: 'down', message: 'Encryption is on but TRANSCRIPT_ENCRYPTION_KEY is missing or not a 32-byte base64 key, so transcripts are not being saved.' };
+  }
+  return { ...base, status: 'warn', message: 'Transcripts and captions are stored as plain text. Set TRANSCRIPT_ENCRYPTION_KEY (32 random bytes, base64) to encrypt them.' };
+}
+
 async function timed<T>(fn: () => Promise<T>) {
   const t0 = Date.now();
   const value = await fn();
@@ -55,11 +68,21 @@ async function timed<T>(fn: () => Promise<T>) {
 const isTimeout = (e: any) => e?.name === 'TimeoutError' || e?.name === 'AbortError' || /timed? ?out/i.test(e?.message || '');
 
 async function checkDb(): Promise<Check> {
-  return checkDatabase({ id: 'db', label: 'Database (HIPAA)' }, prisma, Prisma.dmmf.datamodel.models);
+  return checkDatabase({ id: 'db', label: 'Database (HIPAA)' }, prisma, schemaModels(() => Prisma.dmmf.datamodel.models));
 }
 
 async function checkAppDb(): Promise<Check> {
-  return checkDatabase({ id: 'app-db', label: 'Database (app)' }, appDb, AppPrisma.dmmf.datamodel.models);
+  return checkDatabase({ id: 'app-db', label: 'Database (app)' }, appDb, schemaModels(() => AppPrisma.dmmf.datamodel.models));
+}
+
+// Prisma's edge build (Cloudflare Workers) throws on any read of Prisma.dmmf,
+// so the schema comparison only runs where the full client is loaded (Node).
+function schemaModels(read: () => Models): Models | null {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
 }
 
 type RawClient = { $queryRaw<T>(query: TemplateStringsArray, ...values: unknown[]): Promise<T> };
@@ -67,7 +90,7 @@ type Models = ReadonlyArray<{ name: string; dbName: string | null; fields: Reado
 
 // Connects, then compares the live tables/columns with the Prisma schema, so a
 // migration that was never applied shows here instead of as a failing page.
-async function checkDatabase(base: { id: string; label: string }, db: RawClient, models: Models): Promise<Check> {
+async function checkDatabase(base: { id: string; label: string }, db: RawClient, models: Models | null): Promise<Check> {
   try {
     const { value: rows, ms } = await timed(() =>
       Promise.race([
@@ -75,6 +98,10 @@ async function checkDatabase(base: { id: string; label: string }, db: RawClient,
         new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 5000)),
       ])
     );
+    if (!models) {
+      const slow = ms > 1000;
+      return { ...base, status: slow ? 'warn' : 'ok', latencyMs: ms, message: `${slow ? 'Connected, but responding slowly' : 'Connected'}. The schema check isn't available on this host.` };
+    }
     const tables = new Set(rows.map((r) => r.t));
     const columns = new Set(rows.map((r) => `${r.t}.${r.c}`));
     const missing: string[] = [];

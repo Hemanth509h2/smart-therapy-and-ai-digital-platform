@@ -6,6 +6,7 @@ import { errorResponse, notYourProfile } from '@/lib/http/apiError';
 import { handle, queryParams, send } from '@/lib/http/reply';
 import { clientOfTherapist } from '@/lib/core/ownership';
 import { optDate, optStr, reqDate, reqStr } from '@/lib/http/validate';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
 
@@ -292,6 +293,7 @@ router.get('/progress/reports', handle(async (req, res) => {
 router.post('/progress/reports', handle(async (req, res) => {
   const auth = await requireTherapist(req);
   if (!auth.ok) return send(res, auth.response);
+  if (await rejectIfLimited(res, { name: 'progress-report', limit: 60, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
   const noPlan = await requireActivePlan({ therapistId: auth.therapist.id }, 'save progress reports');
   if (noPlan) return send(res, noPlan);
 

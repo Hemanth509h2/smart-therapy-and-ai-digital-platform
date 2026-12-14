@@ -1,8 +1,11 @@
 import { mailConfigured, sendMail, type MailKind } from '@/lib/core/mail';
+import { addressList, isEmailAddress, mailOverrides, mailValue, type AlertArea } from '@/lib/core/mailSettings';
 import { getSetting, SETTING_DEFAULTS } from '@/lib/core/settings';
 import { logError } from '@/lib/http/apiError';
 import { hit } from '@/lib/http/rateLimit';
+import { background } from '@/lib/core/runtime';
 import { renderEmail, type EmailContent } from './layout';
+import { queueMail } from './queue';
 
 /**
  * Sending service emails without ever breaking the action that caused them.
@@ -14,15 +17,11 @@ import { renderEmail, type EmailContent } from './layout';
  * Routes await the returned promise through deliver(), which caps the wait.
  * On Vercel a function can be frozen as soon as the response is sent, so an
  * email started after res.json() might never leave; waiting a few seconds
- * before responding is the reliable way without a waitUntil() helper.
+ * before responding is the reliable way there. On Cloudflare Workers, emails
+ * still sending after the wait are kept alive with background().
  */
 
-const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]{2,}$/;
-
-/** A plausible single email address (no display names, no lists). */
-export function isEmailAddress(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 254 && EMAIL_RE.test(value.trim());
-}
+export { isEmailAddress };
 
 async function supportEmail(): Promise<string> {
   try {
@@ -42,12 +41,18 @@ export async function sendServiceEmail(kind: MailKind, to: string, content: Emai
   await sendMail(kind, { to: to.trim(), subject: message.subject, html: message.html, text: message.text });
 }
 
-/** Sends one service email. Resolves (never rejects) once sent, skipped or failed. */
+/**
+ * Queues one service email (lib/email/queue.ts): it goes out within seconds,
+ * most urgent kinds first, and is retried if SMTP fails. Resolves (never
+ * rejects) once this request's send attempt is done, skipped or failed.
+ * For emails whose sender must know the outcome, use sendServiceEmail().
+ */
 export async function notify(kind: MailKind, to: string | null | undefined, content: EmailContent): Promise<void> {
   try {
     if (!mailConfigured()) return;
     if (!isEmailAddress(to)) return;
-    await sendServiceEmail(kind, to, content);
+    const message = renderEmail(content, await supportEmail());
+    await queueMail(kind, { to, subject: message.subject, html: message.html, text: message.text, tag: content.tag });
   } catch (e) {
     logError(`email ${content.tag} not sent`, e);
   }
@@ -61,8 +66,10 @@ export async function deliver(promises: Promise<void> | Array<Promise<void> | nu
   const list = (Array.isArray(promises) ? promises : [promises]).filter(Boolean) as Promise<void>[];
   if (!list.length) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const all = Promise.allSettled(list);
+  background(all);
   await Promise.race([
-    Promise.allSettled(list),
+    all,
     new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
   ]);
   if (timer) clearTimeout(timer);
@@ -70,20 +77,22 @@ export async function deliver(promises: Promise<void> | Array<Promise<void> | nu
 
 // ── Admin alerts ──────────────────────────────────────────────────────────────
 
-export type AlertArea = 'billing' | 'support' | 'safety' | 'system';
+export type { AlertArea };
 
-function addressList(value: string | undefined): string[] {
-  return (value ?? '').split(',').map((s) => s.trim()).filter(isEmailAddress);
-}
-
-/** Who gets alerts for an area: ADMIN_ALERT_EMAILS_<AREA> → ADMIN_ALERT_EMAILS → support email setting. */
+/**
+ * General recipients receive every alert. The area's list adds recipients
+ * for that alert category. When the general list is empty, use the support
+ * email as the default. Each list is saved on Admin > Mail, else its runtime
+ * variable (ADMIN_ALERT_EMAILS_<AREA>, ADMIN_ALERT_EMAILS).
+ */
 export async function alertRecipients(area: AlertArea): Promise<string[]> {
-  const specific = addressList(process.env[`ADMIN_ALERT_EMAILS_${area.toUpperCase()}`]);
-  if (specific.length) return specific;
-  const general = addressList(process.env.ADMIN_ALERT_EMAILS);
-  if (general.length) return general;
-  const fallback = await supportEmail();
-  return isEmailAddress(fallback) ? [fallback.trim()] : [];
+  const o = await mailOverrides();
+  const specific = addressList(mailValue(o, `alerts.emails.${area}`));
+  const general = addressList(mailValue(o, 'alerts.emails'));
+  const defaults = general.length ? general : [await supportEmail()].filter(isEmailAddress).map((email) => email.trim());
+  const recipients = new Map<string, string>();
+  for (const email of [...defaults, ...specific]) recipients.set(email.toLowerCase(), email);
+  return [...recipients.values()];
 }
 
 const ALERT_THROTTLE = { name: 'admin-alert', limit: 1, windowMs: 10 * 60 * 1000 };

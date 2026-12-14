@@ -77,7 +77,7 @@ const BG = (f: string) => `/assets/modules/Background/${encodeURIComponent(f)}`
 
 /* Pastel lavender-to-blue sky, already carrying the mockup's clouds, drifting
    bubbles and gold stars. */
-const SCENE = BG('bubble splash.png')
+const SCENE = BG('bubble splash.webp')
 
 /* The delivered pop sound (bubble_pop.mp3, shipped inside the assets zip and
    previously unused). Lazily created so nothing touches window during SSR. */
@@ -734,6 +734,7 @@ export default function BubbleSplash({ sessionId, role, isLocked }: BubbleSplash
         module: 'bubble-splash',
         type: 'practice_summary',
         detail: `Reading Bubbles practice (${wordSet}): ${score} bubble${score === 1 ? '' : 's'} popped correctly`,
+        metrics: { score },
       })
     }
 

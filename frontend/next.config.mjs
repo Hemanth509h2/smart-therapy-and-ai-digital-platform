@@ -1,3 +1,16 @@
+// Strip one pair of matching quotes from NEXT_PUBLIC_* (and BACKEND_URL)
+// before Next bakes them into the build. A .env file drops these quotes, but
+// hosting dashboards (Cloudflare build variables, Vercel env) keep them, so a
+// value pasted as "wss://..." would be baked in with the quotes and break
+// (invalid LiveKit URL, wrong API URL, CSP origins left out).
+for (const [key, value] of Object.entries(process.env)) {
+  if (!(key.startsWith('NEXT_PUBLIC_') || key === 'BACKEND_URL') || typeof value !== 'string') continue;
+  const v = value.trim();
+  if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v[v.length - 1] === v[0]) {
+    process.env[key] = v.slice(1, -1);
+  }
+}
+
 // When BACKEND_URL is set (and NEXT_PUBLIC_API_URL is left empty), /api/* is
 // proxied to the backend so the browser only ever talks to its own origin.
 // Needed on Catalyst, whose gateway rejects CORS preflight (OPTIONS) requests
@@ -43,6 +56,11 @@ function socketTwin(origin) {
 const apiOrigin = originOf(process.env.NEXT_PUBLIC_API_URL);
 const sttOrigin = originOf(process.env.NEXT_PUBLIC_STT_RELAY_URL);
 const livekitOrigin = originOf(process.env.NEXT_PUBLIC_LIVEKIT_URL);
+// On-device ZONOS3 voice (lib/voice/zonos3.ts): its engine worker fetches the
+// model weights itself. Self-hosted weights come from this origin; otherwise
+// Hugging Face, which redirects the large shards to its CDN (*.cdn.hf.co,
+// region-dependent) and older files to *.huggingface.co.
+const zonos3ModelsOrigin = originOf(process.env.NEXT_PUBLIC_ZONOS3_MODELS_URL);
 const firebaseAuthDomain = process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
   ? `https://${process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN}`
   : null;
@@ -83,6 +101,11 @@ const csp = {
     'https://esm.sh',
     'https://cdn.jsdelivr.net',
     'https://va.vercel-scripts.com',
+    // ZONOS3 model weights (see zonos3ModelsOrigin above)
+    zonos3ModelsOrigin,
+    'https://huggingface.co',
+    'https://*.huggingface.co',
+    'https://*.hf.co',
     ...(isDev ? ['ws://localhost:*', 'ws://127.0.0.1:*'] : []), // dev reload
   ],
   'frame-src': [firebaseAuthDomain, 'https://*.firebaseapp.com', 'https://*.cashfree.com'],
@@ -118,8 +141,29 @@ const securityHeaders = [
     key: 'Permissions-Policy',
     value:
       'camera=(self), microphone=(self), display-capture=(self), fullscreen=(self), ' +
-      'payment=(self "https://*.cashfree.com"), geolocation=(), usb=(), serial=(), bluetooth=(), browsing-topics=()',
+      'payment=(self "https://*.cashfree.com"), geolocation=(), usb=(), serial=()',
   },
+];
+
+// Browser caching for files served from public/ (Next already sends
+// "immutable" for its own content-hashed /_next/static files, fonts included).
+// Files in public/ keep a fixed, human-chosen name ("worry vault.webp",
+// "face_landmarker.task") that can be overwritten with new content, so none
+// of them is marked immutable: they get a long max-age plus
+// stale-while-revalidate, and an updated file reaches returning visitors
+// after at most that long. The MediaPipe runtime gets a shorter max-age
+// because its wasm and JS glue must match the @mediapipe/tasks-vision version
+// bundled with the app. public/_headers sets the same values on Cloudflare,
+// where static files are served before the worker runs.
+const DAY = 60 * 60 * 24;
+const longCache = `public, max-age=${7 * DAY}, stale-while-revalidate=${30 * DAY}`;
+const mediapipeCache = `public, max-age=${DAY}, stale-while-revalidate=${7 * DAY}`;
+const cacheHeaders = [
+  { source: '/assets/:path*', headers: [{ key: 'Cache-Control', value: longCache }] },
+  { source: '/assests/:path*', headers: [{ key: 'Cache-Control', value: longCache }] },
+  { source: '/mediapipe/:path*', headers: [{ key: 'Cache-Control', value: mediapipeCache }] },
+  // The vendored ZONOS3 engine keeps fixed names across rebuilds, like MediaPipe.
+  { source: '/zonos3/:path*', headers: [{ key: 'Cache-Control', value: mediapipeCache }] },
 ];
 
 /** @type {import('next').NextConfig} */
@@ -134,7 +178,7 @@ const nextConfig = {
   // Next 16's `next dev` otherwise writes an AGENTS.md into the project.
   agentRules: false,
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }];
+    return [{ source: '/:path*', headers: securityHeaders }, ...cacheHeaders];
   },
   async rewrites() {
     return backendUrl ? [{ source: '/api/:path*', destination: `${backendUrl}/api/:path*` }] : [];

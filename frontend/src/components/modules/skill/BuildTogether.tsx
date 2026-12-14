@@ -1040,6 +1040,7 @@ export default function BuildTogether({ sessionId, role, isLocked }: BuildTogeth
         module: 'build-together',
         type: 'build_completed',
         detail: `${scenario.id} (${level}) "${scenario.title_en}" built correctly after ${attempts} failed check(s).`,
+        metrics: { errors: attempts },
       })
     } else {
       write({ 'moduleState.btAttempts': increment(1) })

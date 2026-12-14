@@ -1,16 +1,12 @@
 'use client'
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react'
-import { useTracks, VideoTrack } from '@livekit/components-react';
-import type { TrackReference } from '@livekit/components-react'
-import { Track } from 'livekit-client'
 import {
   Hand, MousePointer2, Type, Square, StickyNote, Maximize2,
   Pen, Highlighter, Shapes, Eraser, Undo2, Redo2, MoreHorizontal,
   Plus, Minus, Users, X, Lock, PhoneOff,
 } from 'lucide-react'
 import { RC } from './roomTheme'
-import { useVideoTrackDimensions } from '@/hooks/useVideoTrackDimensions'
 
 // Whiteboard mode — the LAYOUT SHELL.
 //
@@ -26,67 +22,6 @@ import { useVideoTrackDimensions } from '@/hooks/useVideoTrackDimensions'
 // via useTracks() on the surrounding room context. No connection or track logic
 // is touched here; only the size and position of the video elements.
 
-function VideoTile({
-  trackRef,
-  name,
-  width = 120,
-  height = 82,
-}: {
-  trackRef: TrackReference | undefined
-  name: string
-  width?: number
-  height?: number
-}) {
-  // Auto-detect video track's actual aspect ratio
-  const dimensions = useVideoTrackDimensions(trackRef)
-  const actualAspectRatio = dimensions?.aspectRatio ?? (width / height)
-
-  return (
-    <div style={{ flexShrink: 0 }}>
-      <div
-        style={{
-          width,
-          height: width / actualAspectRatio,
-          borderRadius: 12,
-          overflow: 'hidden',
-          background: '#1a2a25',
-          border: `2px solid ${RC.green}`,
-          boxShadow: '0 6px 18px rgba(20,40,30,0.18)',
-        }}
-      >
-        {trackRef ? (
-          <VideoTrack
-            trackRef={trackRef}
-            style={{
-              width: '100%',
-              height: '100%',
-              objectFit: 'contain',
-              aspectRatio: actualAspectRatio,
-            }}
-          />
-        ) : (
-          <div
-            style={{
-              width: '100%',
-              height: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'rgba(255,255,255,0.75)',
-              fontSize: Math.round((width / actualAspectRatio) * 0.27),
-              fontWeight: 600,
-            }}
-          >
-            {name?.charAt(0)?.toUpperCase() || '?'}
-          </div>
-        )}
-      </div>
-      <div style={{ marginTop: 3, textAlign: 'center', fontSize: 9, fontWeight: 600, color: RC.inkMuted }}>
-        {name}
-      </div>
-    </div>
-  )
-}
 
 interface WhiteboardStageProps {
   selfName: string
@@ -117,8 +52,6 @@ interface WhiteboardStageProps {
 }
 
 export default function WhiteboardStage({
-  selfName,
-  otherName,
   onClose,
   onEndCall,
   children,
@@ -163,11 +96,6 @@ export default function WhiteboardStage({
 
   // Use useTracks for both local and remote — local tracks work because
   // onlySubscribed:false includes them, and the SDK provides proper TrackReferences.
-  const tracks = useTracks([{ source: Track.Source.Camera, withPlaceholder: false }], { onlySubscribed: false })
-  const selfTrack = tracks.find((t) => t.participant.isLocal) as TrackReference | undefined
-  const otherTrack = tracks.find(
-    (t) => !t.participant.isLocal && t.publication?.isSubscribed
-  ) as TrackReference | undefined
 
   const noop = () => {}
 

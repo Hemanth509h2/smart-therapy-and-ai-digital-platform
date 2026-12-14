@@ -43,5 +43,7 @@ export function queryParams(req: Request): URLSearchParams {
 /** Request path without the query string: query strings can carry
  *  credentials and must not land in server logs. */
 export function logPath(req: Request): string {
-  return req.originalUrl.split('?')[0];
+  // Invite links carry their secret in the path (/invites/<token>,
+  // /admin-invites/<token>): keep it out of the logs too.
+  return req.originalUrl.split('?')[0].replace(/(\/(?:admin-)?invites\/)[^/]+/, '$1:token');
 }

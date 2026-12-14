@@ -43,6 +43,9 @@ class WebSocketWorker(Worker):
             self.loop.close()
 
     async def serve(self):
+        # Start the RNNoise worker processes here, in this forked worker: started
+        # in the gunicorn master, they would be shared across forks.
+        server.stt.denoise.warm_up()
         async with contextlib.AsyncExitStack() as stack:
             for s in self.sockets:
                 await stack.enter_async_context(server.make_server(sock=s.sock))

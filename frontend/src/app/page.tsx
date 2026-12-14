@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useNow, usePracticeData, useTherapistGuard } from '@/hooks/usePracticeData';
+import { usePlanGate } from '@/hooks/useActivePlan';
 import { StaadShell } from '@/components/staad/Shell';
 import { TopBar } from '@/components/staad/TopBar';
 import { SessionCard } from '@/components/staad/SessionCard';
@@ -76,6 +77,9 @@ export default function DashboardPage() {
   const actions = useSessionActions(refresh);
 
   const [addOpen, setAddOpen] = useState(false);
+  // No plan: "Add Client" opens the Choose a plan pop-up instead of the form.
+  const planGate = usePlanGate();
+  const openAddClient = () => planGate('add a client', () => setAddOpen(true));
   const [book, setBook] = useState<{ open: boolean; clientId?: string }>({ open: false });
   const [start, setStart] = useState<{ open: boolean; clientId?: string }>({ open: false });
   // Set by the session room after the therapist ends a call (/?feedback=<id>).
@@ -186,13 +190,13 @@ export default function DashboardPage() {
           </div>
         </div>
         <div className="hero__acts">
-          <Btn icon={<IconUserPlus />} onClick={() => setAddOpen(true)}>
+          <Btn icon={<IconUserPlus />} onClick={openAddClient}>
             Add Client
           </Btn>
-          <Btn icon={<IconCalendarPlus />} onClick={() => openBook()}>
-            Book Appointment
+          <Btn icon={<IconCalendarPlus />} href="/schedule">
+            Schedule Session
           </Btn>
-          <Btn icon={<IconPlus />} variant="primary" onClick={() => setStart({ open: true })}>
+          <Btn icon={<IconPlus />} variant="primary" onClick={() => planGate('start a session', () => setStart({ open: true }))}>
             New Session
           </Btn>
         </div>
@@ -294,10 +298,10 @@ export default function DashboardPage() {
                       ? 'Nothing else is scheduled for today. New appointments for today will appear here.'
                       : 'When you book an appointment for today it will appear here.'
                   }
-                  notch={<NotchLink href="/schedule" label="Book appointment" />}
+                  notch={<NotchLink href="/schedule" label="Schedule session" />}
                   action={
-                    <Btn icon={<IconCalendarPlus />} variant="primary" onClick={() => openBook()}>
-                      Book Appointment
+                    <Btn icon={<IconCalendarPlus />} variant="primary" href="/schedule">
+                      Schedule Session
                     </Btn>
                   }
                 />
@@ -320,10 +324,10 @@ export default function DashboardPage() {
                   mark={<IconCalendarPlus />}
                   title="Nothing booked yet"
                   body="Book your next appointment and it will show up here."
-                  notch={<NotchLink href="/schedule" label="Book appointment" />}
+                  notch={<NotchLink href="/schedule" label="Schedule session" />}
                   action={
-                    <Btn icon={<IconCalendarPlus />} variant="primary" onClick={() => openBook()}>
-                      Book Appointment
+                    <Btn icon={<IconCalendarPlus />} variant="primary" href="/schedule">
+                      Schedule Session
                     </Btn>
                   }
                 />
@@ -390,7 +394,7 @@ export default function DashboardPage() {
                     items={[
                       { label: 'View client', onClick: () => actions.viewClient(c.id) },
                       { label: 'Book a session', onClick: () => openBook(c.id) },
-                      { label: 'Start a session', onClick: () => setStart({ open: true, clientId: c.id }) },
+                      { label: 'Start a session', onClick: () => planGate('start a session', () => setStart({ open: true, clientId: c.id })) },
                     ]}
                   />
                 }
@@ -424,7 +428,14 @@ export default function DashboardPage() {
         }}
       />
       {actions.dialogs}
-      <SessionFeedbackDialog sessionId={feedbackFor} onClose={() => setFeedbackFor(null)} />
+      <SessionFeedbackDialog
+        sessionId={feedbackFor}
+        onClose={() => setFeedbackFor(null)}
+        onBookNext={() => {
+          const s = sessions.find((x) => x.id === feedbackFor);
+          openBook((s && sessionClientId(s)) || undefined);
+        }}
+      />
     </StaadShell>
   );
 }

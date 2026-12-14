@@ -6,15 +6,6 @@ export interface TranscriptChunk {
   isFinal: boolean
 }
 
-interface SessionTranscript {
-  sessionId: string
-  therapistId: string
-  clientId: string
-  chunks: TranscriptChunk[]
-  startedAt: number
-  lastUpdatedAt: number
-  consentGiven: boolean
-}
 
 export interface AIInsight {
   emotions: string[]

@@ -7,6 +7,8 @@ import { getLobbyEntry } from '@/lib/sessions/lobby';
 import { checkAIConsent } from '@/lib/sessions/transcript-store';
 import { isTranslationLanguage } from '@/lib/sessions/translationLanguages';
 import { handle, queryParams, send } from '@/lib/http/reply';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { currentPlanLimits } from '@/lib/billing/planLimits'
 
 export const router = Router();
 
@@ -15,6 +17,7 @@ export const router = Router();
 router.get('/livekit-token', handle(async (req, res) => {
   const auth = await requireAuth(req)
   if (!auth.ok) return send(res, auth.response)
+  if (await rejectIfLimited(res, { name: 'livekit-token', limit: 60, windowMs: 10 * 60 * 1000 }, auth.uid, 'Too many attempts to join a call. Wait a minute and try again.')) return
 
   const searchParams = queryParams(req)
   const roomName = searchParams.get('room')
@@ -44,10 +47,18 @@ router.get('/livekit-token', handle(async (req, res) => {
   // guest the therapist admitted from the waiting room, and is 'client'.
   // Everyone else gets no token at all.
   const [session, therapistId] = await Promise.all([
-    prisma.session.findUnique({ where: { id: roomName }, select: { therapistId: true } }),
+    prisma.session.findUnique({ where: { id: roomName }, select: { therapistId: true, status: true } }),
     therapistIdForUser(auth.uid),
   ])
   if (!session) return res.status(404).json({ error: 'This session no longer exists. It may have been deleted.' })
+  // A finished session's room is closed for everyone, the therapist included:
+  // no new call tokens once it is COMPLETED or CANCELLED.
+  if (session.status === 'COMPLETED' || session.status === 'CANCELLED') {
+    return res.status(410).json({
+      error: session.status === 'CANCELLED' ? 'This session was cancelled.' : 'This session has ended.',
+      ended: true,
+    })
+  }
 
   let claimedRole: 'therapist' | 'client'
   if (session.therapistId === therapistId) {
@@ -115,5 +126,9 @@ router.get('/livekit-token', handle(async (req, res) => {
     roomAdmin: claimedRole === 'therapist',
   })
 
-  return res.json({ token: await at.toJwt() })
+  // Plan features both sides of the call need: voice (text-to-speech) in
+  // modules and translation is on the therapist's plan. Without a plan it
+  // stays on (the session couldn't have been opened by then anyway).
+  const [token, limits] = await Promise.all([at.toJwt(), currentPlanLimits(session.therapistId).catch(() => null)])
+  return res.json({ token, features: { tts: limits?.ttsIncluded ?? true } })
 }));

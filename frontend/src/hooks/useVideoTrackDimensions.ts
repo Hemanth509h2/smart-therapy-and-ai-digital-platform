@@ -71,10 +71,6 @@ export function useVideoTrackDimensions(
     }
 
     // Strategy 3: Attach to video element to read videoWidth/videoHeight
-    const attachToVideoElement = () => {
-      // The VideoTrack component creates a video element internally.
-      // We can't easily access it from here, but we can listen for track events.
-    }
 
     // Strategy 4: Listen for resolution changes on the MediaStreamTrack
     const mediaStreamTrack = videoTrack.mediaStreamTrack

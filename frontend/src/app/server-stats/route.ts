@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { readFile, statfs } from 'node:fs/promises';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { serverEnv } from '@/lib/serverEnv';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,14 +16,14 @@ export const dynamic = 'force-dynamic';
 // The statuses tell the backend what to ask the admin to fix: 503 = secret
 // not set here, 403 = token rejected (the two secrets differ).
 export async function GET(request: Request) {
-  const secret = process.env.SERVER_STATS_SECRET;
+  const secret = serverEnv('SERVER_STATS_SECRET');
   if (!secret) return new Response('SERVER_STATS_SECRET is not set', { status: 503 });
   const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '';
   if (!validToken(token, secret)) return new Response('Forbidden', { status: 403 });
 
   // On Vercel each request runs in a short-lived function whose disk is
   // read-only (it always reads as full), so no disk is reported there.
-  const vercel = process.env.VERCEL === '1';
+  const vercel = serverEnv('VERCEL') === '1';
   const disk = vercel ? null : await statfs('/').catch(() => null);
   return Response.json(
     {

@@ -11,7 +11,6 @@ export default function TreasureHuntPage() {
   const [selectedRole, setSelectedRole] = useState<'client' | 'therapist'>(
     role === 'THERAPIST' ? 'therapist' : 'client'
   );
-  const [soundOn, setSoundOn] = useState(true);
 
   const clientName = profile
     ? `${profile.firstName || ''} ${profile.lastName || ''}`.trim() || 'Harini B'

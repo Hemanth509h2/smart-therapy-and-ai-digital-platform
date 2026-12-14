@@ -12,7 +12,6 @@
 import { useEffect, useState } from 'react'
 import { apiFetch } from '@/lib/api'
 import WaitingLobby from './WaitingLobby'
-import { DeviceConsentScreen, useDeviceChoice } from './DeviceConsent'
 
 type GateStatus = 'checking' | 'waiting' | 'admitted' | 'denied' | 'removed' | 'invalid'
 
@@ -36,9 +35,6 @@ export default function GuestAdmissionGate({
 }) {
   const [status, setStatus] = useState<GateStatus>('checking')
   const [therapistName, setTherapistName] = useState<string | undefined>()
-  // The guest chooses camera/microphone before the waiting room (which has a
-  // camera preview) and before the call. See DeviceConsent.tsx.
-  const { choice } = useDeviceChoice()
 
   useEffect(() => {
     let stopped = false
@@ -53,7 +49,20 @@ export default function GuestAdmissionGate({
       lastKnockAt = Date.now()
       clearTimeout(timer)
       try {
-        const res = await apiFetch(`/api/sessions/${sessionId}/lobby`, { method: 'POST' })
+        const url = `/api/sessions/${sessionId}/lobby`
+        let res: Response
+        try {
+          res = await apiFetch(url, { method: 'POST' })
+        } catch (error) {
+          // Cloudflare can terminate a Worker before returning a response
+          // (including on a CPU limit), which the browser sees as a network
+          // error. This lobby knock is safe to repeat: it only reads state and
+          // refreshes lastSeen. Retry once in a fresh invocation.
+          if (stopped || (error as Error)?.name === 'AbortError') throw error
+          await new Promise((resolve) => setTimeout(resolve, 500))
+          if (stopped) return
+          res = await apiFetch(url, { method: 'POST' })
+        }
         const data = await res.json().catch(() => ({}))
         if (stopped) return
         if (res.status === 403 || res.status === 404) {
@@ -128,8 +137,6 @@ export default function GuestAdmissionGate({
       </main>
     )
   }
-
-  if (!choice) return <DeviceConsentScreen peerName={therapistName} />
 
   const who = therapistName || 'your therapist'
   return (

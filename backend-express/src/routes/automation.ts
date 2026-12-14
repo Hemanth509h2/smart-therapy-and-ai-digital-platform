@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { prisma, appDb } from '@/lib/core/db';
 import { errorResponse } from '@/lib/http/apiError';
-import { ageFrom, doctorClientsWhere, getDoctorSessions } from '@/lib/automation/sessions';
+import { ageFrom, doctorClientsWhere, getDoctorSessions, getSessionsByDoctor } from '@/lib/automation/sessions';
 import { dateTimeLabel, addDays, istDateString, daysBetween, isValidDateString } from '@/lib/automation/time';
 import { requireDoctorByPhone, doctorSummary } from '@/lib/automation/doctor';
 import type { SessionStatus } from '@prisma/client';
@@ -11,8 +11,13 @@ import { therapistsById } from '@/lib/core/links';
 import { appUrl } from '@/lib/core/app-url';
 import { getOrCreateGuestInvite } from '@/lib/sessions/guest-invite';
 import { handle, queryParams, send } from '@/lib/http/reply';
+import { limitByIp } from '@/lib/http/rateLimit';
 
 export const router = Router();
+
+// n8n is the only caller. The cap stops anyone guessing the API key or, with
+// it, looking up doctors by phone number in bulk.
+router.use('/automation', limitByIp({ name: 'automation', limit: 300, windowMs: 10 * 60 * 1000 }));
 
 // ---- /api/automation/doctor/client ---------------------------------------------
 
@@ -229,9 +234,11 @@ router.get('/automation/doctors/schedule', handle(async (req, res) => {
       },
     })
 
+    // One query for every doctor's sessions (was one per doctor).
+    const byDoctor = await getSessionsByDoctor(doctors.map((d) => d.id), date, date, ['SCHEDULED', 'ACTIVE'])
     const result = []
     for (const d of doctors) {
-      const sessions = await getDoctorSessions(d.id, date, date, ['SCHEDULED', 'ACTIVE'])
+      const sessions = byDoctor.get(d.id) ?? []
       const summary = doctorSummary(d)
       result.push({
         doctor: summary,

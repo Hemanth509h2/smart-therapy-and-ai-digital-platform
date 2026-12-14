@@ -188,7 +188,7 @@ async function monthly(month: string | null, billing: boolean) {
       where: { scheduledAt: inMonth, startedAt: { not: null }, endedAt: { not: null } },
       select: { startedAt: true, endedAt: true },
     }),
-    prisma.session.findMany({ where: { scheduledAt: inMonth, status: { not: 'CANCELLED' } }, distinct: ['therapistId'], select: { therapistId: true } }),
+    prisma.session.groupBy({ by: ['therapistId'], where: { scheduledAt: inMonth, status: { not: 'CANCELLED' } } }),
     appDb.usageEvent.groupBy({ by: ['type'], where: { createdAt: inMonth }, _sum: { count: true } }),
     appDb.usageEvent.groupBy({
       by: ['label'],

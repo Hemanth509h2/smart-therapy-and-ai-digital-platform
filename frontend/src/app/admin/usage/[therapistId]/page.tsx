@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Blocks, Brain, Database, FileText, IndianRupee, Mic, TrendingUp, User, Users, Video } from 'lucide-react';

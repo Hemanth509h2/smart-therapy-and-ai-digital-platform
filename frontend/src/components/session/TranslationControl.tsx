@@ -10,7 +10,7 @@
 // Changes apply live: the backend updates the participants' attributes in the
 // room (see TranslationSync), so the call is not reconnected.
 
-import { Languages, AlertTriangle } from 'lucide-react'
+import { Languages, AlertTriangle, Volume2 } from 'lucide-react'
 import { GLASS } from '@/components/session/roomTheme'
 import { OnOffButton } from '@/components/ui/on-off-button'
 import {
@@ -62,6 +62,14 @@ export default function TranslationControl({
     </label>
   )
 
+  const speakRow = (label: string, on: boolean, set: (v: boolean) => void) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <Volume2 size={13} color={GLASS.inkMuted} />
+      <span style={{ flex: 1, fontSize: 11.5, fontWeight: 500, color: GLASS.ink }}>{label}</span>
+      <OnOffButton on={on} onChange={set} label={label} />
+    </div>
+  )
+
   return (
     <div
       style={{
@@ -92,6 +100,18 @@ export default function TranslationControl({
       <p style={{ margin: 0, fontSize: 10.5, lineHeight: 1.5, color: GLASS.inkFaint }}>
         Each of you reads captions in your own language.
       </p>
+
+      {/* Spoken translation. Each line is read on the listener's own device, in
+          their language; their mic is silenced while it plays. */}
+      {speakRow('Speak your words to the client', settings.speakToClient, (v) => onChange({ speakToClient: v }))}
+      {speakRow("Speak the client's words to you", settings.speakToTherapist, (v) => onChange({ speakToTherapist: v }))}
+      {(settings.speakToClient || settings.speakToTherapist) && (
+        <p style={{ margin: 0, fontSize: 10.5, lineHeight: 1.5, color: GLASS.inkFaint }}>
+          Read aloud on the listener&apos;s device, in their language (the HD voice where that device has it
+          on, otherwise a browser voice for that language). Their mic is muted while a line plays.
+          {settings.enabled ? '' : ' Needs live translated captions on.'}
+        </p>
+      )}
 
       {unsupportedSpeakers.length > 0 && (
         <div

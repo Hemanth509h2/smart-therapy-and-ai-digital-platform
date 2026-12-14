@@ -47,7 +47,8 @@ router.get('/admin-invites/:token', adminInviteLimit, handle(async (req, res) =>
 // POST /api/admin-invites/[token] — accept. Body: { firstName?, lastName? }
 // The signed-in account's email must match the invite. An unverified email
 // is accepted: holding a link that was sent to that address is the proof of
-// ownership (the app has no email-verification step for password signups).
+// ownership (password sign-ups confirm their email with a code only before
+// creating a therapist profile; see routes/signup-code.ts).
 router.post('/admin-invites/:token', adminInviteLimit, handle(async (req, res) => {
   try {
     const auth = await requireAuth(req);

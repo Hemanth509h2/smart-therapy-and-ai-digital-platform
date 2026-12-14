@@ -1,15 +1,18 @@
 import { Router } from 'express';
+import { clientOfTherapist } from '@/lib/core/ownership';
 import { randomUUID } from 'crypto';
 import { prisma, appDb } from '@/lib/core/db';
 import { requireAuth } from '@/lib/http/apiAuth';
 import { requireActivePlan } from '@/lib/billing/subscriptions';
+import { requirePlanQuota } from '@/lib/billing/planLimits';
 import { requireTherapist } from '@/lib/http/progressAuth';
 import { normalizePhoneNumber } from '@/lib/core/phone';
 import { errorResponse, notYourProfile } from '@/lib/http/apiError';
 import { handle, queryParams, reply, send } from '@/lib/http/reply';
-import { adminDb } from '@/lib/core/firebaseAdmin';
+import { deleteSessionData, recordFirestoreLeftovers } from '@/lib/core/deleteAccount';
 import { audit } from '@/lib/admin/audit';
 import type { Prisma } from '@prisma/client';
+import { rejectIfLimited } from '@/lib/http/rateLimit';
 
 export const router = Router();
 
@@ -34,6 +37,7 @@ router.post('/clients', handle(async (req, res) => {
   try {
     const auth = await requireAuth(req);
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'client-create', limit: 100, windowMs: 60 * 60 * 1000 }, auth.uid, "You've added a lot of clients in the last hour. Wait a while and try again.")) return;
 
     const { therapistId, firstName, lastName, diagnosis, phoneNumber, dateOfBirth, email, gender, consentConfirmed, guardianName } = req.body;
     if (!therapistId || !firstName) {
@@ -46,7 +50,7 @@ router.post('/clients', handle(async (req, res) => {
 
     const contactEmail = typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : null;
     if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
-      return res.status(400).json({ error: 'Enter a valid email address, like name@example.com.' });
+      return res.status(400).json({ error: 'Enter a valid email address.' });
     }
     const dob = dateOfBirth ? new Date(dateOfBirth) : null;
     if (!dob) {
@@ -77,6 +81,9 @@ router.post('/clients', handle(async (req, res) => {
     }
     const noPlan = await requireActivePlan({ therapistId }, 'add a client');
     if (noPlan) return send(res, noPlan);
+    // Hard limit: no new client past the plan's allowance (lib/billing/planLimits.ts).
+    const overQuota = await requirePlanQuota(therapistId, 'clients');
+    if (overQuota) return send(res, overQuota);
 
     const client = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
@@ -137,10 +144,12 @@ router.get('/clients', handle(async (req, res) => {
       select: { id: true, clientId: true, scheduledAt: true, status: true },
     });
 
-    // Clients of this therapist: directly added ones PLUS any linked via sessions.
+    // Clients of this therapist: directly added ones PLUS unassigned ones
+    // linked via sessions. A client an admin assigned to another therapist is
+    // not listed here any more (same rule as clientOfTherapist).
     const sessionClientIds = [...new Set(sessions.map((s) => s.clientId))];
     const clients = await prisma.profileClient.findMany({
-      where: { OR: [{ therapistId }, { id: { in: sessionClientIds } }] },
+      where: { OR: [{ therapistId }, { therapistId: null, id: { in: sessionClientIds } }] },
       include: { user: { select: { email: true } } },
     });
 
@@ -185,12 +194,11 @@ const isPlaceholder = (userId: string) => userId.startsWith('client:') || userId
  *  in one of their sessions) and the therapist may change it. Otherwise the
  *  error response to send. */
 async function editableClient(clientId: string, therapistId: string, action: string) {
-  const client = await prisma.profileClient.findUnique({ where: { id: clientId } });
-  const onCaseload =
-    client &&
-    (client.therapistId === therapistId ||
-      (await prisma.session.count({ where: { clientId, therapistId } })) > 0);
-  if (!client || !onCaseload) return { error: notYourProfile('this client') };
+  // Same rule as everywhere else (lib/core/ownership.ts): a client assigned to
+  // a therapist belongs to that therapist only. A past session no longer gives
+  // edit or delete rights once an admin has moved the client to someone else.
+  const client = await clientOfTherapist(therapistId, clientId);
+  if (!client) return { error: notYourProfile('this client') };
   if (!isPlaceholder(client.userId)) {
     return {
       error: reply(
@@ -238,7 +246,7 @@ router.patch('/clients/:clientId', handle(async (req, res) => {
     if ('email' in body) {
       const contactEmail = typeof body.email === 'string' && body.email.trim() ? body.email.trim().toLowerCase() : null;
       if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
-        return res.status(400).json({ error: 'Enter a valid email address, like name@example.com.' });
+        return res.status(400).json({ error: 'Enter a valid email address.' });
       }
       data.parentEmail = contactEmail;
     }
@@ -317,22 +325,8 @@ router.delete('/clients/:clientId', handle(async (req, res) => {
     const sessionIds = sessions.map((s) => s.id);
 
     // 1. Firestore: transcripts, session diary, live-room state, saved quests.
-    const db = adminDb();
-    const warnings: string[] = [];
-    for (const id of sessionIds) {
-      try {
-        await db.recursiveDelete(db.collection('sessions').doc(id));
-        await db.recursiveDelete(db.collection('liveSessions').doc(id));
-      } catch (e: any) {
-        warnings.push(`session ${id}: ${e?.message || e}`);
-      }
-    }
-    try {
-      await db.recursiveDelete(db.collection('patients').doc(client.userId));
-    } catch (e: any) {
-      warnings.push(`patients/${client.userId}: ${e?.message || e}`);
-    }
-    if (warnings.length) console.warn('[clients] delete left Firestore data behind:', warnings);
+    // Leftovers are recorded after the database rows go (below) and retried daily.
+    const leftovers = await deleteSessionData(sessionIds, [`patients/${client.userId}`]);
 
     // 2. HIPAA database, all or nothing.
     await prisma.$transaction(async (tx) => {
@@ -346,6 +340,7 @@ router.delete('/clients/:clientId', handle(async (req, res) => {
       await tx.user.delete({ where: { id: client.userId } });
     }, { timeout: 60_000 });
 
+    await recordFirestoreLeftovers(leftovers);
     await audit(req, { uid: auth.uid }, 'client.delete', { type: 'ProfileClient', id: client.id }, {
       after: { sessions: sessionIds.length },
     });

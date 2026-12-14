@@ -51,18 +51,18 @@ router.get('/admin/subscriptions', handle(async (req, res) => {
     const [therapists, requests] = await Promise.all([
       appDb.profileTherapist.findMany({
         where,
-        include: {
+        select: {
+          id: true, firstName: true, lastName: true, userId: true, createdAt: true, allModulesAllowed: true, moduleAccess: true,
           subscriptions: { include: { plan: true }, orderBy: { startedAt: 'desc' } },
         },
         orderBy: { createdAt: 'asc' },
       }),
       appDb.subscriptionRequest.findMany({
         where: { status: { in: ['PENDING', 'AWAITING_PAYMENT'] } },
-        include: { plan: true, therapist: true },
+        include: { plan: true, therapist: { select: { firstName: true, lastName: true, userId: true } } },
         orderBy: { createdAt: 'asc' },
       }),
     ]);
-    const users = await usersById([...therapists, ...requests.map((r) => r.therapist)].map((t) => t.userId), { email: true });
 
     const now = new Date();
     let professionals = therapists.map((t) => {
@@ -73,7 +73,8 @@ router.get('/admin/subscriptions', handle(async (req, res) => {
       return {
         therapistId: t.id,
         name: `${t.firstName} ${t.lastName}`.trim(),
-        email: users.get(t.userId)?.email ?? '',
+        userId: t.userId,
+        email: '',
         allModulesAllowed: t.allModulesAllowed,
         moduleAccessCount: t.moduleAccess.length,
         current: serializeSubscription(current),
@@ -111,6 +112,10 @@ router.get('/admin/subscriptions', handle(async (req, res) => {
     const total = professionals.length;
     if (paginate) professionals = professionals.slice(skip, skip + take);
 
+    // Emails only for the rows being returned and the open requests.
+    const users = await usersById([...professionals, ...requests.map((r) => r.therapist)].map((t) => t.userId), { email: true });
+    const rows = professionals.map(({ userId, ...p }) => ({ ...p, email: users.get(userId)?.email ?? '' }));
+
     const pending = requests.map((r) => ({
       id: r.id,
       therapistId: r.therapistId,
@@ -125,6 +130,7 @@ router.get('/admin/subscriptions', handle(async (req, res) => {
       status: r.status,
       priceMonthly: r.plan.priceMonthly,
       couponCode: r.couponCode,
+      offerName: r.offerName,
       subtotal: r.subtotal ?? r.plan.priceMonthly * r.months,
       discount: r.discount ?? 0,
       total: r.total ?? r.plan.priceMonthly * r.months,
@@ -132,7 +138,7 @@ router.get('/admin/subscriptions', handle(async (req, res) => {
       reviewedAt: r.reviewedAt,
     }));
 
-    return res.json({ professionals, total, requests: pending });
+    return res.json({ professionals: rows, total, requests: pending });
   } catch (error: any) {
     return send(res, errorResponse(error, 'Admin subscriptions GET error'));
   }
@@ -315,6 +321,8 @@ router.post('/admin/subscriptions/requests/:id', handle(async (request, res) => 
       therapistId: req.therapistId,
       couponCode: removeCoupon ? null : req.couponCode,
       excludeRequestId: req.id,
+      // The offer the therapist was shown stays, even if it has ended since.
+      keepOfferId: req.offerId,
     });
     if (!price.ok) {
       return res.status(400).json({ error: req.couponCode ? `Coupon ${req.couponCode}: ${price.error} Approve without the coupon, or reject.` : price.error });
@@ -323,6 +331,8 @@ router.post('/admin/subscriptions/requests/:id', handle(async (request, res) => 
     const pricing = {
       couponId: priced.coupon?.couponId ?? null,
       couponCode: priced.coupon?.couponCode ?? null,
+      offerId: priced.offer?.offerId ?? null,
+      offerName: priced.offer?.offerName ?? null,
       subtotal: priced.subtotal,
       discount: priced.discount,
       total: priced.total,

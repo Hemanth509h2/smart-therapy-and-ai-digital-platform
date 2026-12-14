@@ -1,4 +1,4 @@
-import { toast } from '@/components/practice/ui';
+import { toast } from '@/components/practice/toast';
 
 /**
  * Plain-language reasons for failed API calls, shown in toasts.

@@ -11,7 +11,7 @@ import VoiceLanguageToggle from '@/components/modules/VoiceLanguageToggle'
 
 // Scene backdrop for the sorting canvas. Pale sky art with the decoration kept
 // to the edges, so bins and item tiles stay readable over the middle.
-const DD_SCENE = `/assets/modules/Background/${encodeURIComponent('Drag and drop sorting_.png')}`
+const DD_SCENE = `/assets/modules/Background/${encodeURIComponent('Drag and drop sorting_.webp')}`
 
 /* ---------------------------------------------------------------------------
    Palette + shared controls. Like the other ID modules, this one was authored
@@ -512,6 +512,7 @@ export default function DragDropSorting({ sessionId, role, isLocked }: DragDropS
           module: 'drag-drop-sorting',
           type: 'completed',
           detail: `Completed the "${currentSet.name}" sorting activity (${correct} correct, ${wrong} wrong attempt${wrong === 1 ? '' : 's'})`,
+          metrics: { score: correct, errors: wrong, accuracyPct: correct + wrong > 0 ? Math.round((correct / (correct + wrong)) * 100) : undefined },
         })
       }
       const wc = wrong
@@ -671,7 +672,6 @@ export default function DragDropSorting({ sessionId, role, isLocked }: DragDropS
 
   const starText = wrong === 0 ? '⭐⭐⭐ Perfect!' : wrong <= 3 ? '⭐⭐ Great job!' : '⭐ Keep practising!'
 
-  const gridCols = usedBins.length === 2 ? '1fr 1fr' : usedBins.length === 3 ? '1fr 1fr 1fr' : '1fr 1fr'
 
   return (
     <>

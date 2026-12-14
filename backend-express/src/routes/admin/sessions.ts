@@ -2,10 +2,13 @@ import { Router } from 'express';
 import { Prisma, type SessionStatus } from '@prisma/client';
 import { prisma, appDb } from '@/lib/core/db';
 import { requireAdmin } from '@/lib/http/apiAuth';
+import { audit } from '@/lib/admin/audit';
+import { can } from '@/lib/admin/adminRoles';
 import { daysAgo, listParams } from '@/lib/admin/adminList';
 import { therapistsById } from '@/lib/core/links';
 import { errorResponse } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
+import { currentPlanLimits, planUsage } from '@/lib/billing/planLimits';
 
 export const router = Router();
 
@@ -21,9 +24,62 @@ const therapistName = (t?: { firstName: string; lastName: string } | null) => (t
 
 const minutesBetween = (a: Date, b: Date) => Math.max(0, Math.round((b.getTime() - a.getTime()) / 60000));
 
+// The professional picked in the "All sessions" filter: who they are, their
+// plan and this month's use of it, and their all-time sessions and AI use.
+async function therapistSummary(therapistId: string) {
+  const t = await appDb.profileTherapist.findUnique({
+    where: { id: therapistId },
+    select: { id: true, userId: true, firstName: true, lastName: true, specialty: true, phoneNumber: true, createdAt: true, trackUsage: true },
+  });
+  if (!t) return null;
+  const [user, sub, limits, month, byStatus, aiReports, aiAnalyses, lastSession] = await Promise.all([
+    prisma.user.findUnique({ where: { id: t.userId }, select: { email: true, status: true, lastSeenAt: true } }),
+    appDb.subscription.findFirst({
+      where: { therapistId, status: 'ACTIVE', currentPeriodEnd: { gt: new Date() } },
+      orderBy: { startedAt: 'desc' },
+      select: { currentPeriodEnd: true },
+    }),
+    currentPlanLimits(therapistId),
+    planUsage(therapistId),
+    prisma.session.groupBy({ by: ['status'], where: { therapistId }, _count: { _all: true } }),
+    prisma.sessionReport.count({ where: { therapistId } }),
+    appDb.usageEvent.aggregate({ where: { therapistId, type: 'AI_ANALYSIS' }, _sum: { count: true } }),
+    prisma.session.findFirst({ where: { therapistId, startedAt: { not: null } }, orderBy: { startedAt: 'desc' }, select: { startedAt: true } }),
+  ]);
+  const count = (st: SessionStatus) => byStatus.find((b) => b.status === st)?._count._all ?? 0;
+  return {
+    id: t.id,
+    name: therapistName(t),
+    email: user?.email ?? null,
+    phone: t.phoneNumber,
+    specialty: t.specialty,
+    accountStatus: user?.status ?? null,
+    joinedAt: t.createdAt,
+    lastSeenAt: user?.lastSeenAt ?? null,
+    trackUsage: t.trackUsage,
+    plan: limits ? { name: limits.planName, renewsAt: sub?.currentPeriodEnd ?? null } : null,
+    thisMonth: {
+      clients: { used: month.clients, max: limits?.maxClients ?? null },
+      sessions: { used: month.sessions, max: limits?.maxSessionsPerMonth ?? null },
+      aiReports: { used: month.aiReports, max: limits?.maxAiReportsPerMonth ?? null },
+    },
+    allTime: {
+      clients: month.clients,
+      sessions: byStatus.reduce((n, b) => n + b._count._all, 0),
+      completed: count('COMPLETED'),
+      cancelled: count('CANCELLED'),
+      aiReports,
+      aiAnalyses: aiAnalyses._sum.count ?? 0,
+      lastSessionAt: lastSession?.startedAt ?? null,
+    },
+  };
+}
+
 // GET /api/admin/sessions?view=live|all|risk
 //   live — sessions in progress right now
-//   all  — paginated sessions (status, therapist, from/to, sort scheduledAt|duration) + stats for the range
+//   all  — paginated sessions of every professional (status, therapist, ai, from/to,
+//          sort scheduledAt|duration) with each one's AI use, + stats for the range,
+//          + `therapist` (a summary) when one professional is picked
 //   risk — AI risk flags (?state=open|acknowledged)
 router.get('/admin/sessions', handle(async (req, res) => {
   try {
@@ -89,11 +145,20 @@ router.get('/admin/sessions', handle(async (req, res) => {
       const flagTherapists = await therapistsById(sessions.map((s) => s.therapistId), { firstName: true, lastName: true });
       const byId = new Map(sessions.map((s) => [s.id, s]));
       const emails = new Map(ackUsers.map((u) => [u.id, u.email]));
+      // `detail` is the AI's clinical risk text from the session and `note`
+      // the reviewing admin's: patient data, so only for roles with phi.read,
+      // and each reveal is audited like the other PHI views.
+      const showPhi = can(auth.adminRole, 'phi.read');
+      if (showPhi && flags.length) {
+        await audit(req, auth, 'phi.reveal', { type: 'RiskFlag' }, { after: { scope: 'sessions.risk', ids: flags.map((f) => f.id) } });
+      }
       return res.json({
         flags: flags.map((f) => {
           const s = byId.get(f.sessionId);
           return {
             ...f,
+            detail: showPhi ? f.detail : null,
+            note: showPhi ? f.note : null,
             sessionDate: s?.startedAt ?? s?.scheduledAt ?? null,
             therapistId: s?.therapistId ?? f.therapistId,
             therapist: therapistName(s && flagTherapists.get(s.therapistId)),
@@ -110,6 +175,8 @@ router.get('/admin/sessions', handle(async (req, res) => {
     // view=all
     const status = sp.get('status') as SessionStatus | null;
     const therapistId = sp.get('therapist');
+    // ai=report: sessions with an AI report; ai=none: sessions without one.
+    const ai = sp.get('ai');
     const rangeFrom = from ?? daysAgo(30);
     const rangeTo = to ?? now;
     const where: Prisma.SessionWhereInput = {
@@ -123,6 +190,7 @@ router.get('/admin/sessions', handle(async (req, res) => {
         : status && STATUSES.includes(status)
           ? { status }
           : {}),
+      ...(ai === 'report' ? { report: { isNot: null } } : ai === 'none' ? { report: null } : {}),
     };
 
     const include = {
@@ -132,18 +200,31 @@ router.get('/admin/sessions', handle(async (req, res) => {
     let rows: Prisma.SessionGetPayload<{ include: typeof include }>[];
     let total: number;
     if (sort === 'duration') {
-      // Duration is computed (endedAt - startedAt), so order ids in SQL first.
-      const ids = await prisma.session.findMany({ where: listWhere, select: { id: true } });
-      total = ids.length;
-      const ordered = ids.length
-        ? await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
-            SELECT id FROM "Session" WHERE id IN (${Prisma.join(ids.map((i) => i.id))})
-            ORDER BY (COALESCE("endedAt", CASE WHEN status = 'ACTIVE' THEN now() END) - "startedAt") ${dir === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`} NULLS LAST, "scheduledAt" DESC
-            OFFSET ${skip} LIMIT ${take}`)
-        : [];
-      const found = await prisma.session.findMany({ where: { id: { in: ordered.map((o) => o.id) } }, include });
+      // Duration is computed (endedAt - startedAt, or until now while ACTIVE),
+      // so it is sorted here from the few columns it needs, then only the
+      // page's rows are loaded. (No id list goes back into SQL, so a large
+      // range can't hit Postgres's parameter limit.)
+      const all = await prisma.session.findMany({
+        where: listWhere,
+        select: { id: true, status: true, scheduledAt: true, startedAt: true, endedAt: true },
+      });
+      total = all.length;
+      const nowMs = now.getTime();
+      const length = (r: (typeof all)[number]) => {
+        const end = r.endedAt?.getTime() ?? (r.status === 'ACTIVE' ? nowMs : null);
+        return r.startedAt && end !== null ? end - r.startedAt.getTime() : null;
+      };
+      const sign = dir === 'asc' ? 1 : -1;
+      const keyed = all.map((r) => ({ id: r.id, len: length(r), at: r.scheduledAt.getTime() }));
+      keyed.sort((a, b) => {
+        // Unknown lengths last either way (NULLS LAST), then newest scheduled first.
+        if (a.len === null || b.len === null) return a.len === b.len ? b.at - a.at : a.len === null ? 1 : -1;
+        return (a.len - b.len) * sign || b.at - a.at;
+      });
+      const pageIds = keyed.slice(skip, skip + take).map((k) => k.id);
+      const found = pageIds.length ? await prisma.session.findMany({ where: { id: { in: pageIds } }, include }) : [];
       const byId = new Map(found.map((r) => [r.id, r]));
-      rows = ordered.map((o) => byId.get(o.id)!).filter(Boolean);
+      rows = pageIds.map((id) => byId.get(id)!).filter(Boolean);
     } else {
       [rows, total] = await Promise.all([
         prisma.session.findMany({ where: listWhere, orderBy: { scheduledAt: dir }, skip, take, include }),
@@ -165,6 +246,43 @@ router.get('/admin/sessions', handle(async (req, res) => {
       appDb.profileTherapist.findMany({ select: { id: true, firstName: true, lastName: true }, orderBy: { firstName: 'asc' }, take: 500 }),
       therapistsById(rows.map((r) => r.therapistId), { firstName: true, lastName: true }),
     ]);
+
+    // AI use, per listed session and for the whole range. Reports come from the
+    // SessionReport table; analyses, transcription and module launches from
+    // usage events (recorded for professionals with usage tracking on).
+    const rowIds = rows.map((r) => r.id);
+    // Usage events live in the other database, so the range's session ids go
+    // across as one array parameter (not one parameter per id), and the
+    // totals per type, with how many sessions had each, come back in one query.
+    const rangeEventsP = prisma.session
+      .findMany({ where, select: { id: true } })
+      .then((r) => r.map((x) => x.id))
+      .then((ids) =>
+        ids.length
+          ? appDb.$queryRaw<{ type: string; n: number; sessions: number }[]>`
+              SELECT type::text AS type, coalesce(sum(count), 0)::int AS n, count(DISTINCT "sessionId")::int AS sessions
+              FROM "UsageEvent" WHERE "sessionId" = ANY(${ids}::text[]) GROUP BY 1`
+          : []
+      );
+    const [rowReports, rowEvents, rangeReports, rangeEvents, picked] = await Promise.all([
+      prisma.sessionReport.findMany({ where: { sessionId: { in: rowIds } }, select: { sessionId: true } }),
+      appDb.usageEvent.groupBy({ by: ['sessionId', 'type'], where: { sessionId: { in: rowIds } }, _sum: { count: true } }),
+      prisma.sessionReport.count({ where: { session: where } }),
+      rangeEventsP,
+      therapistId ? therapistSummary(therapistId) : Promise.resolve(null),
+    ]);
+    const reportedIds = new Set(rowReports.map((r) => r.sessionId));
+    const rowUse = new Map<string, { aiAnalyses: number; transcriptSegments: number; moduleLaunches: number }>();
+    for (const e of rowEvents) {
+      if (!e.sessionId) continue;
+      const u = rowUse.get(e.sessionId) ?? { aiAnalyses: 0, transcriptSegments: 0, moduleLaunches: 0 };
+      const n = e._sum.count ?? 0;
+      if (e.type === 'AI_ANALYSIS') u.aiAnalyses += n;
+      else if (e.type === 'TRANSCRIPTION') u.transcriptSegments += n;
+      else if (e.type === 'MODULE_LAUNCH') u.moduleLaunches += n;
+      rowUse.set(e.sessionId, u);
+    }
+    const rangeSum = (type: string) => rangeEvents.find((e) => e.type === type)?.n ?? 0;
     const count = (s: SessionStatus) => byStatus.find((b) => b.status === s)?._count._all ?? 0;
     const totalInRange = byStatus.reduce((n, b) => n + b._count._all, 0);
     const completed = count('COMPLETED');
@@ -186,11 +304,14 @@ router.get('/admin/sessions', handle(async (req, res) => {
         therapist: therapistName(rowTherapists.get(s.therapistId)),
         client: mask(s.client),
         riskFlag: flaggedIds.has(s.id),
+        aiReport: reportedIds.has(s.id),
+        ...(rowUse.get(s.id) ?? { aiAnalyses: 0, transcriptSegments: 0, moduleLaunches: 0 }),
       })),
       total,
       page,
       pageSize,
       therapists: therapists.map((t) => ({ id: t.id, name: therapistName(t) })),
+      therapist: picked,
       stats: {
         from: rangeFrom,
         to: rangeTo,
@@ -203,6 +324,10 @@ router.get('/admin/sessions', handle(async (req, res) => {
         avgMinutes: avg[0]?.avg != null ? Math.round(avg[0].avg * 10) / 10 : null,
         cancellationRate: due ? cancelled / due : null,
         noShowRate: due ? noShow / due : null,
+        aiReports: rangeReports,
+        aiAnalyses: rangeSum('AI_ANALYSIS'),
+        transcribedSessions: rangeEvents.find((e) => e.type === 'TRANSCRIPTION')?.sessions ?? 0,
+        moduleLaunches: rangeSum('MODULE_LAUNCH'),
       },
     });
   } catch (e: any) {

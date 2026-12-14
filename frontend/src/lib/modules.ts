@@ -64,7 +64,6 @@ export const MODULE_CATEGORIES: ModuleCategory[] = [
       { id: '5-4-3-2-1-grounding', name: '5-4-3-2-1 Grounding', emoji: '🌱', desc: 'Sensory anchoring · anxiety reduction' },
       { id: 'emotional-charades', name: 'Emotional Charades', emoji: '🎭', desc: 'Emotion identification · social learning' },
       { id: 'virtual-box-popping', name: 'Virtual Box Popping', emoji: '📦', desc: 'Tension release · cognitive defusion' },
-      { id: 'worry-box', name: 'Worry Box', emoji: '🗃️', desc: 'Worry containment · externalisation' },
     ],
   },
   {
@@ -91,7 +90,7 @@ export const MODULE_CATEGORIES: ModuleCategory[] = [
     accent: '#4C3FBF',
     modules: [
       { id: 'emotion-wheel', name: 'Emotion Wheel', emoji: '🎡', desc: 'Emotion identification · granular awareness' },
-      { id: 'defusion-river', name: 'Defusion River', emoji: '🌊', desc: 'Cognitive defusion · thought observation' },
+      { id: 'calm-mind', name: 'Calm Mind', emoji: '🌊', desc: 'Cognitive defusion · thought observation' },
       { id: 'thought-challenger', name: 'Thought Challenger', emoji: '⚖️', desc: 'CBT · weighing the evidence for a thought' },
       { id: 'micro-quest-board', name: 'Micro Quest Board', emoji: '🗺️', desc: 'Behavioral activation · micro-goals' },
       { id: 'values-card-sort', name: 'Values Card Sort', emoji: '🃏', desc: 'ACT · values clarification & commitment' },

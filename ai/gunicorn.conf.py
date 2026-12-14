@@ -8,6 +8,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import env_unquote  # noqa: E402,F401  strip quotes from env values first
 import server  # noqa: E402
 
 server.load_env_file(HERE / ".env")

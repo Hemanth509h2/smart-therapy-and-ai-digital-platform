@@ -54,7 +54,15 @@ export function buildAudioMessage(float32: Float32Array): string {
 }
 
 type SarvamMessage =
-  | { kind: 'transcript'; text: string; requestId?: string }
+  | {
+      kind: 'transcript'
+      /** English (the stream runs in translate mode). */
+      text: string
+      requestId?: string
+      /** The same line in the other participant's language, added by the STT
+       *  relay when the stream has a translation target (ai/stt/translate.py). */
+      translation?: { text: string; language: string }
+    }
   | { kind: 'speech'; signal: 'START_SPEECH' | 'END_SPEECH' }
   | { kind: 'error'; message: string; code?: string }
   | { kind: 'ignore' }
@@ -74,10 +82,16 @@ export function parseSarvamMessage(raw: unknown): SarvamMessage {
     case 'data': {
       const text = typeof data?.transcript === 'string' ? data.transcript.trim() : ''
       if (!text) return { kind: 'ignore' }
+      const tr = msg.staad_translation
+      const translation =
+        tr && typeof tr.text === 'string' && tr.text.trim() && typeof tr.language === 'string'
+          ? { text: tr.text.trim(), language: tr.language }
+          : undefined
       return {
         kind: 'transcript',
         text,
         requestId: typeof data.request_id === 'string' ? data.request_id : undefined,
+        ...(translation ? { translation } : {}),
       }
     }
     case 'events': {
@@ -95,20 +109,33 @@ export function parseSarvamMessage(raw: unknown): SarvamMessage {
   }
 }
 
-/** LiveKit text-stream attributes. `staad.kind` must stay 'translation' (CaptionOverlay filters on it). */
+/**
+ * Tells the STT relay which language to translate this stream's lines into
+ * (the language the OTHER participant reads). null or 'en' = English only.
+ * The relay keeps this message to itself; it never reaches Sarvam.
+ */
+export function buildTranslateControl(target: string | null): string {
+  return JSON.stringify({ staad: { translate_to: target && target !== 'en' ? target : null } })
+}
+
+/** LiveKit text-stream attributes. `staad.kind` must stay 'translation' (CaptionOverlay filters on it).
+ *  `original` is Sarvam's English line; `targetLanguage` is the language of the
+ *  published text ('en' unless the relay translated it). */
 export function buildCaptionAttributes(
   speaker: string,
   original: string,
   segmentId: string,
+  targetLanguage = 'en',
 ): Record<string, string> {
   return {
     'lk.segment_id': segmentId,
     'lk.transcription_final': 'true',
     'staad.kind': 'translation',
     'staad.speaker_identity': speaker,
-    // Output is English (translate mode); the source language is auto-detected
+    // Sarvam's output is English (translate mode), translated further by the
+    // relay when live translation is on. The source language is auto-detected
     // by Sarvam and not known here, so it is deliberately not set.
-    'staad.target_language': 'en',
+    'staad.target_language': targetLanguage,
     'staad.original_text': original,
     'staad.source': 'sarvam-browser',
   }

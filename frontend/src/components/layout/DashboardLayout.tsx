@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import { Lock, Menu } from 'lucide-react';
 import Sidebar from './Sidebar';
 import { cx } from '@/components/practice/ui';
-import { apiFetch, PLAN_REQUIRED_EVENT } from '@/lib/api';
+import { apiFetchCached, PLAN_REQUIRED_EVENT } from '@/lib/api';
 import { usePageRefresh } from '@/lib/pageRefresh';
 import { SiteBanner } from '@/components/SiteBanner';
 
@@ -29,7 +29,8 @@ function useNoActivePlan(role: DashboardLayoutProps['role'], therapistId: string
   useEffect(() => {
     if (role !== 'THERAPIST' || !therapistId) return;
     let cancelled = false;
-    apiFetch(`/api/subscriptions?therapistId=${therapistId}`)
+    // Cached for a minute (cleared by any write, e.g. buying a plan).
+    apiFetchCached(`/api/subscriptions?therapistId=${therapistId}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && data) setNoPlan(!data.current);

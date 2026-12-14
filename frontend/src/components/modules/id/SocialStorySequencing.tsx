@@ -335,7 +335,6 @@ export default function SocialStorySequencing({ sessionId, role, isLocked }: Soc
 
   const slotCount = activePanels.length
   const placedCount = Object.keys(placed).length
-  const unplacedIds = resolvedShuffled.filter(id => !Object.values(placed).includes(id))
   const allFilled = placedCount === slotCount
   const isCorrect = useMemo(() => {
     if (!allFilled) return false
@@ -455,6 +454,7 @@ export default function SocialStorySequencing({ sessionId, role, isLocked }: Soc
         module: 'social-story-sequencing',
         type: 'story_completed',
         detail: `Sequenced "${storyTitle}" correctly in ${(attempts || 0) + 1} attempt${(attempts || 0) + 1 === 1 ? '' : 's'}`,
+        metrics: { errors: attempts || 0 },
       })
       // The replay itself is driven by the effect below, so both therapist and
       // client walk through the finished story, not just whoever hit Check.

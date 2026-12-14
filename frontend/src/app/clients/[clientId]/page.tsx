@@ -67,6 +67,7 @@ import {
   type PracticeSession,
 } from '@/lib/practice';
 import { useErrorToast } from '@/components/practice/useErrorToast';
+import { usePlanGate } from '@/hooks/useActivePlan';
 
 interface SessionNote {
   id: string;
@@ -77,11 +78,12 @@ interface SessionNote {
   session?: { id: string; scheduledAt: string };
 }
 
-type Tab = 'overview' | 'history' | 'notes' | 'goals' | 'documents';
+type Tab = 'overview' | 'history' | 'session-reports' | 'notes' | 'goals' | 'documents';
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'history', label: 'Session History' },
+  { key: 'session-reports', label: 'Session Reports' },
   { key: 'notes', label: 'Notes' },
   { key: 'goals', label: 'Goals' },
   { key: 'documents', label: 'Documents' },
@@ -147,6 +149,7 @@ export default function ClientProfilePage() {
   const { sessions, bookings, clients, ready, error, refresh } = usePracticeData();
   useErrorToast(error, refresh);
   const actions = useSessionActions(refresh);
+  const planGate = usePlanGate();
 
   const [tab, setTab] = useState<Tab>('overview');
   const [addOpen, setAddOpen] = useState(false);
@@ -208,6 +211,7 @@ export default function ClientProfilePage() {
   const live = mine.find((s) => sessionState(s, now, sessionDuration(s, bookings)) === 'live') ?? null;
   const upcoming = mine.filter((s) => s.status === 'ACTIVE' || (s.status === 'SCHEDULED' && new Date(s.scheduledAt) > now));
   const completed = mine.filter((s) => s.status === 'COMPLETED');
+  const sessionReports = completed.filter((s) => s.report);
   const numbers = useMemo(() => sessionNumbers(sessions), [sessions]);
   // General client notes and per-session notes in one newest-first list; session
   // notes carry which session they were written for.
@@ -282,7 +286,7 @@ export default function ClientProfilePage() {
   const startSession = () => {
     if (live) actions.enter(live);
     else if (next?.status === 'ACTIVE') actions.enter(next);
-    else setStartOpen(true);
+    else planGate('start a session', () => setStartOpen(true));
   };
 
   return (
@@ -600,6 +604,45 @@ export default function ClientProfilePage() {
                       </article>
                     );
                   })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {tab === 'session-reports' && (
+            <section>
+              {sessionReports.length === 0 ? (
+                <EmptyCard
+                  mark={<Sparkles />}
+                  title="No session reports yet"
+                  body="Reports from completed sessions will appear here. You can generate a report from Session History."
+                  action={<Btn onClick={() => setTab('history')}>View Session History</Btn>}
+                />
+              ) : (
+                <div className="list">
+                  {[...sessionReports].reverse().map((s) => (
+                    <article key={s.id} className="lrow" style={{ gridTemplateColumns: '1.6fr 1fr auto' }}>
+                      <div className="lcell">
+                        <span className="lname">{fmtDate(s.scheduledAt)}</span>
+                        <span className="lsub">
+                          {fmtTime(s.scheduledAt)} · {SESSION_KIND}
+                          {numbers.get(s.id) ? ` · Session ${numbers.get(s.id)}` : ''}
+                        </span>
+                      </div>
+                      <div className="lcell">
+                        <span className="lsub">Session report available</span>
+                      </div>
+                      <div className="lend">
+                        <button
+                          type="button"
+                          className="ds-btn ds-btn-sm ds-btn-clay"
+                          onClick={() => setReportFor(s)}
+                        >
+                          <Sparkles style={{ width: '14px', height: '14px' }} /> View report
+                        </button>
+                      </div>
+                    </article>
+                  ))}
                 </div>
               )}
             </section>

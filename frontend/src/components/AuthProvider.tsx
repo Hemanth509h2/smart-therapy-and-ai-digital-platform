@@ -1,13 +1,41 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { readCachedAuth, useAuthStore } from '@/store/useAuthStore';
 import { useRouter, usePathname } from 'next/navigation';
 import { apiFetch, PROFILE_MISMATCH_EVENT } from '@/lib/api';
-import { toast } from '@/components/practice/ui';
+import { toast } from '@/components/practice/toast';
 import { apiErrorMessage, networkErrorMessage } from '@/lib/apiError';
+
+// Public pages that render at once, before Firebase has restored the session:
+// they are server-rendered (legal text, sign-in form) or work signed out, so
+// holding them behind the loading spinner only delays the first paint and
+// hides their content from crawlers. Anything that reads auth state on these
+// pages must cope with it still loading (useAuthLoading() says when).
+// Every other route keeps the spinner until auth (and the profile) is known;
+// /session-ended and /admin/invite stay gated because they read the restored
+// Firebase user on mount.
+export function isPublicPath(pathname: string): boolean {
+  return (
+    pathname === '/auth' ||
+    pathname === '/privacy' ||
+    pathname === '/terms' ||
+    pathname === '/refunds' ||
+    pathname === '/subprocessors' ||
+    pathname === '/forgot-password' ||
+    pathname === '/reset-password' ||
+    pathname === '/unsubscribe' ||
+    pathname === '/join' ||
+    pathname.startsWith('/join/')
+  );
+}
+
+const AuthLoadingContext = createContext(true);
+
+/** True until Firebase has reported the session (and the profile is loaded). */
+export const useAuthLoading = () => useContext(AuthLoadingContext);
 
 export default function AuthProvider({ children }: { children: React.ReactNode }) {
   const { setAuthUser, setRoleAndProfile, clearAuth } = useAuthStore();
@@ -68,6 +96,9 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
           const res = await apiFetch('/api/users/profile');
           if (res.ok) {
             const data = await res.json();
+            // The server just (re)set the role claim Firestore rules rely on:
+            // pick it up now rather than at the next hourly token refresh.
+            if (data.roleClaimRefreshed) await auth.currentUser?.getIdToken(true).catch(() => {});
             if (data.user) {
               const role = data.user.role;
               if (role === 'CLIENT') {
@@ -104,7 +135,8 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         // /join/<token> is the public guest invite page — no session needed.
         // /admin/invite/<token> explains how to sign in before accepting.
         // /session-ended is where guests land after a call (they have no account).
-        // /reset-password is opened from the reset email, signed out.
+        // /forgot-password and /reset-password (opened from the reset email)
+        // are for people who can't sign in.
         // /privacy, /terms, /refunds and /subprocessors are public legal pages,
         // linked from sign-up and the session consent prompt.
         // /unsubscribe is opened from the link in a marketing email.
@@ -112,6 +144,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
           pathname.startsWith('/join') ||
           pathname.startsWith('/admin/invite/') ||
           pathname === '/session-ended' ||
+          pathname === '/forgot-password' ||
           pathname === '/reset-password' ||
           pathname === '/privacy' ||
           pathname === '/terms' ||
@@ -155,7 +188,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     return () => window.removeEventListener(PROFILE_MISMATCH_EVENT, reload);
   }, [setRoleAndProfile]);
 
-  if (loading) {
+  if (loading && !isPublicPath(pathname ?? '')) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-[#f6f8f6]">
         <div className="text-center">
@@ -166,5 +199,5 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     );
   }
 
-  return <>{children}</>;
+  return <AuthLoadingContext.Provider value={loading}>{children}</AuthLoadingContext.Provider>;
 }

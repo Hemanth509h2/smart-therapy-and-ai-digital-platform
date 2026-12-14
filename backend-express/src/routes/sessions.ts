@@ -1,11 +1,13 @@
 import { Router, type Request } from 'express';
 import { prisma, appDb } from '@/lib/core/db';
-import { therapistIdForUser, withTherapists } from '@/lib/core/links';
+import { sessionTherapistStatus, therapistIdForUser, withTherapists } from '@/lib/core/links';
 import { requireActivePlan } from '@/lib/billing/subscriptions';
+import { requirePlanQuota } from '@/lib/billing/planLimits';
 import { requireAuth } from '@/lib/http/apiAuth';
 import { errorResponse, logError, notYourProfile } from '@/lib/http/apiError';
 import { clientOfTherapist, sessionRoleFor } from '@/lib/core/ownership';
-import { isIsoDate } from '@/lib/http/validate';
+import { isIsoDate, optStr, reqStr } from '@/lib/http/validate';
+import { adminOverride } from '@/lib/http/adminAccess';
 import { provisionSessionDocs, markSessionEnded, revokeSessionUid } from '@/lib/sessions/session-provisioning';
 import { getOrCreateGuestInvite } from '@/lib/sessions/guest-invite';
 import { checkAIConsent } from '@/lib/sessions/transcript-store';
@@ -17,10 +19,11 @@ import { handle, queryParams, send } from '@/lib/http/reply';
 import { deliver, notify, sendServiceEmail } from '@/lib/email/notify';
 import { clientSessionEmail, sessionLinkEmail, therapistSessionEmail, type SessionChange } from '@/lib/email/templates';
 import { mailConfigured } from '@/lib/core/mail';
-import { hit } from '@/lib/http/rateLimit';
+import { hitShared, rejectIfLimited } from '@/lib/http/rateLimit';
 import { clientEmails, therapistContact } from '@/lib/email/recipients';
 import type { ProfileClient, Session } from '@prisma/client';
 import { emailLink } from '@/lib/email/format';
+import { currentRequestId } from '@/lib/http/requestId';
 
 /**
  * Session emails: the therapist's confirmation, and the same news to the
@@ -67,19 +70,13 @@ export const router = Router();
 
 // ---- /api/sessions -------------------------------------------------------------
 
-// The caller must own the referenced therapist/client profile or be an ADMIN.
-async function mayAccess(uid: string, ref: { therapistId?: string | null; clientId?: string | null }) {
-  const [therapist, client, user] = await Promise.all([
-    ref.therapistId
-      ? appDb.profileTherapist.findUnique({ where: { id: ref.therapistId }, select: { userId: true } })
-      : null,
-    ref.clientId
-      ? prisma.profileClient.findUnique({ where: { id: ref.clientId }, select: { userId: true } })
-      : null,
-    prisma.user.findUnique({ where: { id: uid }, select: { role: true } }),
-  ]);
-  if (user?.role === 'ADMIN') return true;
-  return ref.therapistId ? therapist?.userId === uid : client?.userId === uid;
+// Creating a session: the caller must own the therapist profile. Otherwise
+// only an admin with people.write may create one on the professional's
+// behalf, and that is recorded in the admin audit log.
+async function mayCreateFor(req: Request, auth: { uid: string; email: string | null }, therapistId: string) {
+  const therapist = await appDb.profileTherapist.findUnique({ where: { id: therapistId }, select: { userId: true } });
+  if (therapist?.userId === auth.uid) return true;
+  return adminOverride(req, auth, 'people.write', 'session.create_for_therapist', { type: 'ProfileTherapist', id: therapistId });
 }
 
 
@@ -127,7 +124,8 @@ router.get('/sessions', handle(async (req, res) => {
         where: { clientId },
         orderBy: { scheduledAt: 'desc' },
       });
-      return res.json({ sessions: await withTherapists(sessions) });
+      // Clients see this list: names only, not the whole therapist profile.
+      return res.json({ sessions: await withTherapists(sessions, { firstName: true, lastName: true }) });
     }
 
     return res.status(400).json({ error: 'Choose whose sessions to show.' });
@@ -140,9 +138,15 @@ router.post('/sessions', handle(async (req, res) => {
   try {
     const auth = await requireAuth(req);
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'session-create', limit: 60, windowMs: 60 * 60 * 1000 }, auth.uid, "You've created a lot of sessions in the last hour. Wait a while and try again.")) return;
 
-    const { therapistId, clientId, scheduledAt, booking } = req.body;
-    if (!therapistId || !(await mayAccess(auth.uid, { therapistId }))) {
+    const { clientId, scheduledAt, booking } = req.body;
+    const therapistId = reqStr(req.body.therapistId, 'The therapist profile', 100);
+    optStr(clientId, 'The client', 128);
+    if (booking !== undefined && booking !== null && typeof booking !== 'boolean') {
+      return res.status(400).json({ error: 'booking must be true or false.' });
+    }
+    if (!(await mayCreateFor(req, auth, therapistId))) {
       return send(res, notYourProfile('this therapist profile'));
     }
     if (!isIsoDate(scheduledAt)) {
@@ -150,6 +154,9 @@ router.post('/sessions', handle(async (req, res) => {
     }
     const noPlan = await requireActivePlan({ therapistId }, booking ? 'book a session' : 'start a session');
     if (noPlan) return send(res, noPlan);
+    // Hard limit: no new session past this month's allowance (lib/billing/planLimits.ts).
+    const overQuota = await requirePlanQuota(therapistId, 'sessions');
+    if (overQuota) return send(res, overQuota);
 
     // If clientId is a userId (firebase UID), look up the profile ID
     if (typeof clientId !== 'string' || !clientId) {
@@ -252,8 +259,11 @@ router.patch('/sessions/:sessionId', handle(async (req, res) => {
     const queryScheduledAt = queryParams(req).get('scheduledAt') ?? undefined;
     const finalAction = action ?? queryAction;
     const finalScheduledAt = scheduledAt ?? queryScheduledAt;
-    if (!finalAction) {
+    if (typeof finalAction !== 'string' || !['start', 'end', 'cancel', 'reschedule'].includes(finalAction)) {
       return res.status(400).json({ error: "We couldn't tell what to do with this session. Refresh the page and try again." });
+    }
+    if (finalScheduledAt !== undefined && finalScheduledAt !== null && !isIsoDate(finalScheduledAt)) {
+      return res.status(400).json({ error: 'Choose a valid new date and time for the session.' });
     }
 
     const existing = await prisma.session.findUnique({
@@ -372,16 +382,19 @@ router.patch('/sessions/:sessionId', handle(async (req, res) => {
       }),
     ]);
 
-    // When the therapist ends the call, expire the invite link(s) that led to
-    // this client so the link can never be used to rejoin after the session,
-    // and flag the room as ended so the other participant's screen exits too.
+    // When the therapist ends the call, expire this session's link so it can
+    // never be used to rejoin, and flag the room as ended so the other
+    // participant's screen exits too. Links of the client's other sessions
+    // stay valid; old links without a session id still go by the pair.
     if (finalAction === 'end') {
       await prisma.invite
         .updateMany({
           where: {
-            therapistId: existing.therapistId,
-            claimedClientId: existing.clientId,
             status: 'CLAIMED',
+            OR: [
+              { sessionId: existing.id },
+              { sessionId: null, therapistId: existing.therapistId, claimedClientId: existing.clientId },
+            ],
           },
           data: { status: 'EXPIRED', expiresAt: now },
         })
@@ -437,6 +450,7 @@ router.post('/sessions/:sessionId/guest-link', handle(async (req, res) => {
 // The server builds the link and picks the recipients, so this can only ever
 // send this session's link to this client.
 const EMAIL_LINK_LIMIT = { name: 'session-email-link', limit: 5, windowMs: 10 * 60 * 1000 };
+const EMAIL_LINK_DAILY = { name: 'session-email-link-user', limit: 100, windowMs: 24 * 60 * 60 * 1000 };
 
 router.post('/sessions/:sessionId/email-link', handle(async (req, res) => {
   try {
@@ -466,9 +480,11 @@ router.post('/sessions/:sessionId/email-link', handle(async (req, res) => {
     if (!recipients.length) {
       return res.status(400).json({ error: "This client has no email address. Add one with Edit on the client's page, or send the link on WhatsApp." });
     }
-    if (hit(EMAIL_LINK_LIMIT, session.id).limited) {
-      return res.status(429).json({ error: 'The link was emailed several times just now. Wait a few minutes before sending it again.' });
+    if ((await hitShared(EMAIL_LINK_LIMIT, session.id)).limited) {
+      return res.status(429).json({ error: 'The link was emailed several times just now. Wait a few minutes before sending it again.', code: 'RATE_LIMITED' });
     }
+    // Across all of a therapist's sessions, so new sessions can't be used to send more.
+    if (await rejectIfLimited(res, EMAIL_LINK_DAILY, auth.uid, "You've emailed a lot of session links today. Copy the link or send it on WhatsApp instead.")) return;
 
     const invite = await getOrCreateGuestInvite(session);
     const joinUrl = emailLink(`/join/${invite.token}`);
@@ -542,18 +558,33 @@ router.post('/sessions/:sessionId/feedback', handle(async (req, res) => {
 type Params = { params: { sessionId: string } };
 
 router.post('/sessions/:sessionId/lobby', handle(async (req, res) => {
+  // Enable temporarily with LOBBY_TIMING=true in the Worker environment when
+  // investigating CPU-limit failures. Checkpoints intentionally omit user and
+  // session data; their last emitted stage narrows down where execution stops.
+  const timingEnabled = process.env.LOBBY_TIMING === 'true';
+  const startedAt = Date.now();
+  let timingStage = 'auth';
+  const checkpoint = (stage: string) => {
+    timingStage = stage;
+    if (timingEnabled) {
+      console.log(`[lobby timing] rid=${currentRequestId() ?? 'unknown'} stage=${stage} elapsedMs=${Date.now() - startedAt}`);
+    }
+  };
   try {
     const auth = await requireAuth(req);
+    checkpoint('auth-complete');
     if (!auth.ok) return send(res, auth.response);
 
     const session = await prisma.session.findUnique({
       where: { id: req.params.sessionId },
       select: { status: true, therapistId: true },
     });
+    checkpoint('session-read');
     if (!session) return res.status(404).json({ error: 'This session no longer exists. It may have been deleted.' });
 
     // Only a uid that came through this session's invite link has an entry.
     const entry = await getLobbyEntry(req.params.sessionId, auth.uid);
+    checkpoint('lobby-entry-read');
     if (!entry) return res.status(403).json({ error: "You haven't been invited to this session. Open the invite link your therapist sent you." });
 
     if (session.status === 'COMPLETED' || session.status === 'CANCELLED') {
@@ -562,16 +593,21 @@ router.post('/sessions/:sessionId/lobby', handle(async (req, res) => {
     // Admitted guests keep polling too (to learn if they were removed), which
     // is what keeps them listed under "In the call" for the therapist.
     if (entry.status === 'waiting' || entry.status === 'admitted') await touchLobbyEntry(req.params.sessionId, entry);
+    checkpoint('lobby-touch-complete');
 
     const therapist = await appDb.profileTherapist.findUnique({
       where: { id: session.therapistId },
       select: { firstName: true, lastName: true },
     });
+    checkpoint('therapist-read');
     return res.json({
       status: entry.status,
       therapistName: therapist ? `${therapist.firstName} ${therapist.lastName}`.trim() : '',
     });
   } catch (error) {
+    if (timingEnabled) {
+      console.error(`[lobby timing] rid=${currentRequestId() ?? 'unknown'} failedAt=${timingStage} elapsedMs=${Date.now() - startedAt}`);
+    }
     return send(res, errorResponse(error, '[lobby knock]'));
   }
 }));
@@ -592,7 +628,7 @@ router.patch('/sessions/:sessionId/lobby', handle(async (req, res) => {
     if (!owner.ok) return send(res, owner.response);
 
     const { uid, action } = req.body;
-    if (typeof uid !== 'string' || !['admit', 'deny', 'remove'].includes(action)) {
+    if (typeof uid !== 'string' || !uid || uid.length > 200 || !['admit', 'deny', 'remove'].includes(action)) {
       return res.status(400).json({ error: "We couldn't tell what to do with this person. Refresh the page and try again." });
     }
     const entry = await getLobbyEntry(req.params.sessionId, uid);
@@ -603,10 +639,12 @@ router.patch('/sessions/:sessionId/lobby', handle(async (req, res) => {
       // session as soon as it sees it was admitted.
       await provisionSessionDocs(req.params.sessionId, { extraUids: [uid] });
       await setLobbyStatus(req.params.sessionId, uid, 'admitted');
-    } else if (action === 'remove') {
+    } else if (action === 'remove' || entry.status === 'admitted') {
+      // 'deny' on someone already admitted is a removal too: they must lose
+      // the Firestore access and the call, not just change status.
       // Status first: from here on /api/livekit-token refuses this uid, so the
       // guest can't reconnect while being kicked.
-      await setLobbyStatus(req.params.sessionId, uid, 'removed');
+      await setLobbyStatus(req.params.sessionId, uid, action === 'remove' ? 'removed' : 'denied');
       await revokeSessionUid(req.params.sessionId, uid);
       const kicked = await removeParticipantByUid(req.params.sessionId, uid, entry.name).catch((e) => {
         console.error('[lobby remove] LiveKit removal failed:', (e as Error).message);
@@ -625,11 +663,8 @@ router.patch('/sessions/:sessionId/lobby', handle(async (req, res) => {
 async function requireSessionTherapist(request: Request, sessionId: string) {
   const auth = await requireAuth(request);
   if (!auth.ok) return auth;
-  const [session, therapistId] = await Promise.all([
-    prisma.session.findUnique({ where: { id: sessionId }, select: { therapistId: true } }),
-    therapistIdForUser(auth.uid),
-  ]);
-  if (!session || session.therapistId !== therapistId) {
+  // Cached in Redis when it passes: the lobby list is polled every few seconds.
+  if ((await sessionTherapistStatus(auth.uid, sessionId)) !== 'ok') {
     return { ok: false as const, response: notYourProfile('this session') };
   }
   return auth;
@@ -652,6 +687,7 @@ router.post('/sessions/:sessionId/translation', handle(async (req, res) => {
   try {
     const auth = await requireAuth(req);
     if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'session-translation', limit: 60, windowMs: 10 * 60 * 1000 }, auth.uid)) return;
 
     const [session, therapistId] = await Promise.all([
       prisma.session.findUnique({ where: { id: req.params.sessionId } }),

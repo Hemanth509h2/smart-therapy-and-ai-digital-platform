@@ -31,7 +31,7 @@ router.get('/admin/dashboard', handle(async (req, res) => {
     const result: Record<string, unknown> = { generatedAt: now };
 
     if (people) {
-      const [therapists, activeTherapists, clients, sessionsToday, sessionsMonth, signups, sessionsDaily, risk] =
+      const [therapists, activeTherapists, clients, sessionsToday, sessionsMonth, signups, sessionsDaily, risk, openRiskFlags] =
         await Promise.all([
           appDb.profileTherapist.count(),
           countActiveTherapists(weekAgo, now),
@@ -52,6 +52,7 @@ router.get('/admin/dashboard', handle(async (req, res) => {
             take: 5,
             select: { id: true, sessionId: true, level: true, raisedAt: true },
           }),
+          prisma.riskFlag.count({ where: { acknowledgedAt: null } }),
         ]);
 
       result.people = {
@@ -60,7 +61,7 @@ router.get('/admin/dashboard', handle(async (req, res) => {
         clients,
         sessionsToday,
         sessionsMonth,
-        openRiskFlags: await prisma.riskFlag.count({ where: { acknowledgedAt: null } }),
+        openRiskFlags,
       };
       result.signupsWeekly = fillWeeks(signups, 12);
       result.sessionsDaily = fillDays(sessionsDaily, 30);
@@ -68,7 +69,7 @@ router.get('/admin/dashboard', handle(async (req, res) => {
     }
 
     if (billing) {
-      const [subs, expiring] = await Promise.all([
+      const [subs, expiring, pendingRequests] = await Promise.all([
         appDb.subscription.findMany({ where: { status: 'ACTIVE', currentPeriodEnd: { gt: now } }, include: { plan: true } }),
         appDb.subscription.findMany({
           where: { status: 'ACTIVE', currentPeriodEnd: { gt: now, lte: in7Days } },
@@ -76,6 +77,7 @@ router.get('/admin/dashboard', handle(async (req, res) => {
           orderBy: { currentPeriodEnd: 'asc' },
           take: 10,
         }),
+        appDb.subscriptionRequest.count({ where: { status: 'PENDING' } }),
       ]);
       // One current term per therapist.
       const byTherapist = new Map<string, typeof subs>();
@@ -88,7 +90,7 @@ router.get('/admin/dashboard', handle(async (req, res) => {
         subscribed: current.length,
         // Listed price of every current paid term, per month (no payments on this branch).
         listMrr: current.reduce((sum, s) => sum + s.plan.priceMonthly, 0),
-        pendingRequests: await appDb.subscriptionRequest.count({ where: { status: 'PENDING' } }),
+        pendingRequests,
       };
       result.planMix = Array.from(planMix, ([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
       result.expiring = expiring.map((s) => ({
@@ -115,11 +117,11 @@ router.get('/admin/dashboard', handle(async (req, res) => {
 // sessions live in the HIPAA database, profiles in the app database.
 async function countActiveTherapists(since: Date, now: Date) {
   const [seen, withSessions] = await Promise.all([
-    prisma.user.findMany({ where: { lastSeenAt: { gte: since } }, select: { id: true } }),
-    prisma.session.findMany({
+    // Therapists only: clients seen this week would only lengthen the IN list.
+    prisma.user.findMany({ where: { lastSeenAt: { gte: since }, role: 'THERAPIST' }, select: { id: true } }),
+    prisma.session.groupBy({
+      by: ['therapistId'],
       where: { OR: [{ startedAt: { gte: since } }, { scheduledAt: { gte: since, lte: now } }] },
-      distinct: ['therapistId'],
-      select: { therapistId: true },
     }),
   ]);
   return appDb.profileTherapist.count({

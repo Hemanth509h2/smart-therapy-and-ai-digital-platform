@@ -7,6 +7,9 @@
 generator client {
   provider        = "prisma-client-js"
   previewFeatures = ["postgresqlExtensions"]
+  // No native query engine: queries run through the pg driver adapter (see
+  // src/lib/core/db.ts), so the same client works on Node and Cloudflare Workers.
+  engineType      = "client"
 }
 
 datasource db {
@@ -122,6 +125,9 @@ model Invite {
   scheduledAt      DateTime          @default(now())
   status           InviteStatus      @default(PENDING)
   claimedClientId  String?
+  // The one session this link opens. Null on links made before 2026-12-08,
+  // which still resolve to the newest session of therapist + client.
+  sessionId        String?
   createdAt        DateTime          @default(now())
   expiresAt        DateTime?
   claimedClient    ProfileClient?    @relation("ClaimedInvite", fields: [claimedClientId], references: [id])
@@ -129,6 +135,7 @@ model Invite {
 
   @@index([therapistId, createdAt])
   @@index([claimedClientId])
+  @@index([sessionId])
 }
 
 model Booking {
@@ -155,6 +162,9 @@ model Session {
   scheduledAt        DateTime
   startedAt          DateTime?
   endedAt            DateTime?
+  // When live transcription was first started (the first /api/stt-token).
+  // Transcription minutes for the plan limit count from here to endedAt.
+  transcribedFrom    DateTime?
   confirmedByPatient Boolean          @default(false)
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
@@ -169,6 +179,9 @@ model Session {
   @@index([scheduledAt])
   @@index([status, scheduledAt])
   @@index([startedAt])
+  @@index([therapistId, createdAt]) // plan limits: sessions created this month
+  @@index([therapistId, transcribedFrom]) // plan limits: transcription minutes this month
+  @@index([status, endedAt]) // usage and reports: completed sessions by end time
 }
 
 // End-of-session AI clinical report. One per session. Generated from the full
@@ -288,7 +301,7 @@ model RiskFlag {
   acknowledgedBy String? // admin uid
   note           String?
 
-  @@index([acknowledgedAt])
+  @@index([acknowledgedAt, raisedAt]) // open flags, newest first; also serves acknowledgedAt alone
   @@index([sessionId])
   @@index([therapistId])
 }
@@ -343,6 +356,7 @@ model WhatsAppMessage {
   @@index([clientId])
   @@index([therapistId])
   @@index([status, nextAttemptAt])
+  @@index([createdAt]) // daily cleanup deletes by age
 }
 
 model SupportTicket {
@@ -397,7 +411,7 @@ model AuditLog {
   @@index([createdAt])
   @@index([actorUid])
   @@index([targetType, targetId])
-  @@index([action])
+  @@index([action, createdAt]) // also serves lookups by action alone
 }
 
 // Security access log (DPDP Rules 2025, rule 6: keep logs that let us detect

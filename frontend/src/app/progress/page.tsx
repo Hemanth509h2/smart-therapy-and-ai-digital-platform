@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useRouter } from 'next/navigation';
 import DashboardLayout from '@/components/layout/DashboardLayout';
-import { apiFetch } from '@/lib/api';
+import { apiFetchCached } from '@/lib/api';
 import { apiErrorMessage, caughtErrorMessage } from '@/lib/apiError';
 import { useErrorToast } from '@/components/practice/useErrorToast';
 
@@ -38,7 +38,7 @@ export default function ProgressPage() {
     if (!profile) return;
     setLoading(true);
     try {
-      const res = await apiFetch(`/api/sessions?clientId=${profile.id}`);
+      const res = await apiFetchCached(`/api/sessions?clientId=${profile.id}`);
       if (res.ok) { const d = await res.json(); setSessions(d.sessions || []); setLoadError(''); }
       else setLoadError(await apiErrorMessage(res, 'load your sessions'));
     } catch (err) {

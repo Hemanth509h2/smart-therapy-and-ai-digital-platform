@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Copy, Lock, Mail, MessageCircle, UserPlus } from 'lucide-react';
 import {
   AdminPage, Badge, Btn, ConfirmDialog, DataTable, ErrorBanner, Field, Input, Modal, Section, Select,
@@ -310,7 +310,7 @@ function InviteModal({ open, onClose, onInvited }: { open: boolean; onClose: () 
       ) : (
         <>
           <Field label="Email">
-            <Input type="email" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@staad.in" onKeyDown={(e) => e.key === 'Enter' && email.trim() && send()} />
+            <Input type="email" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email address" onKeyDown={(e) => e.key === 'Enter' && email.trim() && send()} />
           </Field>
           <fieldset className="space-y-2">
             <legend className="mb-1 text-sm font-semibold" style={{ color: 'var(--ink-muted)' }}>Role</legend>

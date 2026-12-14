@@ -10,9 +10,11 @@ import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { appDb } from '@/lib/core/db';
 import { activatePlan } from '@/lib/billing/subscriptions';
 import { closeOpenRequests } from '@/lib/billing/purchase';
-import { alertAdmins, notify } from '@/lib/email/notify';
-import { paymentFailedEmail, paymentReceiptEmail } from '@/lib/email/templates';
-import { paymentAlert } from '@/lib/email/alerts';
+import { alertAdmins, deliver, notify } from '@/lib/email/notify';
+import { paymentFailedEmail, paymentReceiptEmail, topUpFailedEmail, topUpReceiptEmail } from '@/lib/email/templates';
+import { duplicatePaymentAlert, paymentAlert, topUpPaymentAlert } from '@/lib/email/templates';
+import { activatePaidTopUp, topUpLabel } from '@/lib/billing/topUps';
+import type { TopUpKind } from '.prisma/app-client';
 import { emailForUser, therapistContact } from '@/lib/email/recipients';
 
 const API_VERSION = '2026-01-01';
@@ -33,9 +35,16 @@ export function cashfreeConfigured() {
   return Boolean(process.env.CASHFREE_APP_ID && process.env.CASHFREE_SECRET_KEY);
 }
 
+// Per-request limit for Cashfree API calls. server.ts's undici timeouts don't
+// apply on Vercel (api/index.js loads the app without server.ts), so every
+// call carries its own; a hung call would otherwise hold the function until
+// its maxDuration. Override with CASHFREE_TIMEOUT_MS.
+const CASHFREE_TIMEOUT_MS = Number(process.env.CASHFREE_TIMEOUT_MS) || 15_000;
+
 export async function cashfreeRequest<T = any>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${baseUrl()}${path}`, {
     ...init,
+    signal: init?.signal ?? AbortSignal.timeout(CASHFREE_TIMEOUT_MS),
     headers: {
       'Content-Type': 'application/json',
       'x-api-version': API_VERSION,
@@ -71,7 +80,11 @@ export async function createCashfreeOrder(opts: {
   returnUrl?: string;
   note?: string;
   plan?: { planId: string; therapistId: string; months: number; modules: string[]; requestId?: string };
+  /** A top-up purchase (lib/billing/topUps.ts); topUpRequestId when paying for an approved request. */
+  topUp?: { therapistId: string; topUpKind: TopUpKind; topUpAmount: number; topUpPackId?: string | null; topUpRequestId?: string };
   coupon?: { couponId: string; couponCode: string; discount: number };
+  /** The sale offer that priced it (never together with a coupon). */
+  offer?: { offerId: string; offerName: string; discount: number };
 }) {
   // customer_id: 3-50 alphanumerics. order_id: 3-45 of [A-Za-z0-9_-].
   const customerId = `u${opts.uid.replace(/[^A-Za-z0-9]/g, '')}`.slice(0, 50).padEnd(3, '0');
@@ -87,7 +100,9 @@ export async function createCashfreeOrder(opts: {
       orderStatus: 'ACTIVE',
       environment: cashfreeEnv(),
       ...(opts.plan ?? {}),
+      ...(opts.topUp ?? {}),
       ...(opts.coupon ?? {}),
+      ...(opts.offer ?? {}),
     },
   });
 
@@ -170,7 +185,7 @@ export async function syncCashfreeOrder(orderId: string, opts: { fromWebhook?: b
     // only one of them changes the row and sends.
     let failedAttempt = false;
     if (
-      latest && orderStatus !== 'PAID' && existing.planId &&
+      latest && orderStatus !== 'PAID' && (existing.planId || existing.topUpKind) &&
       (latest.payment_status === 'FAILED' || latest.payment_status === 'USER_DROPPED') &&
       !(existing.paymentStatus === latest.payment_status && existing.cfPaymentId === String(latest.cf_payment_id))
     ) {
@@ -181,8 +196,12 @@ export async function syncCashfreeOrder(orderId: string, opts: { fromWebhook?: b
       failedAttempt = claim.count === 1;
     }
 
-    await appDb.payment.update({
-      where: { id: orderId },
+    // Only a PAID result may write over the row unconditionally. Anything else
+    // is written only while the row is still not PAID: a browser poll that
+    // read the order before the webhook marked it PAID must not take it back
+    // to ACTIVE (that would also free a coupon use, which counts PAID rows).
+    await appDb.payment.updateMany({
+      where: orderStatus === 'PAID' ? { id: orderId } : { id: orderId, orderStatus: { not: 'PAID' } },
       data: {
         orderStatus,
         cfPaymentId: latest ? String(latest.cf_payment_id) : existing.cfPaymentId,
@@ -205,16 +224,26 @@ export async function syncCashfreeOrder(orderId: string, opts: { fromWebhook?: b
       const paidAmount = Math.round(Number(order.order_amount) * 100);
       const expectedAmount = Math.round(Number(existing.amount) * 100);
       if (paidAmount === expectedAmount && order.order_currency === existing.currency) {
-        const activated = await activatePaidPlan(orderId);
-        if (activated) await sendPaymentEmails(orderId, true);
+        // An order buys a plan or a top-up; each activation is a no-op for the other.
+        let activated = await activatePaidPlan(orderId);
+        if (!activated) {
+          const topUp = await activatePaidTopUp(orderId);
+          activated = Boolean(topUp);
+          if (topUp?.duplicate) {
+            await alertDuplicatePayment(orderId, topUp.therapistId, `${topUp.label} top-up`, topUp.amount,
+              'The top-up request this order paid for had already started, so a second top-up was started for it.');
+          }
+        }
+        // deliver() caps the wait, so slow SMTP can't hold up the webhook's 200.
+        if (activated) await deliver(sendPaymentEmails(orderId, true));
       } else {
         console.error(
           `[cashfree] order ${orderId} is PAID but does not match the stored order ` +
-            `(amount ${order.order_amount} ${order.order_currency} vs ${existing.amount} ${existing.currency}); plan not activated`
+            `(amount ${order.order_amount} ${order.order_currency} vs ${existing.amount} ${existing.currency}); nothing activated`
         );
       }
     }
-    if (failedAttempt) await sendPaymentEmails(orderId, false);
+    if (failedAttempt) await deliver(sendPaymentEmails(orderId, false));
   }
 
   return { order, payments, existing };
@@ -228,20 +257,53 @@ export async function syncCashfreeOrder(orderId: string, opts: { fromWebhook?: b
  * webhook retry or status check tries again.
  */
 async function activatePaidPlan(orderId: string): Promise<boolean> {
-  return appDb.$transaction(async (tx) => {
+  const result = await appDb.$transaction(async (tx) => {
     const payment = await tx.payment.findUnique({ where: { id: orderId } });
-    if (!payment?.planId || !payment.therapistId || !payment.months || payment.subscriptionId) return false;
+    if (!payment?.planId || !payment.therapistId || !payment.months || payment.subscriptionId) return null;
 
     const subscriptionId = randomUUID();
     const claimed = await tx.payment.updateMany({
       where: { id: orderId, subscriptionId: null },
       data: { subscriptionId },
     });
-    if (claimed.count === 0) return false;
+    if (claimed.count === 0) return null;
 
     // Honour the purchase even if the plan was deactivated after checkout.
     const plan = await tx.plan.findUnique({ where: { id: payment.planId } });
     if (!plan) throw new Error(`Plan ${payment.planId} for paid order ${orderId} no longer exists`);
+
+    // Two orders for one purchase (a double click, or a second checkout after
+    // closing the first) can both be paid. The money is taken either way, so
+    // the payment is still honoured below, but admins are told so they can
+    // refund. For an approved request, only the first payment moves it from
+    // AWAITING_PAYMENT (the conditional update is the claim; a concurrent one
+    // waits on the row lock and then sees APPROVED).
+    let duplicate: string | null = null;
+    if (payment.requestId) {
+      const { count } = await tx.subscriptionRequest.updateMany({
+        where: { id: payment.requestId, status: 'AWAITING_PAYMENT' },
+        data: { status: 'APPROVED', modules: payment.modules },
+      });
+      if (count === 0) {
+        duplicate = 'The plan request this order paid for had already been paid for or closed.';
+        await tx.subscriptionRequest.updateMany({
+          where: { id: payment.requestId },
+          data: { status: 'APPROVED', modules: payment.modules },
+        });
+      }
+    } else {
+      const recent = await tx.payment.count({
+        where: {
+          id: { not: orderId },
+          therapistId: payment.therapistId,
+          planId: payment.planId,
+          orderStatus: 'PAID',
+          subscriptionId: { not: null },
+          paidAt: { gte: new Date(Date.now() - 60 * 60 * 1000) },
+        },
+      });
+      if (recent > 0) duplicate = 'Another payment for the same plan by this therapist was activated in the last hour.';
+    }
 
     await activatePlan(tx, {
       therapistId: payment.therapistId,
@@ -251,18 +313,28 @@ async function activatePaidPlan(orderId: string): Promise<boolean> {
       subscriptionId,
     });
 
-    // The approved request this paid for is done; close any other open one,
-    // so approving it later can't replace the plan that was just paid for.
-    if (payment.requestId) {
-      await tx.subscriptionRequest.updateMany({
-        where: { id: payment.requestId },
-        data: { status: 'APPROVED', modules: payment.modules },
-      });
-    }
+    // Close any other open request, so approving it later can't replace the
+    // plan that was just paid for.
     await closeOpenRequests(tx, payment.therapistId, payment.requestId);
     console.log(`[cashfree] order ${orderId} paid — activated ${plan.name} for therapist ${payment.therapistId}`);
-    return true;
+    return { duplicate, therapistId: payment.therapistId, what: `${plan.name} plan`, amount: Number(payment.amount) };
   });
+  if (!result) return false;
+  if (result.duplicate) await alertDuplicatePayment(orderId, result.therapistId, result.what, result.amount, result.duplicate);
+  return true;
+}
+
+/** Emails admins about a payment that may be a second charge. Never throws. */
+export async function alertDuplicatePayment(orderId: string, therapistId: string, what: string, amount: number, reason: string) {
+  console.warn(`[cashfree] order ${orderId}: possible duplicate payment (${reason})`);
+  try {
+    const contact = await therapistContact(therapistId);
+    await deliver(alertAdmins('billing', duplicatePaymentAlert({
+      therapistName: contact?.fullName ?? 'A therapist', what, amount, orderId, reason,
+    })));
+  } catch (e) {
+    console.error(`[cashfree] duplicate payment alert for ${orderId} not sent`, e);
+  }
 }
 
 /**
@@ -273,6 +345,26 @@ async function activatePaidPlan(orderId: string): Promise<boolean> {
 async function sendPaymentEmails(orderId: string, ok: boolean) {
   try {
     const payment = await appDb.payment.findUnique({ where: { id: orderId } });
+    if (payment?.topUpKind && payment.topUpAmount) {
+      const [contact, payerEmail, topUp] = await Promise.all([
+        therapistContact(payment.therapistId),
+        emailForUser(payment.userId),
+        payment.topUpId ? appDb.topUp.findUnique({ where: { id: payment.topUpId }, select: { expiresAt: true } }) : null,
+      ]);
+      const label = topUpLabel(payment.topUpKind, payment.topUpAmount);
+      const amount = Number(payment.amount);
+      const to = payerEmail ?? contact?.email;
+      await Promise.all([
+        ok
+          ? notify('billing', to, topUpReceiptEmail({
+              firstName: contact?.firstName, label, amount, orderId: payment.id,
+              paidAt: payment.paidAt ?? new Date(), expiresAt: topUp?.expiresAt ?? null,
+            }))
+          : notify('billing', to, topUpFailedEmail({ firstName: contact?.firstName, label, amount, orderId: payment.id })),
+        alertAdmins('billing', topUpPaymentAlert({ ok, therapistName: contact?.fullName ?? 'A therapist', label, amount, orderId: payment.id })),
+      ]);
+      return;
+    }
     if (!payment?.planId) return;
     const [plan, contact, payerEmail, subscription] = await Promise.all([
       appDb.plan.findUnique({ where: { id: payment.planId }, select: { name: true } }),
@@ -294,6 +386,7 @@ async function sendPaymentEmails(orderId: string, ok: boolean) {
             amount,
             discount: payment.discount != null ? Number(payment.discount) : null,
             couponCode: payment.couponCode,
+            offerName: payment.offerName,
             orderId: payment.id,
             paidAt: payment.paidAt ?? new Date(),
             periodEnd: subscription?.currentPeriodEnd ?? null,

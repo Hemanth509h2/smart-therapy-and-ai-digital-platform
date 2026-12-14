@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { usePracticeData } from '@/hooks/usePracticeData';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -20,8 +20,10 @@ import { Play } from 'lucide-react';
 import { toast } from '@/components/practice/ui';
 import { AddClientDialog, StartSessionDialog } from '@/components/practice/dialogs';
 import { MODULE_CATEGORIES, resolveAllowedModuleIds } from '@/lib/modules';
+import { MODULE_DETAILS, type Approach } from '@/lib/moduleDetails';
 import { useModuleSettings } from '@/hooks/useModuleSettings';
 import { useActivePlan } from '@/hooks/useActivePlan';
+import { promptForPlan } from '@/lib/api';
 import { useErrorToast } from '@/components/practice/useErrorToast';
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -33,37 +35,7 @@ const CATEGORY_LABEL: Record<string, string> = {
   skill: 'Skill Development',
 };
 
-type Approach = 'CBT' | 'DBT';
-
-// Card copy, the skill each module targets, a typical run length, and which
-// therapeutic approach it draws on (drives the CBT / DBT filters).
-const META: Record<string, { blurb: string; focus: string; minutes: string; approaches?: Approach[] }> = {
-  'word-building': { blurb: 'Construct words from letters and sounds.', focus: 'Language', minutes: '5–10' },
-  'whack-a-mole-math': { blurb: 'Math facts practice through whack-a-mole gameplay.', focus: 'Attention', minutes: '5–10' },
-  'pixel-art-coding': { blurb: 'Learn coding basics through pixel art creation.', focus: 'Creativity', minutes: '10–15' },
-  'bubble-splash': { blurb: 'Pop bubbles to practice letter-number recognition.', focus: 'Visual Processing', minutes: '5–10' },
-  'n-back-challenge': { blurb: 'Dual n-back working memory training.', focus: 'Working Memory', minutes: '10–15' },
-  maze: { blurb: 'Navigate mazes to build focus and planning.', focus: 'Planning', minutes: '10–15' },
-  'simon-says': { blurb: 'Follow pattern sequences with increasing difficulty.', focus: 'Inhibitory Control', minutes: '5–10' },
-  '5-4-3-2-1-grounding': { blurb: 'Sensory grounding exercise for anxiety management.', focus: 'Grounding', minutes: '5–10', approaches: ['DBT'] },
-  'emotional-charades': { blurb: 'Identify and express emotions through play.', focus: 'Emotional Literacy', minutes: '10–15' },
-  'virtual-box-popping': { blurb: 'Pop boxes to release built-up tension safely.', focus: 'Tension Release', minutes: '5–10', approaches: ['DBT'] },
-  'worry-box': { blurb: 'Write worries down and set them aside in a box.', focus: 'Externalisation', minutes: '5–10', approaches: ['CBT'] },
-  'drag-drop-sorting': { blurb: 'Sort objects by shape, colour and category.', focus: 'Cognitive Skills', minutes: '5–10' },
-  'social-story-sequencing': { blurb: 'Put everyday social stories in the right order.', focus: 'Social Skills', minutes: '10–15' },
-  'virtual-shop': { blurb: 'Practise everyday shopping and handling money.', focus: 'Life Skills', minutes: '10–15' },
-  'emotion-wheel': { blurb: 'Explore and name the full spectrum of emotions.', focus: 'Emotion Awareness', minutes: '5–10', approaches: ['DBT'] },
-  'defusion-river': { blurb: 'Watch thoughts float by like leaves on a river.', focus: 'Defusion (ACT)', minutes: '10–15' },
-  'thought-challenger': { blurb: 'Challenge and reframe unhelpful thoughts.', focus: 'Cognitive Restructuring', minutes: '10–15', approaches: ['CBT'] },
-  'micro-quest-board': { blurb: 'Complete small, achievable therapeutic quests.', focus: 'Behavioural Activation', minutes: '10–15', approaches: ['CBT'] },
-  'values-card-sort': { blurb: 'Sort and prioritise personal values.', focus: 'Values (ACT)', minutes: '10–15' },
-  'worry-vault': { blurb: 'Lock worries away until a scheduled worry time.', focus: 'Worry Time', minutes: '5–10', approaches: ['CBT'] },
-  'facts-vs-feelings': { blurb: 'Separate what happened from how it felt.', focus: 'Reality Testing', minutes: '5–10', approaches: ['CBT'] },
-  'story-choice-adventure': { blurb: 'Learn about consequences through interactive choices.', focus: 'Decision Making', minutes: '10–15' },
-  'emotion-detective': { blurb: 'Work out how others feel in real-life situations.', focus: 'Empathy', minutes: '10–15' },
-  'build-together': { blurb: 'Combine what you each know to build something.', focus: 'Collaboration', minutes: '10–15' },
-  'treasure-quest': { blurb: 'Interactive 3D clue hunt — follow clues and explore Grandmother’s study room to find the hidden chest.', focus: '3D Exploration & Communication', minutes: '10–15' },
-};
+const META = MODULE_DETAILS;
 
 interface ModuleCard {
   id: string;
@@ -120,6 +92,11 @@ function ModulesInner() {
   // loading) counts as allowed; /modules/try checks again.
   const hasPlan = useActivePlan(isTherapist ? profile?.id : undefined);
   const canOpenAlone = isTherapist && hasPlan !== false;
+  // Using a module in a session starts one: with no active plan, offer a plan instead.
+  const openLaunch = (m: { id: string; name: string }) =>
+    hasPlan === false
+      ? promptForPlan('You need an active plan to start a session. Choose a plan to continue.')
+      : setLaunch(m);
 
   const [filter, setFilter] = useState('All');
   const [search, setSearch] = useState('');
@@ -203,7 +180,7 @@ function ModulesInner() {
         </div>
         <div className="phead__acts">
           {isTherapist && (
-            <Btn icon={<IconPlus />} variant="primary" onClick={() => setLaunch({ id: '', name: '' })}>
+            <Btn icon={<IconPlus />} variant="primary" onClick={() => openLaunch({ id: '', name: '' })}>
               Start a Session
             </Btn>
           )}
@@ -256,7 +233,7 @@ function ModulesInner() {
                           : canOpenAlone
                             // Opens the module on its own, no session needed.
                             ? router.push(`/modules/try/${m.id}`)
-                            : setLaunch({ id: m.id, name: m.name })
+                            : openLaunch({ id: m.id, name: m.name })
                       }
                     >
                       <IconArrowRightXs />
@@ -312,7 +289,7 @@ function ModulesInner() {
                       <Btn
                         sm
                         icon={<IconSessions />}
-                        onClick={() => setLaunch({ id: m.id, name: m.name })}
+                        onClick={() => openLaunch({ id: m.id, name: m.name })}
                         aria-label={`Use in session: ${m.name}`}
                       >
                         Use in session

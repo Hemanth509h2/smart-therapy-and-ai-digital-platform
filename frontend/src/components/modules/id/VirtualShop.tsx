@@ -12,7 +12,7 @@ import { pressable } from '@/lib/a11y'
 
 // Store-aisle backdrop for the shop canvas. Washed-out photography, so the
 // product tiles and wallet sit on translucent white panels above it.
-const VS_SCENE = `/assets/modules/Background/${encodeURIComponent('Virtual shop.png')}`
+const VS_SCENE = `/assets/modules/Background/${encodeURIComponent('Virtual shop.webp')}`
 
 interface VirtualShopProps {
   sessionId: string
@@ -194,7 +194,6 @@ export default function VirtualShop({ sessionId, role, isLocked }: VirtualShopPr
   useEffect(() => () => { staadCancel() }, [])
 
 
-  const csym = CURRENCIES[currency] || '₹'
 
   const filteredItems = useMemo(() => {
     if (aisle === 'all') return SHOP_ITEMS
@@ -213,11 +212,6 @@ export default function VirtualShop({ sessionId, role, isLocked }: VirtualShopPr
   const balanceColor = balanceRatio > 0.5 ? '#1F7A44' : balanceRatio > 0.2 ? '#B45309' : '#c8602a'
 
   const listItemIds = useMemo(() => new Set(shoppingList.map(l => l.itemId)), [shoppingList])
-  const listQuantities = useMemo(() => {
-    const m = new Map<string, number>()
-    for (const l of shoppingList) m.set(l.itemId, l.quantity)
-    return m
-  }, [shoppingList])
 
   const allListItemsInBasket = useMemo(() => {
     for (const l of shoppingList) {

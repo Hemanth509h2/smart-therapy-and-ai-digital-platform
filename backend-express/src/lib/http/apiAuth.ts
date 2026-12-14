@@ -3,9 +3,12 @@ import type { UserStatus } from '@prisma/client';
 import type { AdminRole } from '.prisma/app-client';
 import { adminAuth } from '@/lib/core/firebaseAdmin';
 import { appDb, prisma } from '@/lib/core/db';
+import { background, isWorkers } from '@/lib/core/runtime';
 import { can, type AdminPermission } from '@/lib/admin/adminRoles';
 import { logPath, queryParams, reply } from '@/lib/http/reply';
 import { markAuthenticated } from '@/lib/http/accessLog';
+import { hit } from '@/lib/http/rateLimit';
+import { redisClaim, redisDel, redisGet, redisKey, redisSetLater } from '@/lib/core/redis';
 
 /**
  * Verifies the Firebase ID token sent by the client in the
@@ -22,26 +25,59 @@ import { markAuthenticated } from '@/lib/http/accessLog';
  *   const { uid } = auth;
  *
  * Suspended accounts (User.status = SUSPENDED) are rejected with 403.
+ * Each signed-in user is also held to PER_USER_PER_MIN requests a minute.
  */
 export async function requireAuth(request: Request) {
   const auth = await verifyIdentity(request);
   if (!auth.ok) return auth;
   // Recorded in the security access log once the response is sent.
   markAuthenticated(request, auth.uid);
+  const throttled = userThrottle(auth.uid);
+  if (throttled) return { ok: false as const, response: throttled };
   const blocked = await accountBlock(auth.uid);
   if (blocked) return { ok: false as const, response: blocked };
   return auth;
 }
 
+// Per signed-in user, all routes together. In-memory, so per server instance:
+// a brake on runaway pages, scripts and stolen tokens, not a precise quota.
+// Expensive routes have their own, tighter shared limits.
+const PER_USER_PER_MIN = 300;
+const USER_BURST = { name: 'user-burst', limit: PER_USER_PER_MIN, windowMs: 60_000 };
+
+function userThrottle(uid: string) {
+  const r = hit(USER_BURST, uid);
+  if (!r.limited) return null;
+  return reply(
+    { error: 'Too many requests in a short time. Wait a moment and try again.', code: 'RATE_LIMITED', retryAfter: r.retryAfterSeconds },
+    429,
+  );
+}
+
 // Account status is checked on every authenticated request, so cache it
-// briefly per process. Suspending calls invalidateAccountStatus() so the
-// instance that handled it applies it at once; others within STATUS_TTL_MS.
+// briefly: per process, then in Redis (shared by all instances), then
+// Postgres. Suspending calls invalidateAccountStatus(), which clears both, so
+// it applies at once; an instance's own memory copy within STATUS_TTL_MS.
+// If Redis can't be cleared at that moment, its copy expires within
+// STATUS_TTL_MS too.
 const STATUS_TTL_MS = 30_000;
 const LAST_SEEN_EVERY_MS = 5 * 60_000;
 const statusCache = new Map<string, { status: UserStatus | null; at: number; seenAt: number }>();
+const NO_USER = '-';
+const statusKey = (uid: string) => redisKey('auth-status', uid);
 
-export function invalidateAccountStatus(uid: string) {
+export async function invalidateAccountStatus(uid: string) {
   statusCache.delete(uid);
+  await redisDel(statusKey(uid));
+}
+
+async function loadStatus(uid: string): Promise<UserStatus | null> {
+  const cached = await redisGet(statusKey(uid));
+  if (typeof cached === 'string') return cached === NO_USER ? null : (cached as UserStatus);
+  const user = await prisma.user.findUnique({ where: { id: uid }, select: { status: true } });
+  const status = user?.status ?? null;
+  redisSetLater(statusKey(uid), status ?? NO_USER, STATUS_TTL_MS);
+  return status;
 }
 
 async function accountBlock(uid: string) {
@@ -49,8 +85,7 @@ async function accountBlock(uid: string) {
   let entry = statusCache.get(uid);
   if (!entry || now - entry.at > STATUS_TTL_MS) {
     try {
-      const user = await prisma.user.findUnique({ where: { id: uid }, select: { status: true } });
-      entry = { status: user?.status ?? null, at: now, seenAt: entry?.seenAt ?? 0 };
+      entry = { status: await loadStatus(uid), at: now, seenAt: entry?.seenAt ?? 0 };
       statusCache.set(uid, entry);
     } catch (err: any) {
       // Fail open: if the DB is unreachable the route's own queries fail too.
@@ -63,9 +98,17 @@ async function accountBlock(uid: string) {
   }
   if (entry.status && now - entry.seenAt > LAST_SEEN_EVERY_MS) {
     entry.seenAt = now;
-    prisma.user.update({ where: { id: uid }, data: { lastSeenAt: new Date() } }).catch(() => {});
+    background(touchLastSeen(uid));
   }
   return null;
+}
+
+// At most one lastSeenAt write per user per LAST_SEEN_EVERY_MS across all
+// instances (Redis decides who writes); per instance when Redis can't answer.
+async function touchLastSeen(uid: string) {
+  const first = await redisClaim(redisKey('auth-seen', uid), LAST_SEEN_EVERY_MS);
+  if (first === false) return;
+  await prisma.user.update({ where: { id: uid }, data: { lastSeenAt: new Date() } });
 }
 
 /**
@@ -75,13 +118,13 @@ async function accountBlock(uid: string) {
  * Google APIs.
  *
  * It would let anyone act as any user, so it is refused in production: when
- * NODE_ENV is 'production' or the app runs on Vercel, the flag is ignored and
- * an error is logged once.
+ * NODE_ENV is 'production' or the app runs on Vercel or Cloudflare Workers,
+ * the flag is ignored and an error is logged once.
  */
 let bypassRefusalLogged = false;
 export function authBypassActive(): boolean {
   if (process.env.AUTH_DISABLED !== 'true') return false;
-  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL || isWorkers()) {
     if (!bypassRefusalLogged) {
       bypassRefusalLogged = true;
       console.error('[auth] AUTH_DISABLED=true is ignored in production. Remove it from the environment.');
@@ -159,20 +202,17 @@ async function verifyIdentity(request: Request) {
  * requireAuth + DB role check: only users whose User row has role 'ADMIN'
  * may proceed. Use for every /api/admin/* handler, passing the permission
  * the handler needs (see lib/adminRoles.ts); omit it only for endpoints every
- * admin role may use. Admin APIs are also rate limited per admin.
+ * admin role may use. Admin APIs are rate limited per admin by requireAuth.
  */
 export async function requireAdmin(request: Request, permission?: AdminPermission) {
   const auth = await requireAuth(request);
   if (!auth.ok) return auth;
 
-  if (rateLimited(auth.uid)) {
-    return {
-      ok: false as const,
-      response: reply({ error: 'Too many requests in a short time. Wait a moment and try again.' }, 429),
-    };
-  }
-
-  const user = await prisma.user.findUnique({ where: { id: auth.uid }, select: { role: true } });
+  // Two databases, independent reads: one round trip instead of two.
+  const [user, admin] = await Promise.all([
+    prisma.user.findUnique({ where: { id: auth.uid }, select: { role: true } }),
+    appDb.profileAdmin.findUnique({ where: { userId: auth.uid }, select: { adminRole: true } }),
+  ]);
   if (user?.role !== 'ADMIN') {
     console.warn(`[auth] 403 ${logPath(request)} — uid ${auth.uid} is not an ADMIN`);
     return {
@@ -182,7 +222,6 @@ export async function requireAdmin(request: Request, permission?: AdminPermissio
   }
   // Admins created before roles existed have no ProfileAdmin row: treat as
   // SUPER_ADMIN, matching the column default.
-  const admin = await appDb.profileAdmin.findUnique({ where: { userId: auth.uid }, select: { adminRole: true } });
   const adminRole: AdminRole = admin?.adminRole ?? 'SUPER_ADMIN';
   if (permission && !can(adminRole, permission)) {
     return {
@@ -194,22 +233,6 @@ export async function requireAdmin(request: Request, permission?: AdminPermissio
 }
 
 export type AdminAuth = Extract<Awaited<ReturnType<typeof requireAdmin>>, { ok: true }>;
-
-// Fixed one-minute window per admin. In-memory, so per server instance — a
-// brake on runaway scripts and stolen tokens, not a precise quota.
-const RATE_LIMIT_PER_MIN = 300;
-const rateWindows = new Map<string, { start: number; count: number }>();
-
-function rateLimited(uid: string) {
-  const now = Date.now();
-  const w = rateWindows.get(uid);
-  if (!w || now - w.start > 60_000) {
-    rateWindows.set(uid, { start: now, count: 1 });
-    return false;
-  }
-  w.count++;
-  return w.count > RATE_LIMIT_PER_MIN;
-}
 
 /**
  * Step-up check for destructive admin actions (removing admins, suspending

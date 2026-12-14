@@ -37,3 +37,7 @@ Thumbs.db
 
 # TypeScript
 *.tsbuildinfo
+
+# Cloudflare Workers (wrangler): local secrets and build cache
+.dev.vars*
+.wrangler/

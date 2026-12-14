@@ -790,6 +790,7 @@ export default function NBackChallenge({ sessionId, role, isLocked }: NBackChall
         module: 'n-back-challenge',
         type: 'completed',
         detail: `Completed a ${r.n}-back working-memory round (${r.stimTypeLabel}) with ${r.accuracy}% accuracy (${r.hits} hits, ${r.misses} misses)`,
+        metrics: { accuracyPct: r.accuracy, score: r.hits, errors: r.misses },
       })
     }
     const t = setTimeout(writeResult, RESULT_SETTLE_MS)

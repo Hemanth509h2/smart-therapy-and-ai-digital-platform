@@ -26,13 +26,11 @@ const WB_CHIME = A('Success_Chime_Correct_Word (1).wav')
    in as a `screen`-blended layer over the pastel plate below — screen leaves
    the black matte untouched and only lifts the artwork, which both knocks the
    matte out and can never darken the canvas under the dark body copy. */
-const WB_SCENE = `/assets/modules/Background/${encodeURIComponent('word building.png')}`
+const WB_SCENE = `/assets/modules/Background/${encodeURIComponent('word building.webp')}`
 
-/* The per-letter phonics clips (letter_a.mp3 … letter_z.mp3, extracted from
-   word_audio_A-Z.zip) deliberately have no automatic caller. Each clip names a
-   word for its letter ("A … Apple"), so firing one every time a tile was picked
-   up meant a word was spoken on every selection. The word is now spoken only on
-   request (Say It) and on a correct, checked answer. */
+/* No sound plays when a tile is picked up: speaking a word on every selection
+   was noisy. The word is spoken only on request (Say It) and on a correct,
+   checked answer. */
 
 /* One-shot success chime, lazily created so nothing touches window during SSR. */
 let wbChime: HTMLAudioElement | null = null

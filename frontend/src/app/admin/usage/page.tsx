@@ -50,6 +50,30 @@ interface ProfessionalUsage {
   cost: { aiAnalysisInr: number; aiReportInr: number; transcriptionInr: number; videoInr: number };
   estCostInr: number;
   netInr: number;
+  /** Sessions completed in the range. */
+  completedSessions: number;
+  /** This month (IST) against the plan's limits; max null = unlimited or no plan. */
+  planUsage: Record<'clients' | 'sessions' | 'aiReports', LimitUse>;
+}
+
+interface LimitUse {
+  used: number;
+  max: number | null;
+}
+
+// "31 / 40", red at or over the limit, amber from 80%.
+function LimitCell({ label, use }: { label: string; use: LimitUse }) {
+  const ratio = use.max == null ? 0 : use.max === 0 ? (use.used > 0 ? 1 : 0) : use.used / use.max;
+  const color = use.max != null && ratio >= 1 ? '#dc2626' : ratio >= 0.8 ? '#b45309' : 'var(--ink)';
+  return (
+    <div className="whitespace-nowrap text-xs">
+      <span style={{ color: 'var(--ink-muted)' }}>{label} </span>
+      <span className="font-semibold tabular-nums" style={{ color }}>
+        {num(use.used)}
+        {use.max != null ? ` / ${num(use.max)}` : ''}
+      </span>
+    </div>
+  );
 }
 
 interface Usage {
@@ -66,6 +90,7 @@ interface Usage {
     professionals: number;
     activeProfessionals: number;
     sessions: number;
+    completedSessions: number;
     videoMinutes: number;
     aiAnalyses: number;
     aiReports: number;
@@ -148,6 +173,8 @@ const SORT_VALUE: Record<string, (r: ProfessionalUsage) => number | string> = {
   name: (r) => r.name.toLowerCase(),
   clients: (r) => r.clients,
   sessions: (r) => r.sessions,
+  completed: (r) => r.completedSessions,
+  planReports: (r) => r.planUsage.aiReports.used,
   video: (r) => r.videoMinutes,
   ai: (r) => r.aiAnalyses,
   reports: (r) => r.aiReports,
@@ -211,6 +238,13 @@ export default function AdminUsagePage() {
       { header: 'Last seen', value: (r) => r.lastSeenAt },
       { header: 'Clients', value: (r) => r.clients },
       { header: 'Sessions', value: (r) => r.sessions },
+      { header: 'Completed sessions', value: (r) => r.completedSessions },
+      { header: 'Clients (plan)', value: (r) => r.planUsage.clients.used },
+      { header: 'Client limit', value: (r) => r.planUsage.clients.max ?? '' },
+      { header: 'Sessions this month (plan)', value: (r) => r.planUsage.sessions.used },
+      { header: 'Session limit / month', value: (r) => r.planUsage.sessions.max ?? '' },
+      { header: 'AI reports this month (plan)', value: (r) => r.planUsage.aiReports.used },
+      { header: 'AI report limit / month', value: (r) => r.planUsage.aiReports.max ?? '' },
       { header: 'Video minutes', value: (r) => r.videoMinutes },
       { header: 'AI analyses', value: (r) => r.aiAnalyses },
       { header: 'AI reports', value: (r) => r.aiReports },
@@ -258,12 +292,25 @@ export default function AdminUsagePage() {
     nameColumn,
     right('clients', 'Clients', 'clients', (r) => num(r.clients)),
     right('sessions', 'Sessions', 'sessions', (r) => num(r.sessions)),
+    right('completed', 'Completed', 'completed', (r) => num(r.completedSessions)),
     right('video', 'Video', 'video', (r) => `${num(r.videoMinutes)} min`),
     right('ai', 'AI analyses', 'ai', (r) => num(r.aiAnalyses)),
     right('reports', 'AI reports', 'reports', (r) => num(r.aiReports)),
     right('transcribed', 'Transcribed', 'transcribed', (r) => `${num(r.transcriptionMinutes)} min`),
     right('modules', 'Modules', 'modules', (r) => num(r.moduleLaunches)),
     right('storage', 'Storage', 'storage', (r) => bytes(r.storageBytes)),
+    {
+      key: 'plan',
+      header: 'This month vs plan',
+      sortKey: 'planReports',
+      render: (r) => (
+        <div className="min-w-[150px]">
+          <LimitCell label="Clients" use={r.planUsage.clients} />
+          <LimitCell label="Sessions" use={r.planUsage.sessions} />
+          <LimitCell label="AI reports" use={r.planUsage.aiReports} />
+        </div>
+      ),
+    },
     right('lastSeen', 'Last seen', 'lastSeen', (r) => <span style={{ color: 'var(--ink-muted)' }}>{timeAgo(r.lastSeenAt)}</span>),
     right('cost', 'Est. cost', 'cost', (r) => <span className="font-semibold">{inr(r.estCostInr)}</span>),
   ];
@@ -311,7 +358,7 @@ export default function AdminUsagePage() {
           </div>
 
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-            <StatCard label="Video sessions" value={num(t.sessions)} hint={`${num(t.videoMinutes)} min · ${inr(t.videoCostInr)}`} icon={<Video className="h-4 w-4" />} />
+            <StatCard label="Video sessions" value={num(t.sessions)} hint={`${num(t.completedSessions)} completed · ${num(t.videoMinutes)} min · ${inr(t.videoCostInr)}`} icon={<Video className="h-4 w-4" />} />
             <StatCard label="AI analyses" value={num(t.aiAnalyses)} hint={`${inr(t.aiCostInr)} at ${inr(data.rates.aiAnalysisInr)} each`} icon={<Brain className="h-4 w-4" />} />
             <StatCard label="AI reports" value={num(t.aiReports)} hint={`${inr(t.aiReportCostInr)} at ${inr(data.rates.aiReportInr)} each`} icon={<FileText className="h-4 w-4" />} />
             <StatCard

@@ -8,8 +8,17 @@ export const SETTING_DEFAULTS = {
   // Therapists request a plan (with any coupon), an admin approves it, then
   // they pay. Off: they pay at once. A ₹0 total never goes to Cashfree.
   'billing.approvalBeforePayment': true,
+  // Top-ups (extra sessions, clients, AI reports): on, an admin approves each
+  // request before the therapist pays; off, they pay at once.
+  'billing.topUpApprovalBeforePayment': false,
+  // Custom-amount top-ups: INR per unit; 0 = the therapist can't pick their
+  // own amount of that kind (packs still apply).
+  'billing.customTopUp.sessionInr': 0,
+  'billing.customTopUp.clientInr': 0,
+  'billing.customTopUp.aiReportInr': 0,
+  'billing.customTopUp.sttMinuteInr': 0,
   'retention.transcriptHours': 24,
-  'support.email': 'om.cofounder@staad.in',
+  'support.email': 'support@staad.in',
   // INR cost estimates for the Usage page.
   'costs.aiAnalysisInr': 1.5,
   'costs.transcriptionMinuteInr': 0.5,
@@ -31,16 +40,33 @@ export function isSettingKey(key: string): key is SettingKey {
   return key in SETTING_DEFAULTS;
 }
 
+// Settings are read on many requests (feature switches, billing approval,
+// support address) but change rarely, so each server instance keeps them for
+// SETTINGS_TTL_MS. A save on this instance clears the copy at once; other
+// instances pick the change up within the TTL.
+const SETTINGS_TTL_MS = 30_000;
+// Only the resolved value is kept, never a pending promise: on Workers a
+// query belongs to the request that started it, so another request must not
+// await it. A miss just reads the table again.
+let cached: { at: number; value: Settings } | null = null;
+
 export async function getSettings(): Promise<Settings> {
+  if (cached && Date.now() - cached.at < SETTINGS_TTL_MS) return cached.value;
   const rows = await appDb.setting.findMany();
   const out: Record<string, unknown> = { ...SETTING_DEFAULTS };
   for (const r of rows) if (isSettingKey(r.key)) out[r.key] = r.value;
-  return out as Settings;
+  cached = { at: Date.now(), value: out as Settings };
+  return cached.value;
+}
+
+/** Call after writing to the Setting table so this instance re-reads it. */
+export function clearSettingsCache() {
+  cached = null;
 }
 
 export async function getSetting<K extends SettingKey>(key: K): Promise<Settings[K]> {
-  const row = await appDb.setting.findUnique({ where: { key } }).catch(() => null);
-  return (row?.value ?? SETTING_DEFAULTS[key]) as Settings[K];
+  const all = await getSettings().catch(() => null);
+  return (all?.[key] ?? SETTING_DEFAULTS[key]) as Settings[K];
 }
 
 // Coerce an incoming value to the default's type; returns undefined if invalid.

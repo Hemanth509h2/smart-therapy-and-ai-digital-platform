@@ -6,4 +6,6 @@ public/mediapipe
 next-env.d.ts
 .vercel
 .git
-# .env is NOT ignored: it holds only public NEXT_PUBLIC_* values, read at build time.
+# .env is NOT ignored: it holds only public NEXT_PUBLIC_* values, read at build time
+# (the Dockerfile refuses anything else). Local-only files with secrets stay out.
+.env*.local

@@ -3,17 +3,23 @@ import { prisma, appDb } from '@/lib/core/db';
 import { requireActivePlan } from '@/lib/billing/subscriptions';
 import { requireTherapist } from '@/lib/http/progressAuth';
 import { alertAdmins, deliver } from '@/lib/email/notify';
-import { safetyFlagAlert } from '@/lib/email/alerts';
+import { safetyFlagAlert } from '@/lib/email/templates';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
 import { optStr, strList } from '@/lib/http/validate';
 import { callAIService } from '@/lib/ai-service';
-import { appendCopilotEvent, checkAIConsent, getSessionActivity, getSessionTranscript } from '@/lib/sessions/transcript-store';
+import { appendCopilotEvent, getSessionActivity, hasAIConsent, readSessionDoc, transcriptFrom } from '@/lib/sessions/transcript-store';
 import { getSetting } from '@/lib/core/settings';
 import { errorResponse, logError, notYourProfile } from '@/lib/http/apiError';
-import { firebasePrivateKey } from '@/lib/core/firebaseKey';
+import { clinicalRef } from '@/lib/sessions/clinical';
 import { handle, send } from '@/lib/http/reply';
 
 export const router = Router();
+
+// "Asha K. Rao" -> "Asha". Everything after the first word is dropped before
+// the name leaves for the third-party LLM.
+function firstNameOnly(name: string | null | undefined): string {
+  return (name ?? '').trim().split(/\s+/)[0] || 'Unknown'
+}
 
 // ---- /api/ai-insight -----------------------------------------------------------
 
@@ -70,11 +76,12 @@ router.post('/ai-insight', handle(async (req, res) => {
     }
 
     // name/age/conditions are the owning therapist's descriptive input for the
-    // prompt only — not identity.
+    // prompt only — not identity. First name only: the model doesn't need the
+    // client's full name (same as the session report).
     const age = Number(clientProfile.age ?? 0)
     const sessionNumber = Number(clientProfile.sessionNumber ?? 1)
     const client = {
-      name: optStr(clientProfile.name, "The client's name", 120) ?? 'Unknown',
+      name: firstNameOnly(optStr(clientProfile.name, "The client's name", 120)),
       age: Number.isFinite(age) && age >= 0 && age <= 130 ? age : 0,
       conditions: Array.isArray(clientProfile.conditions)
         ? strList(clientProfile.conditions.map(String), "The client's conditions", 30, 100) ?? []
@@ -92,7 +99,9 @@ router.post('/ai-insight', handle(async (req, res) => {
     const sttTestMode =
       process.env.NEXT_PUBLIC_STT_TEST_MODE === 'true' &&
       process.env.NODE_ENV !== 'production'
-    const consent = await checkAIConsent(sessionId)
+    // One read of sessions/{id} serves consent, transcript and activity.
+    const sessionDoc = await readSessionDoc(sessionId)
+    const consent = hasAIConsent(sessionDoc)
     if (!consent && !sttTestMode) {
       return res.status(403).json({
           error: 'Both you and the client need to allow AI analysis before AI insights can run.',
@@ -100,16 +109,20 @@ router.post('/ai-insight', handle(async (req, res) => {
         })
     }
 
-    const existingTranscript = await getSessionTranscript(sessionId)
-    if (existingTranscript.length === 0) {
+    if (!Array.isArray(sessionDoc?.transcript) || sessionDoc!.transcript.length === 0) {
       return res.status(404).json({ error: 'There is no transcript for this session yet. AI insights appear once the conversation has been transcribed.' })
     }
 
     // Everything the AI service needs comes from here (it has no Firebase
     // access): this session's activity and notes, and this therapist's last
     // notes on this client, newest first.
+    // The AI service only reads the last `windowMinutes` (by each line's
+    // timestamp, ai/copilot/analysis.py), so only those lines are decrypted
+    // and sent; a minute of slack covers clock differences.
+    const windowMinutes = Number(transcriptWindowMinutes) || 5
+    const existingTranscript = transcriptFrom(sessionDoc, Date.now() - (windowMinutes + 1) * 60_000)
     const [activity, previousNotes] = await Promise.all([
-      getSessionActivity(sessionId),
+      getSessionActivity(sessionId, sessionDoc),
       prisma.therapistNote.findMany({
         where: { session: { therapistId: auth.therapist.id, clientId: session.clientId } },
         orderBy: { createdAt: 'desc' },
@@ -121,7 +134,7 @@ router.post('/ai-insight', handle(async (req, res) => {
       // The study material (document_chunks) is keyed by the Firebase uid.
       therapistUid: therapistId,
       client,
-      windowMinutes: Number(transcriptWindowMinutes) || 5,
+      windowMinutes,
       transcript: existingTranscript,
       moduleEvents: activity.moduleEvents,
       inCallNotes: activity.inCallNotes,
@@ -132,21 +145,10 @@ router.post('/ai-insight', handle(async (req, res) => {
       })),
     })
 
-    const { getFirestore } = await import('firebase-admin/firestore')
-    const { initializeApp, getApps, cert } = await import('firebase-admin/app')
-
-    if (!getApps().length) {
-      initializeApp({
-        credential: cert({
-          projectId: process.env.FIREBASE_PROJECT_ID,
-          clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-          privateKey: firebasePrivateKey(),
-        }),
-      })
-    }
-
-    const db = getFirestore()
-    await db.collection('sessions').doc(sessionId).set(
+    // Professional-only: the insight carries the risk level and detail, so it
+    // goes in the clinical subdocument only the therapist may read, never on
+    // the session doc the client can read.
+    await clinicalRef(sessionId).set(
       {
         aiInsight: insight,
         aiInsightGeneratedAt: new Date().toISOString(),

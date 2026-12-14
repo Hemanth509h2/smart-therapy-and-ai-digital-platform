@@ -37,6 +37,7 @@ cd ai
 python3 -m venv .venv
 source .venv/bin/activate           # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
+pip install --no-deps -r requirements-rnnoise.txt   # RNNoise noise suppression for STT
 cp .env.example .env
 ```
 

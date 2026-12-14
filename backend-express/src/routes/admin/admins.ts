@@ -7,6 +7,8 @@ import { adminAuth } from '@/lib/core/firebaseAdmin';
 import { errorResponse } from '@/lib/http/apiError';
 import type { Role } from '@prisma/client';
 import { handle, send } from '@/lib/http/reply';
+import { passwordPolicyError } from '@/lib/auth/passwordPolicy';
+import { optStr } from '@/lib/http/validate';
 
 export const router = Router();
 
@@ -81,7 +83,9 @@ router.post('/admin/admins', handle(async (req, res) => {
     const stepUp = requireRecentLogin(auth);
     if (stepUp) return send(res, stepUp);
 
-    const { email: rawEmail, password, firstName, lastName, adminRole } = req.body;
+    const { email: rawEmail, password, adminRole } = req.body;
+    const firstName = optStr(req.body.firstName, 'First name', 80);
+    const lastName = optStr(req.body.lastName, 'Last name', 80);
     const email = typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : '';
     if (!email) {
       return res.status(400).json({ error: "Enter the new admin's email address." });
@@ -89,20 +93,36 @@ router.post('/admin/admins', handle(async (req, res) => {
     if (adminRole !== undefined && !ADMIN_ROLES.includes(adminRole)) {
       return res.status(400).json({ error: 'Choose a valid admin role.' });
     }
+    if (password !== undefined && password !== null && password !== '') {
+      if (typeof password !== 'string') return res.status(400).json({ error: 'Enter a valid password.' });
+      const weak = passwordPolicyError(password, { email, names: [firstName, lastName] });
+      if (weak) return res.status(400).json({ error: weak });
+    }
 
     const firebaseAdminAuth = adminAuth();
 
     let uid: string;
     let createdFirebaseUser = false;
-    try {
-      const existing = await firebaseAdminAuth.getUserByEmail(email);
-      uid = existing.uid;
+    const existing = await firebaseAdminAuth.getUserByEmail(email).catch((e: any) => {
+      if (e?.code === 'auth/user-not-found') return null;
+      throw e;
+    });
+    if (existing) {
+      // Never set a password on, or promote, someone else's existing sign-in:
+      // that would hand the admin a therapist's or client's account (and its
+      // patient data) without proof they own the email. Those people get an
+      // admin invite, which they accept while signed in as themselves.
       if (password) {
-        await firebaseAdminAuth.updateUser(uid, { password });
+        return res.status(409).json({ error: 'An account already exists for this email, so its password can’t be set here. Send an admin invite instead.' });
       }
-    } catch {
-      if (!password || String(password).length < 6) {
-        return res.status(400).json({ error: 'Enter a password of at least 6 characters for the new admin.' });
+      const current = await prisma.user.findUnique({ where: { id: existing.uid }, select: { role: true } });
+      if (current && current.role !== 'ADMIN') {
+        return res.status(409).json({ error: 'This email belongs to a therapist or client account. Send an admin invite instead, so they accept it themselves.' });
+      }
+      uid = existing.uid;
+    } else {
+      if (!password) {
+        return res.status(400).json({ error: 'Enter a password for the new admin.' });
       }
       const created = await firebaseAdminAuth.createUser({ email, password });
       uid = created.uid;
@@ -256,12 +276,27 @@ router.delete('/admin/admins/:uid', handle(async (req, res) => {
     }
 
     const newRole: Role = target.therapist ? 'THERAPIST' : 'CLIENT';
+
+    // The ADMIN custom claim is what Firestore rules trust, so it goes first
+    // and must succeed: replace it with the new role and revoke the refresh
+    // tokens, so the next token refresh carries no ADMIN claim (an ID token
+    // already issued stays valid until it expires, at most an hour). If this
+    // fails nothing else is changed.
+    try {
+      const record = await adminAuth().getUser(target.id);
+      await adminAuth().setCustomUserClaims(target.id, { ...(record.customClaims ?? {}), role: newRole });
+      await adminAuth().revokeRefreshTokens(target.id);
+    } catch (e: any) {
+      if (e?.code !== 'auth/user-not-found') {
+        console.error('Failed to clear the admin claim for', target.id, e?.message);
+        return res.status(502).json({ error: "We couldn't remove this admin's sign-in access, so nothing was changed. Please try again." });
+      }
+    }
+
     // Not atomic across the two databases: drop the ADMIN role first, since an
     // ADMIN with no profile row counts as SUPER_ADMIN.
     await prisma.user.update({ where: { id: target.id }, data: { role: newRole } });
     await appDb.profileAdmin.deleteMany({ where: { userId: target.id } });
-
-    await setRoleClaim(target.id, newRole);
 
     await audit(req, auth, 'admin.remove', { type: 'User', id: target.id }, {
       before: { role: 'ADMIN', adminRole: target.adminRole, email: target.email },

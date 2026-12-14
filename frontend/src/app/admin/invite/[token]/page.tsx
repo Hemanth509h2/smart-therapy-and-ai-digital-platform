@@ -4,7 +4,7 @@
 // isn't an admin yet, so this deliberately doesn't use AdminPage. AuthProvider
 // lets this path through signed out and skips onboarding for it.
 
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { signOut } from 'firebase/auth';
 import { ShieldCheck } from 'lucide-react';

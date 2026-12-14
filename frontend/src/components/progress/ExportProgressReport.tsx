@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import { useState } from 'react';
 import type { ProgressMetric, ProgressReport, ProgressNote } from '@/lib/progressApi';
 import { toast } from '@/components/practice/ui';
 

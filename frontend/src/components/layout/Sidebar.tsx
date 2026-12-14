@@ -58,8 +58,9 @@ export default function Sidebar({
 
   // '/' and '/admin' only match exactly; everything else also owns its sub-routes
   // (e.g. /clients/{id}/progress keeps "Clients" highlighted).
-  const isActive = (href: string) =>
-    href === '/' || href === '/admin' ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
+  // An admin group's entry also lights up on its other tabs (match).
+  const isActive = (href: string, match: string[] = [href]) =>
+    href === '/' || href === '/admin' ? pathname === href : match.some((m) => pathname === m || pathname.startsWith(`${m}/`));
 
   // Logout asks first (LogoutConfirm) so a stray click doesn't sign out.
   const [confirmLogout, setConfirmLogout] = React.useState(false);
@@ -123,7 +124,7 @@ export default function Sidebar({
       {/* Navigation */}
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
         {navItems.map((item) => {
-          const active = isActive(item.href);
+          const active = isActive(item.href, 'match' in item ? (item.match as string[]) : undefined);
           return (
             <Link
               key={item.href}

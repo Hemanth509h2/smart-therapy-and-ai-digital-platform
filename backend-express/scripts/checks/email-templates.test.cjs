@@ -12,7 +12,8 @@ const dist = path.join(__dirname, '../../dist');
 const fmt = require(path.join(dist, 'lib/email/format.js'));
 const { renderEmail } = require(path.join(dist, 'lib/email/layout.js'));
 const t = require(path.join(dist, 'lib/email/templates.js'));
-const a = require(path.join(dist, 'lib/email/alerts.js'));
+// Admin alerts live in templates.ts too.
+const a = t;
 const notify = require(path.join(dist, 'lib/email/notify.js'));
 
 // Loading the modules reads the local .env; start from a clean slate after it.
@@ -48,6 +49,8 @@ check('no base URL in production without APP_URL', () => {
 // ── Every template, rendered twice: with a normal and a hostile APP_URL ──────
 const builders = {
   welcome: () => t.welcomeEmail({ firstName: EVIL, ...leak }),
+  passwordReset: () => t.passwordResetEmail({ firstName: EVIL, url: 'https://app.staad.in/reset-password?oobCode=abc', googleOnly: true, ...leak }),
+  passwordChanged: () => t.passwordChangedEmail({ firstName: EVIL, at: when, ...leak }),
   export: () => t.dataExportEmail({ firstName: EVIL, at: when, ...leak }),
   deleted: () => t.accountDeletedEmail({ firstName: EVIL, at: when, ...leak }),
   terms: () => t.termsAcceptedEmail({ firstName: EVIL, version: EVIL, at: when, ...leak }),
@@ -72,6 +75,7 @@ const builders = {
   alertRequest: () => a.planRequestAlert({ therapistName: EVIL, planName: EVIL, months: 1, total: 999, needsApproval: true, ...leak }),
   alertPaid: () => a.paymentAlert({ ok: true, therapistName: EVIL, planName: EVIL, amount: 999, orderId: EVIL, ...leak }),
   alertPayFailed: () => a.paymentAlert({ ok: false, therapistName: EVIL, planName: EVIL, amount: 999, orderId: EVIL, ...leak }),
+  alertDuplicate: () => a.duplicatePaymentAlert({ therapistName: EVIL, what: EVIL, amount: 999, orderId: EVIL, reason: EVIL, ...leak }),
   alertCancelled: () => a.planCancelledAlert({ therapistName: EVIL, planName: EVIL, endsAt: when, undone: false, ...leak }),
   alertEnded: () => a.plansEndedSummaryAlert({ at: when, items: [{ therapistName: EVIL, planName: EVIL, toFreeTier: true }], ...leak }),
   alertDeleted: () => a.accountDeletedAlert({ name: EVIL, email: EVIL, at: when, ...leak }),
@@ -79,6 +83,9 @@ const builders = {
   alertJob: () => a.jobFailedAlert({ job: EVIL, error: EVIL, at: when, ...leak }),
   clientScheduledLink: () => t.clientSessionEmail({ change: 'scheduled', therapistName: EVIL, when, joinUrl: 'https://app.staad.in/join/abc"><script>', ...leak }),
   clientEvilLink: () => t.clientSessionEmail({ change: 'rescheduled', therapistName: EVIL, when, previous: earlier, joinUrl: 'javascript:alert(1)', ...leak }),
+  dailySchedule: () => t.dailyScheduleEmail({ firstName: EVIL, date: when, sessions: [{ time: EVIL, clientName: EVIL }, { time: '10:00 am', clientName: '' }], ...leak }),
+  reminder: () => t.sessionReminderEmail({ therapistName: EVIL, when, inLabel: 'in about 1 hour', ...leak }),
+  reminderLink: () => t.sessionReminderEmail({ therapistName: EVIL, when, inLabel: EVIL, joinUrl: 'javascript:alert(1)', ...leak }),
   therapistLinkSent: () => t.therapistSessionEmail({ change: 'scheduled', firstName: EVIL, clientFirstName: EVIL, when, clientLinkSent: true, ...leak }),
 };
 
@@ -152,7 +159,7 @@ check('address check', () => {
   const recipients = await notify.alertRecipients('billing');
   assert.deepEqual(recipients, ['admin@example.com']);
   process.env.ADMIN_ALERT_EMAILS_SAFETY = 'safety@example.com';
-  assert.deepEqual(await notify.alertRecipients('safety'), ['safety@example.com']);
+  assert.deepEqual(await notify.alertRecipients('safety'), ['admin@example.com', 'safety@example.com']);
   passed += 2;
 
   // deliver() caps the wait.

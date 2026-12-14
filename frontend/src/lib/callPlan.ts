@@ -6,8 +6,9 @@
 // transcript. Each request opens one WebSocket with a short-lived token from
 // the backend's /api/call-plan-token (session owner + plan + AI consent).
 //
-// The plan is saved on the session doc as `callPlan`; the uploaded file is not
-// stored anywhere.
+// The plan is saved as `callPlan` in the therapist-only
+// sessions/{id}/private/clinical doc (lib/sessionClinical.ts); the uploaded
+// file is not stored anywhere.
 
 import { apiFetch } from '@/lib/api'
 import { apiErrorMessage } from '@/lib/apiError'

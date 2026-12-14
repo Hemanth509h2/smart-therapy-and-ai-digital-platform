@@ -21,7 +21,7 @@ export const REFUNDS_SECTIONS: PolicySection[] = [
     title: 'How paid Plans work',
     body: [
       [
-        'Plans are paid once, in advance, for a fixed term of 1, 3, 6 or 12 months.',
+        'Plans are paid once, in advance, for a fixed term of 1 or 3 months.',
         'The total shown before you pay is the full amount charged. There are no setup, cancellation or other hidden fees.',
         'Plans never renew or charge you automatically. We email you 7 days and 1 day before your term ends, and you decide whether to buy another term.',
       ],

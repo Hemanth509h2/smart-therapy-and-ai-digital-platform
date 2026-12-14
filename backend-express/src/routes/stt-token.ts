@@ -8,6 +8,7 @@ import { logError, notYourProfile } from '@/lib/http/apiError';
 import { handle, queryParams, send } from '@/lib/http/reply';
 import { checkAIConsent } from '@/lib/sessions/transcript-store';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { requireSttQuota } from '@/lib/billing/planLimits';
 
 export const router = Router();
 
@@ -56,6 +57,15 @@ router.get('/stt-token', handle(async (req, res) => {
     if (!secret) {
       return res.status(503).json({ error: "Transcription isn't set up on the server yet. Ask an admin to finish the transcription setup." });
     }
+
+    // Transcription minutes on the therapist's plan (soft: checked when a
+    // token is issued, so a session already transcribing finishes).
+    const overQuota = await requireSttQuota(session.therapistId);
+    if (overQuota) return send(res, overQuota);
+    // Minutes count from the first token of the session (lib/billing/planLimits.ts).
+    await prisma.session
+      .updateMany({ where: { id: sessionId, transcribedFrom: null }, data: { transcribedFrom: new Date() } })
+      .catch((e) => logError('stt-token: could not record transcription start', e));
 
     const sttToken = mintSttToken(sessionId, secret);
     return res.json({ token: sttToken });

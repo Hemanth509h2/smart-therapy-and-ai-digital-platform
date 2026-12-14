@@ -1,14 +1,16 @@
 import { createHash } from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { appDb } from '@/lib/core/db';
+import { redisKey, redisPipeline } from '@/lib/core/redis';
 import { safeErrorSummary } from '@/lib/http/apiError';
 
 /**
  * Fixed-window rate limiting, shared across server instances.
  *
- * Route limits (rejectIfLimited / limitByIp) count in the app database's
- * RateLimitBucket table, so on Vercel every function instance sees the same
- * total. Each hit is one atomic INSERT ... ON CONFLICT DO UPDATE. The key is
+ * Route limits (rejectIfLimited / limitByIp) count in Upstash Redis when it
+ * is configured (lib/core/redis.ts), else in the app database's
+ * RateLimitBucket table, so every server instance sees the same total. When
+ * Redis can't answer, the count falls back to the database. Each hit is one atomic INSERT ... ON CONFLICT DO UPDATE. The key is
  * stored only as a SHA-256 hash, so the table holds no uids or IP addresses.
  * Old buckets are deleted by the daily cleanup job.
  *
@@ -109,9 +111,19 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+// Production logs must not include raw database messages, which can contain
+// query data. Keep only a safe category / provider error code for diagnosis.
+function sharedStoreFailureReason(err: unknown): string {
+  const e = (err ?? {}) as { message?: unknown; code?: unknown; meta?: { code?: unknown } };
+  if (e.message === 'rate limit store timed out') return 'timeout after 1500ms';
+  const code = e.meta?.code ?? e.code;
+  if (typeof code === 'string' || typeof code === 'number') return `database error code ${code}`;
+  return err instanceof Error ? err.name : 'unknown error';
+}
+
 /**
- * Counts one hit across all instances. Falls back to this instance's
- * in-memory count when the database can't answer in time.
+ * Counts one hit across all instances: in Redis, else in the database, else
+ * (neither answering in time) in this instance's memory only.
  */
 export async function hitShared(opts: LimitOptions, key: string, now = Date.now()): Promise<LimitResult> {
   const local = hit(opts, key, now);
@@ -119,16 +131,25 @@ export async function hitShared(opts: LimitOptions, key: string, now = Date.now(
   if (local.limited) return local;
 
   const windowStartMs = Math.floor(now / opts.windowMs) * opts.windowMs;
+  const retryAfterSeconds = Math.max(1, Math.ceil((windowStartMs + opts.windowMs - now) / 1000));
+
+  // Redis first: one INCR per hit instead of a database write. The key is
+  // per window, so its lifetime only has to outlast the window.
+  const rk = redisKey('rl', opts.name, key, windowStartMs);
+  const r = await redisPipeline([['INCR', rk], ['PEXPIRE', rk, opts.windowMs + 60_000]]);
+  if (r && typeof r[0] === 'number') {
+    return { limited: r[0] > opts.limit, retryAfterSeconds };
+  }
+
   try {
     const count = await withTimeout(incrementShared(opts, key, new Date(windowStartMs)), DB_TIMEOUT_MS);
-    return {
-      limited: count > opts.limit,
-      retryAfterSeconds: Math.max(1, Math.ceil((windowStartMs + opts.windowMs - now) / 1000)),
-    };
+    return { limited: count > opts.limit, retryAfterSeconds };
   } catch (e) {
     if (now - lastDbErrorLog > 60_000) {
       lastDbErrorLog = now;
-      console.error('[rate-limit] shared store unavailable, using per-instance limits:', safeErrorSummary(e));
+      console.warn('[rate-limit] shared store unavailable; using per-instance limits', {
+        reason: sharedStoreFailureReason(e),
+      });
     }
     return local;
   }
@@ -156,4 +177,23 @@ export function limitByIp(opts: LimitOptions, message?: string) {
     }
     next();
   };
+}
+
+/**
+ * Baseline for the whole API, per client IP, counted in this instance's
+ * memory only (no database write per request). Generous enough for a clinic
+ * of therapists behind one office address; it stops floods and scrapers.
+ * Routes keep their own tighter limits on top.
+ */
+const API_PER_IP = { name: 'api-ip', limit: 600, windowMs: 60_000 };
+// Callers that authenticate with their own secret and come from fixed
+// addresses: the payment provider's webhook and the scheduled jobs.
+const IP_BASELINE_EXEMPT = ['/payments/cashfree/webhook', '/cron/', '/cleanup-transcripts'];
+
+export function ipBaseline(req: Request, res: Response, next: NextFunction) {
+  if (req.method === 'OPTIONS' || IP_BASELINE_EXEMPT.some((p) => req.path.startsWith(p))) return next();
+  const r = hit(API_PER_IP, clientIp(req));
+  if (!r.limited) return next();
+  res.set('Retry-After', String(r.retryAfterSeconds));
+  res.status(429).json({ error: TOO_MANY, code: 'RATE_LIMITED', retryAfter: r.retryAfterSeconds });
 }

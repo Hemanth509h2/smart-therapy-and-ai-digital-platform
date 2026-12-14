@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Download, Pencil, Plus, Power, PowerOff, TicketPercent, Trash2 } from 'lucide-react';
 import {
   AdminPage, Badge, Btn, Checkbox, ConfirmDialog, DataTable, EmptyState, ErrorBanner, Field, Input, Modal, Select,
@@ -468,7 +468,7 @@ function CouponModal({ coupon, plans, onClose, onSaved }: { coupon: Coupon | 'ne
                 type="email"
                 value={form.email}
                 onChange={(e) => set('email', e.target.value)}
-                placeholder="name@example.com"
+                placeholder="Email address"
                 aria-label="Email address"
                 className="mt-2"
               />

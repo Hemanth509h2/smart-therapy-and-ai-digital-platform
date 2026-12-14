@@ -7,6 +7,7 @@ import { adminFetch, num } from '@/lib/adminApi';
 import { caughtErrorMessage } from '@/lib/apiError';
 import { toast } from '@/components/practice/ui';
 import { BannerCard } from '@/components/admin/BannerEditor';
+import { useSupportEmail } from '@/components/SupportContactProvider';
 
 type Kind = 'announcement' | 'alert';
 type Audience = 'everyone' | 'selected';
@@ -95,7 +96,7 @@ const ALERT_TEMPLATES: { label: string; subject: string; body: string }[] = [
       "We're upgrading STAAD on [day, date], from [start] to [end] IST.\n\n" +
       "During this time you won't be able to sign in, join sessions or open your dashboard. Please move any sessions booked in that window.\n\n" +
       'Your data, notes and bookings are not affected, and everything will work normally afterwards.\n\n' +
-      'Questions? Reply to this email or write to support@staad.in.',
+      'Questions? Reply to this email or write to {{SUPPORT_EMAIL}}.',
   },
   {
     label: 'Service problem',
@@ -110,7 +111,7 @@ const ALERT_TEMPLATES: { label: string; subject: string; body: string }[] = [
     subject: 'Resolved: [feature] is working again',
     body:
       'The problem with [feature] that started at [time] IST is fixed, and everything is working normally again.\n\n' +
-      'If you still see a problem, sign out and back in, or write to support@staad.in.',
+      'If you still see a problem, sign out and back in, or write to {{SUPPORT_EMAIL}}.',
   },
 ];
 
@@ -120,6 +121,7 @@ const TEMPLATE_GAPS = [...new Set(ALERT_TEMPLATES.flatMap((t) => (t.subject + t.
 const users = (n: number) => `${num(n)} ${n === 1 ? 'user' : 'users'}`;
 
 function ComposeModal({ kind, open, onClose }: { kind: Kind; open: boolean; onClose: () => void }) {
+  const supportEmail = useSupportEmail();
   const copy = COPY[kind];
   const [audience, setAudience] = useState<Audience | null>(null);
   const [picked, setPicked] = useState<User[]>([]);
@@ -176,13 +178,15 @@ function ComposeModal({ kind, open, onClose }: { kind: Kind; open: boolean; onCl
   const send = async () => {
     setSending(true);
     try {
-      const res = await adminFetch<{ ok: boolean; sent: number; recipients: number; failures: string[] }>(copy.endpoint, {
+      const res = await adminFetch<{ ok: boolean; sent: number; queued?: boolean; recipients: number; failures: string[] }>(copy.endpoint, {
         method: 'POST',
         json: kind === 'alert' ? { audience, subject, body, ...(audience === 'selected' ? { userIds: picked.map((p) => p.id) } : {}) } : { subject, body },
         action: `send the ${copy.noun}`,
       });
       if (res.ok) {
-        toast(`${kind === 'alert' ? 'System alert' : 'Announcement'} emailed to ${users(res.sent)}.`);
+        const what = kind === 'alert' ? 'System alert' : 'Announcement';
+        // Queued: the server sends them over the next few minutes, more urgent mail first.
+        toast(res.queued ? `${what} is being emailed to ${users(res.sent)}.` : `${what} emailed to ${users(res.sent)}.`);
         setSubject('');
         setBody('');
         setAudience(null);
@@ -331,7 +335,7 @@ function ComposeModal({ kind, open, onClose }: { kind: Kind; open: boolean; onCl
                   type="button"
                   onClick={() => {
                     setSubject(t.subject);
-                    setBody(t.body);
+                    setBody(t.body.replaceAll('{{SUPPORT_EMAIL}}', supportEmail));
                   }}
                   className="rounded-full px-2.5 py-1 text-xs font-semibold transition-colors hover:bg-[var(--sage-light)]"
                   style={{ border: '1px solid var(--glass-border)', color: 'var(--ink)' }}

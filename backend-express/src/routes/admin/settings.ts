@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { appDb } from '@/lib/core/db';
 import { requireAdmin } from '@/lib/http/apiAuth';
 import { audit } from '@/lib/admin/audit';
-import { SETTING_DEFAULTS, coerceSetting, isSettingKey, type SettingKey } from '@/lib/core/settings';
+import { can, settingPermission } from '@/lib/admin/adminRoles';
+import { SETTING_DEFAULTS, clearSettingsCache, coerceSetting, isSettingKey, type SettingKey } from '@/lib/core/settings';
 import { errorResponse } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
 import { defaultMailFrom, mailConfigured } from '@/lib/core/mail';
@@ -30,10 +31,11 @@ router.get('/admin/settings', handle(async (req, res) => {
         isDefault: !row,
         updatedAt: row?.updatedAt ?? null,
         updatedBy: row?.updatedBy ?? null,
+        editable: can(auth.adminRole, settingPermission(key)),
       };
     });
 
-    return res.json({ settings, integrations: integrationStatus() });
+    return res.json({ settings, integrations: await integrationStatus() });
   } catch (error: any) {
     return send(res, errorResponse(error, 'Admin settings GET error', "We couldn't load the settings. Please try again."));
   }
@@ -54,10 +56,13 @@ router.patch('/admin/settings', handle(async (req, res) => {
     const updates: { key: SettingKey; value: string | number | boolean }[] = [];
     for (const [key, raw] of Object.entries(body)) {
       if (!isSettingKey(key)) return res.status(400).json({ error: `"${key}" is not a setting we recognise. Refresh the page and try again.` });
+      if (!can(auth.adminRole, settingPermission(key))) {
+        return res.status(403).json({ error: `Your admin role can't change "${key}". Ask a super admin.` });
+      }
       const value = coerceSetting(key, raw);
       if (value === undefined) return res.status(400).json({ error: `The value for "${key}" is not valid. Check it and try again.` });
       if (key === 'support.email' && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value))) {
-        return res.status(400).json({ error: 'Enter a valid support email address, like help@example.com.' });
+        return res.status(400).json({ error: 'Enter a valid support email address.' });
       }
       updates.push({ key, value });
     }
@@ -77,6 +82,7 @@ router.patch('/admin/settings', handle(async (req, res) => {
         })
       )
     );
+    clearSettingsCache();
     for (const u of changed) {
       await audit(req, auth, 'setting.update', { type: 'Setting', id: u.key }, {
         before: { value: before.get(u.key) ?? SETTING_DEFAULTS[u.key] },
@@ -90,7 +96,7 @@ router.patch('/admin/settings', handle(async (req, res) => {
   }
 }));
 
-function integrationStatus() {
+async function integrationStatus() {
   const env = process.env;
   const cashfreeEnv = (env.CASHFREE_ENV || '').toLowerCase();
   return {
@@ -98,7 +104,7 @@ function integrationStatus() {
       configured: !!(env.CASHFREE_APP_ID && env.CASHFREE_SECRET_KEY),
       mode: cashfreeEnv === 'production' || cashfreeEnv === 'prod' ? 'production' : cashfreeEnv ? 'sandbox' : null,
     },
-    smtp: { configured: mailConfigured(), from: defaultMailFrom() },
+    smtp: { configured: mailConfigured(), from: await defaultMailFrom() },
     livekit: { configured: !!(env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET) },
     transcription: { configured: !!env.STT_TOKEN_SECRET },
     cron: { configured: !!env.CRON_SECRET },

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Btn, Field, Input, Modal } from '@/components/admin/kit';
 import { adminFetch } from '@/lib/adminApi';
 import { caughtErrorMessage } from '@/lib/apiError';

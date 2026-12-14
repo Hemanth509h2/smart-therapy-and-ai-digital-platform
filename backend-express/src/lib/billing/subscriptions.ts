@@ -194,12 +194,13 @@ export function parseFeatures(raw: unknown): string[] | string | undefined {
 }
 
 // Plan usage limits (null = unlimited). See docx/PLANS.md.
-export const PLAN_LIMIT_FIELDS = ['maxClients', 'maxSessionsPerMonth', 'maxAiReportsPerMonth'] as const;
+export const PLAN_LIMIT_FIELDS = ['maxClients', 'maxSessionsPerMonth', 'maxAiReportsPerMonth', 'maxSttMinutesPerMonth'] as const;
 export type PlanLimitField = (typeof PLAN_LIMIT_FIELDS)[number];
 const PLAN_LIMIT_LABELS: Record<PlanLimitField, string> = {
   maxClients: 'Client limit',
   maxSessionsPerMonth: 'Sessions per month',
   maxAiReportsPerMonth: 'AI reports per month',
+  maxSttMinutesPerMonth: 'Transcription minutes per month',
 };
 
 // Reads the limit fields present in a request body. Blank/null = unlimited.
