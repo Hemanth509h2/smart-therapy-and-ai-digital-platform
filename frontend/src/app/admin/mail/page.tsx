@@ -115,7 +115,11 @@ export default function AdminMailPage() {
   const row = (key: string, label: string, hint: string, extra?: ReactNode) => {
     const f = byKey.get(key);
     if (!f) return null;
-    const changed = (form[key] ?? '').trim() !== f.value;
+    const current = form[key] ?? '';
+    const changed = current.trim() !== f.value;
+    // Show the active default in sender fields so the admin can see the actual
+    // From identity. The saved override remains empty until the admin edits it.
+    const visibleValue = f.type === 'from' && !current.trim() ? f.effective : current;
     return (
       <div key={key} className="rounded-2xl border p-4 sm:p-5" style={{ borderColor: 'var(--glass-border)', background: 'var(--glass-bg)' }}>
         <div className="mb-2.5 flex flex-wrap items-center gap-2">
@@ -145,7 +149,7 @@ export default function AdminMailPage() {
             autoComplete="off"
             spellCheck={false}
             placeholder={f.envValue ? `${f.envValue} (from .env)` : f.effective ? `${f.effective} (default)` : 'Not set'}
-            value={form[key] ?? ''}
+            value={visibleValue}
             onChange={(e) => edit(key, e.target.value)}
           />
           {(form[key] ?? '') !== '' && (
