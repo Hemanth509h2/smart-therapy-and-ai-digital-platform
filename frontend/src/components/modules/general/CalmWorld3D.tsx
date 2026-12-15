@@ -126,6 +126,12 @@ function makeWaterNormals(): THREE.Texture {
   }
   const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat)
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  // DataTexture defaults to nearest-pixel sampling, which drew the water as
+  // big square blocks; filter and mipmap it like an image instead.
+  tex.magFilter = THREE.LinearFilter
+  tex.minFilter = THREE.LinearMipmapLinearFilter
+  tex.generateMipmaps = true
+  tex.anisotropy = 4
   tex.needsUpdate = true
   return tex
 }
@@ -205,8 +211,12 @@ function Lights({ sun, sunColor = '#fff3dc', intensity = 2.4, sky = '#cfe6ff', g
     mapping, so the blue stays blue; the place's fog uses the horizon colour so
     distant land and water melt into it. (drei's physical Sky turns grey-white
     near the horizon, which is all this low camera sees.) */
-function GradientSky({ top, horizon, below, sun, sunColor = '#fff2d6' }: {
+function GradientSky({ top, horizon, below, sun, sunColor = '#fff2d6', sunDisc = 900, glow = 1 }: {
   top: string; horizon: string; below: string; sun: THREE.Vector3; sunColor?: string
+  /** Higher = smaller sun disc. */
+  sunDisc?: number
+  /** Strength of the halo around the sun. */
+  glow?: number
 }) {
   const material = useMemo(() => new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -219,6 +229,8 @@ function GradientSky({ top, horizon, below, sun, sunColor = '#fff2d6' }: {
       uBelow: { value: new THREE.Color(below) },
       uSun: { value: sun.clone().normalize() },
       uSunColor: { value: new THREE.Color(sunColor) },
+      uDisc: { value: sunDisc },
+      uGlow: { value: glow },
     },
     vertexShader: `
       varying vec3 vDir;
@@ -228,6 +240,7 @@ function GradientSky({ top, horizon, below, sun, sunColor = '#fff2d6' }: {
       }`,
     fragmentShader: `
       uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uBelow; uniform vec3 uSun; uniform vec3 uSunColor;
+      uniform float uDisc; uniform float uGlow;
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
@@ -236,11 +249,11 @@ function GradientSky({ top, horizon, below, sun, sunColor = '#fff2d6' }: {
           ? mix(uHorizon, uTop, pow(clamp(h * 1.6, 0.0, 1.0), 0.6))
           : mix(uHorizon, uBelow, smoothstep(0.0, 0.15, -h));
         float s = max(dot(d, uSun), 0.0);
-        c += uSunColor * (pow(s, 900.0) * 2.0 + pow(s, 40.0) * 0.18 + pow(s, 6.0) * 0.08);
+        c += uSunColor * (smoothstep(0.6, 1.0, pow(s, uDisc)) * 2.0 + (pow(s, 40.0) * 0.18 + pow(s, 6.0) * 0.08) * uGlow);
         gl_FragColor = vec4(c, 1.0);
         #include <colorspace_fragment>
       }`,
-  }), [top, horizon, below, sun, sunColor])
+  }), [top, horizon, below, sun, sunColor, sunDisc, glow])
   useEffect(() => () => material.dispose(), [material])
   return (
     <mesh material={material} frustumCulled={false} renderOrder={-1}>
@@ -249,27 +262,35 @@ function GradientSky({ top, horizon, below, sun, sunColor = '#fff2d6' }: {
   )
 }
 
-function WaterSurface({ t, sun, color, width, length, z = 0, speed = 0.5, distortion = 2.4, normalScale = 1 }: {
+function WaterSurface({ t, sun, color, width, length, z = 0, speed = 0.5, distortion = 2.4, normalScale = 1, sunColor = '#fff4e0', reflect = 1 }: {
   t: Time; sun: THREE.Vector3; color: string; width: number; length: number; z?: number
-  speed?: number; distortion?: number; normalScale?: number
+  speed?: number; distortion?: number; normalScale?: number; sunColor?: string
+  /** Scales how mirror-like the surface is: below 1 shows more of the water's own colour. */
+  reflect?: number
 }) {
   const water = useMemo(() => {
     const w = new Water(new THREE.PlaneGeometry(width, length), {
-      textureWidth: 512,
-      textureHeight: 512,
+      textureWidth: 1024,
+      textureHeight: 1024,
       waterNormals: makeWaterNormals(),
       sunDirection: sun.clone().normalize(),
-      sunColor: 0xfff4e0,
+      sunColor: new THREE.Color(sunColor).getHex(),
       waterColor: new THREE.Color(color).getHex(),
       distortionScale: distortion,
       fog: true,
     })
     w.rotation.x = -Math.PI / 2
     w.position.set(0, 0, z - length / 2 + 20)
-    const u = (w.material as THREE.ShaderMaterial).uniforms
-    u.size.value = normalScale
+    const mat = w.material as THREE.ShaderMaterial
+    if (reflect !== 1) {
+      mat.fragmentShader = mat.fragmentShader.replace(
+        'float reflectance = rf0 + ( 1.0 - rf0 ) * pow( ( 1.0 - theta ), 5.0 );',
+        `float reflectance = ( rf0 + ( 1.0 - rf0 ) * pow( ( 1.0 - theta ), 5.0 ) ) * ${reflect.toFixed(3)};`,
+      )
+    }
+    mat.uniforms.size.value = normalScale
     return w
-  }, [sun, color, width, length, z, distortion, normalScale])
+  }, [sun, color, width, length, z, distortion, normalScale, sunColor, reflect])
   useEffect(() => () => {
     water.geometry.dispose()
     ;(water.material as THREE.ShaderMaterial).dispose()
@@ -380,22 +401,40 @@ function makePineGeometry() {
 
 /** A broadleaf crown: a lumpy, smooth-shaded ball, darker underneath. Centred on 0, radius ~1.5. */
 function makeCrownGeometry() {
-  const base = new THREE.IcosahedronGeometry(1.5, 3)
-  base.deleteAttribute('normal')
-  base.deleteAttribute('uv')
-  const g = mergeVertices(base)
-  const pos = g.attributes.position as THREE.BufferAttribute
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
-    const k = 0.78 + fbm(x * 1.1 + 3, y * 1.3 + z * 0.9, 3) * 0.5
-    pos.setXYZ(i, x * k, (y < -0.3 ? y * 0.75 : y) * k, z * k)
-  }
+  // A big central ball and five smaller ones around and on top: a full,
+  // billowy crown like a real oak or maple seen from afar.
+  const lobes: [number, number, number, number][] = [
+    [0, 0, 0, 1.2], [0.85, -0.2, 0.3, 0.85], [-0.8, -0.15, 0.25, 0.9],
+    [0.1, 0.65, -0.1, 0.9], [0.25, -0.1, -0.8, 0.8], [-0.3, 0.1, 0.85, 0.8],
+  ]
+  const parts = lobes.map(([cx, cy, cz, r], li) => {
+    // Detail 2 and shared vertices keep a crown near 1k vertices: forests
+    // draw hundreds of them on low-power GPUs.
+    const raw = new THREE.IcosahedronGeometry(r, 2)
+    raw.deleteAttribute('normal')
+    raw.deleteAttribute('uv')
+    const b = mergeVertices(raw)
+    const pos = b.attributes.position as THREE.BufferAttribute
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+      const k = 0.84 + fbm(x * 2.2 + li * 3.1, y * 2.4 + z * 1.9, 3) * 0.32
+      pos.setXYZ(i, cx + x * k, cy + (y < -0.25 * r ? y * 0.7 : y) * k, cz + z * k)
+    }
+    return b
+  })
+  const g = mergeGeometries(parts)
   g.computeVertexNormals()
-  return bakeShade(g, (_x, y) => 0.45 + 0.55 * smooth(-1.4, 1.3, y))
+  // Darker underneath and inside, sunlit on top.
+  return bakeShade(g, (x, y, z) => (0.42 + 0.58 * smooth(-1.3, 1.5, y)) * (0.82 + 0.18 * Math.min(1, Math.hypot(x, y, z) / 1.3)))
 }
 
 /** Instanced trees: layered pines and leafy broadleaf crowns, varied greens, each turned and leaning a little. */
-function Trees({ spots }: { spots: TreeSpot[] }) {
+function Trees({ spots, trunkColor = '#76573a', slender = 1 }: {
+  spots: TreeSpot[]
+  trunkColor?: string
+  /** Trunk thickness multiplier for tall trees (below 1 = slimmer). */
+  slender?: number
+}) {
   const trunk = useRef<THREE.InstancedMesh>(null)
   const pine = useRef<THREE.InstancedMesh>(null)
   const round = useRef<THREE.InstancedMesh>(null)
@@ -410,7 +449,8 @@ function Trees({ spots }: { spots: TreeSpot[] }) {
     const turn = () => q.setFromEuler(e.set((rand() - 0.5) * 0.06, rand() * Math.PI * 2, (rand() - 0.5) * 0.06))
     spots.forEach((s, i) => {
       const len = s.tall ? 3.2 : 1
-      m.compose(new THREE.Vector3(s.x, s.y + 0.9 * len * s.s - 0.1, s.z), q.identity(), new THREE.Vector3(s.s, s.s * len, s.s))
+      const thick = s.tall ? slender : 1
+      m.compose(new THREE.Vector3(s.x, s.y + 0.9 * len * s.s - 0.1, s.z), q.identity(), new THREE.Vector3(s.s * thick, s.s * len, s.s * thick))
       trunk.current?.setMatrixAt(i, m)
     })
     pines.forEach((s, i) => {
@@ -418,13 +458,16 @@ function Trees({ spots }: { spots: TreeSpot[] }) {
       turn()
       m.compose(new THREE.Vector3(s.x, s.y + lift * s.s, s.z), q, new THREE.Vector3(s.s, s.s * (0.9 + rand() * 0.35), s.s))
       pine.current?.setMatrixAt(i, m)
-      pine.current?.setColorAt(i, c.setHSL(0.3 + rand() * 0.06, 0.38 + rand() * 0.12, 0.22 + rand() * 0.09))
+      pine.current?.setColorAt(i, c.setHSL(0.31 + rand() * 0.06, 0.45 + rand() * 0.12, 0.27 + rand() * 0.09))
     })
     rounds.forEach((s, i) => {
       turn()
-      m.compose(new THREE.Vector3(s.x, s.y + 3.1 * s.s, s.z), q, new THREE.Vector3(s.s * 1.25, s.s * (1 + rand() * 0.25), s.s * 1.25))
+      // A tall forest broadleaf carries a wide crown high on its long trunk.
+      const lift = s.tall ? 6.9 : 3.1
+      const wide = s.tall ? 2.1 : 1.25
+      m.compose(new THREE.Vector3(s.x, s.y + lift * s.s, s.z), q, new THREE.Vector3(s.s * wide, s.s * (1 + rand() * 0.25), s.s * wide))
       round.current?.setMatrixAt(i, m)
-      round.current?.setColorAt(i, c.setHSL(0.22 + rand() * 0.08, 0.42 + rand() * 0.12, 0.3 + rand() * 0.1))
+      round.current?.setColorAt(i, c.setHSL(0.24 + rand() * 0.07, 0.5 + rand() * 0.14, 0.36 + rand() * 0.1))
     })
     for (const r of [trunk, pine, round]) {
       if (!r.current) continue
@@ -435,8 +478,8 @@ function Trees({ spots }: { spots: TreeSpot[] }) {
   return (
     <>
       <instancedMesh ref={trunk} args={[undefined, undefined, spots.length]}>
-        <cylinderGeometry args={[0.13, 0.22, 1.8, 7]} />
-        <meshStandardMaterial color="#5a4331" roughness={1} />
+        <cylinderGeometry args={[0.13, 0.22, 1.8, 9]} />
+        <meshStandardMaterial color={trunkColor} roughness={1} />
       </instancedMesh>
       {pines.length > 0 && (
         <instancedMesh ref={pine} args={[pineGeo, undefined, pines.length]}>
@@ -449,6 +492,32 @@ function Trees({ spots }: { spots: TreeSpot[] }) {
         </instancedMesh>
       )}
     </>
+  )
+}
+
+/** Low leafy bushes on the forest floor (the broadleaf crown shape, sat on the ground). */
+function Bushes({ spots }: { spots: RockSpot[] }) {
+  const ref = useRef<THREE.InstancedMesh>(null)
+  const geo = useMemo(makeCrownGeometry, [])
+  useEffect(() => () => geo.dispose(), [geo])
+  useEffect(() => {
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color()
+    const rand = rng(41)
+    spots.forEach((b, i) => {
+      q.setFromEuler(e.set(0, rand() * Math.PI * 2, 0))
+      m.compose(new THREE.Vector3(b.x, b.y + b.s * 0.55, b.z), q, new THREE.Vector3(b.s * 1.2, b.s * 0.8, b.s * 1.2))
+      ref.current?.setMatrixAt(i, m)
+      ref.current?.setColorAt(i, c.setHSL(0.25 + rand() * 0.06, 0.5 + rand() * 0.12, 0.3 + rand() * 0.1))
+    })
+    if (ref.current) {
+      ref.current.instanceMatrix.needsUpdate = true
+      if (ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true
+    }
+  }, [spots])
+  return (
+    <instancedMesh ref={ref} args={[geo, undefined, spots.length]}>
+      <meshStandardMaterial vertexColors roughness={0.9} />
+    </instancedMesh>
   )
 }
 
@@ -576,9 +645,9 @@ function LightShafts({ beams }: { beams: { x: number; z: number; w: number }[] }
   return (
     <>
       {beams.map((b, i) => (
-        <mesh key={i} position={[b.x, 9, b.z]} rotation={[0, 0, -0.42]}>
+        <mesh key={i} position={[b.x, 9, b.z]} rotation={[0, 0, -0.42]} renderOrder={5}>
           <planeGeometry args={[b.w, 26]} />
-          <meshBasicMaterial map={tex} transparent opacity={0.38} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
+          <meshBasicMaterial map={tex} transparent opacity={0.32} blending={THREE.AdditiveBlending} depthWrite={false} depthTest={false} side={THREE.DoubleSide} />
         </mesh>
       ))}
     </>
@@ -605,7 +674,7 @@ function Grass({ t, count, area, heightAt, keep, tall = 1, flowers: withFlowers 
     // A tapered blade, 4 segments high, with a dark-to-light colour gradient.
     const g = new THREE.BufferGeometry()
     const rows = 4, pos: number[] = [], col: number[] = [], idx: number[] = []
-    const base = new THREE.Color('#2f5a1e'), tip = new THREE.Color('#a9cf62')
+    const base = new THREE.Color('#3b7524'), tip = new THREE.Color('#bde27a')
     for (let r = 0; r <= rows; r++) {
       const y = r / rows, w = 0.05 * (1 - y * 0.9)
       pos.push(-w, y, 0, w, y, 0)
@@ -696,7 +765,137 @@ function Grass({ t, count, area, heightAt, keep, tall = 1, flowers: withFlowers 
   )
 }
 
-interface Puff { x: number; y: number; z: number; s: number; tex: number; tint: number }
+/** Vertex-coloured geometry helper: paints every vertex of `g` one colour, or a
+    gradient along y (from `bottom` at y0 to `top` at y1). */
+function paint(g: THREE.BufferGeometry, bottom: string, top = bottom, y0 = 0, y1 = 1) {
+  const a = new THREE.Color(bottom), b = new THREE.Color(top), c = new THREE.Color()
+  const pos = g.attributes.position as THREE.BufferAttribute
+  const col = new Float32Array(pos.count * 3)
+  for (let i = 0; i < pos.count; i++) {
+    c.copy(a).lerp(b, THREE.MathUtils.clamp((pos.getY(i) - y0) / (y1 - y0 || 1), 0, 1))
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  if (g.index) return g.toNonIndexed()
+  return g
+}
+
+const stem = (h: number) => paint(new THREE.CylinderGeometry(0.008, 0.012, h, 4, 1).translate(0, h / 2, 0), '#3f7a2a', '#5f9a3a', 0, h)
+
+/** A white daisy: petal disc with a yellow heart, on a stem. Base at y=0. */
+function makeDaisyGeometry() {
+  const parts: THREE.BufferGeometry[] = [stem(0.42)]
+  for (let k = 0; k < 11; k++) {
+    const a = (k / 11) * Math.PI * 2
+    const petal = new THREE.PlaneGeometry(0.032, 0.11).translate(0, 0.07, 0).rotateX(-Math.PI / 2 + 0.25).rotateY(a)
+    parts.push(paint(petal.translate(0, 0.42, 0), '#ffffff'))
+  }
+  parts.push(paint(new THREE.SphereGeometry(0.03, 6, 4).scale(1, 0.55, 1).translate(0, 0.43, 0), '#f2b81f'))
+  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))
+}
+
+/** A lupine: a tapering spike of small purple florets, lighter towards the tip. */
+function makeLupineGeometry() {
+  const parts: THREE.BufferGeometry[] = [stem(0.5)]
+  const n = 13
+  for (let k = 0; k < n; k++) {
+    const f = k / (n - 1)
+    const y = 0.42 + f * 0.5
+    const r = 0.055 * (1 - f * 0.65)
+    const a = k * 2.4
+    const bead = new THREE.IcosahedronGeometry(r, 0).translate(Math.cos(a) * r * 0.9, y, Math.sin(a) * r * 0.9)
+    parts.push(paint(bead, '#8a6ee6', '#d4c6fa', 0.42, 0.92))
+  }
+  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))
+}
+
+/** A buttercup: a small golden cup on a stem. */
+function makeButtercupGeometry() {
+  const parts: THREE.BufferGeometry[] = [stem(0.34)]
+  parts.push(paint(new THREE.SphereGeometry(0.045, 7, 4, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).rotateX(Math.PI).translate(0, 0.37, 0), '#e9b40f', '#ffd84a', 0.33, 0.37))
+  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))
+}
+
+/** Wind sway for instanced plants, the same gusts as the grass. */
+function swayMaterial(uTime: { value: number }, amount: number) {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.75 })
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = uTime
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         #ifdef USE_INSTANCING
+           vec2 root = vec2(instanceMatrix[3][0], instanceMatrix[3][2]);
+         #else
+           vec2 root = vec2(0.0);
+         #endif
+         float bend = position.y * position.y;
+         float gust = sin(uTime * 1.3 + root.x * 0.35 + root.y * 0.22) + 0.5 * sin(uTime * 2.7 + root.x * 0.9);
+         transformed.x += gust * ${amount.toFixed(3)} * bend;`,
+      )
+  }
+  return m
+}
+
+/** Wildflowers: white daisies, purple lupine spikes and golden buttercups,
+    densest near the viewer. `mix` = share of [daisy, lupine, buttercup]. */
+function Wildflowers({ t, count, area, heightAt, keep, mix = [0.5, 0.3, 0.2], seed = 9, scale = 1 }: {
+  t: Time; count: number; area: { x: number; zNear: number; zFar: number }
+  heightAt: (x: number, z: number) => number
+  keep?: (x: number, z: number) => boolean
+  mix?: [number, number, number]
+  seed?: number
+  scale?: number
+}) {
+  const uTime = useMemo(() => ({ value: 0 }), [])
+  const geos = useMemo(() => [makeDaisyGeometry(), makeLupineGeometry(), makeButtercupGeometry()], [])
+  const material = useMemo(() => swayMaterial(uTime, 0.22), [uTime])
+  useEffect(() => () => { geos.forEach((g) => g.dispose()); material.dispose() }, [geos, material])
+  const counts = useMemo(() => mix.map((f) => Math.round(count * f)), [count, mix])
+  const refs = [useRef<THREE.InstancedMesh>(null), useRef<THREE.InstancedMesh>(null), useRef<THREE.InstancedMesh>(null)]
+  useEffect(() => {
+    const rand = rng(seed)
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color()
+    const spot = () => {
+      for (let tries = 0; tries < 12; tries++) {
+        const z = area.zNear - Math.pow(rand(), 1.5) * (area.zNear - area.zFar)
+        const spread = area.x * (0.35 + 0.65 * ((area.zNear - z) / (area.zNear - area.zFar)))
+        const x = (rand() - 0.5) * 2 * spread
+        if (!keep || keep(x, z)) return [x, z]
+      }
+      return null
+    }
+    counts.forEach((n, kind) => {
+      const mesh = refs[kind].current
+      if (!mesh) return
+      for (let i = 0; i < n; i++) {
+        // Flowers grow in drifts: each one is placed near the previous one half the time.
+        const p = spot()
+        const k = (0.75 + rand() * 0.6) * scale * (kind === 0 ? 1.45 : kind === 1 ? 1.05 : 1.2)
+        q.setFromEuler(e.set((rand() - 0.5) * 0.25, rand() * Math.PI * 2, (rand() - 0.5) * 0.25))
+        if (p) m.compose(new THREE.Vector3(p[0], heightAt(p[0], p[1]) - 0.03, p[1]), q, new THREE.Vector3(k, k, k))
+        else m.makeScale(0, 0, 0)
+        mesh.setMatrixAt(i, m)
+        mesh.setColorAt(i, c.setScalar(0.88 + rand() * 0.12))
+      }
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [counts, area, heightAt, keep, seed, scale])
+  useFrame(() => { uTime.value = t.current })
+  return (
+    <>
+      {counts.map((n, kind) => n > 0 && (
+        <instancedMesh key={kind} ref={refs[kind]} args={[geos[kind], material, n]} frustumCulled={false} />
+      ))}
+    </>
+  )
+}
+
+interface Puff { x: number; y: number; z: number; s: number; tex: number; tint: number; color?: string; fog?: boolean }
 
 /** Billboard cloud puffs drifting slowly away (and wrapping round). */
 function CloudField({ t, puffs, drift = 1.2, range }: { t: Time; puffs: Puff[]; drift?: number; range: [number, number] }) {
@@ -719,7 +918,7 @@ function CloudField({ t, puffs, drift = 1.2, range }: { t: Time; puffs: Puff[]; 
     <group ref={group}>
       {puffs.map((p, i) => (
         <sprite key={i} scale={[p.s, p.s * 0.6, 1]} position={[p.x, p.y, p.z]}>
-          <spriteMaterial map={textures[p.tex]} transparent depthWrite={false} color={new THREE.Color().setScalar(p.tint)} fog />
+          <spriteMaterial map={textures[p.tex]} transparent depthWrite={false} color={p.color ? new THREE.Color(p.color).multiplyScalar(p.tint) : new THREE.Color().setScalar(p.tint)} fog={p.fog ?? true} />
         </sprite>
       ))}
     </group>
@@ -748,9 +947,10 @@ function StreamWorld({ t, forest = false }: { t: Time; forest?: boolean }) {
   }, [half, forest])
   const color = useMemo(() => {
     const mud = new THREE.Color(forest ? '#5a4a34' : '#7d6c4c')
-    const grass = new THREE.Color(forest ? '#3f6430' : '#5f8f3e')
-    const dark = new THREE.Color(forest ? '#2c4424' : '#3f6a2c')
-    const dirt = new THREE.Color('#a8885e'), litter = new THREE.Color('#b07a40')
+    const grass = new THREE.Color(forest ? '#5b9a38' : '#7cbf4a')
+    const dark = new THREE.Color(forest ? '#3f7a2a' : '#56963a')
+    // A sunlit sandy path, warm where the light falls.
+    const dirt = new THREE.Color('#d2b483'), litter = new THREE.Color('#bf9358')
     const pebble = new THREE.Color('#9d927c'), wetPebble = new THREE.Color('#6b6352')
     return (h: number, x: number, z: number) => {
       if (forest) {
@@ -769,28 +969,47 @@ function StreamWorld({ t, forest = false }: { t: Time; forest?: boolean }) {
   const trees = useMemo(() => {
     const meander = meanderAt
     const rand = rng(forest ? 27 : 21), out: TreeSpot[] = []
-    const n = forest ? 560 : 200
+    const n = forest ? 1150 : 240
     for (let i = 0; i < n; i++) {
-      const z = (forest ? -6 : -10) - Math.pow(rand(), forest ? 1 : 0.8) * (forest ? 300 : 420)
+      const z = (forest ? -4 : -10) - Math.pow(rand(), forest ? 1.1 : 0.8) * (forest ? 300 : 420)
       const side = rand() < 0.5 ? -1 : 1
-      const d = forest ? half + 2.2 + rand() * (z > -40 ? 14 : 40) : 8 + rand() * (z > -60 ? 22 : 70)
+      // Forest: rows of trunks lining the path, the wood thick behind them so
+      // no open field shows through.
+      const d = forest ? half + 1.4 + Math.pow(rand(), 1.5) * (z > -40 ? 48 : 70) : 8 + rand() * (z > -60 ? 22 : 70)
       const x = meander(z) + side * d
-      const s = forest ? 1.1 + rand() * 0.9 : 0.8 + rand() * 0.9
-      const kind = rand() < (forest ? 0.82 : 0.55) ? 0 : 1
-      out.push({ x, y: height(x, z), z, s, kind, tall: forest && kind === 0 })
+      const s = forest ? 1.25 + rand() * 0.7 : 0.85 + rand() * 0.9
+      // The forest is all tall broadleaf trees (slender straight trunks, crowns
+      // meeting overhead); the river has leafy trees and a few pines.
+      const kind = forest ? 1 : rand() < 0.35 ? 0 : 1
+      out.push({ x, y: height(x, z), z, s, kind, tall: forest })
+    }
+    return out
+  }, [height, forest, half])
+  // Undergrowth: leafy bushes between the trunks (forest only).
+  const bushes = useMemo(() => {
+    if (!forest) return []
+    const rand = rng(39), out: RockSpot[] = []
+    for (let i = 0; i < 220; i++) {
+      // Kept back from the path and out of the near foreground, so the
+      // flowers along the path stay in view.
+      const z = -10 - Math.pow(rand(), 1.1) * 150
+      const d = half + 3 + rand() * (z > -30 ? 12 : 30)
+      const x = meanderAt(z) + (rand() < 0.5 ? -1 : 1) * d
+      out.push({ x, y: height(x, z), z, s: 0.35 + rand() * 0.45 })
     }
     return out
   }, [height, forest, half])
   // Boulders along the banks (and a few in the water), or mossy stones beside the path.
   const rocks = useMemo(() => {
     const rand = rng(forest ? 33 : 35), out: RockSpot[] = []
-    for (let i = 0; i < (forest ? 46 : 60); i++) {
+    for (let i = 0; i < (forest ? 46 : 90); i++) {
       const z = -4 - Math.pow(rand(), 1.4) * 140
-      const inWater = !forest && rand() < 0.18
-      const d = inWater ? rand() * half * 0.75 : half + (forest ? 0.6 : -0.3) + rand() * (forest ? 5 : 2.6)
+      const inWater = !forest && rand() < 0.4
+      const d = inWater ? rand() * half * 0.8 : half + (forest ? 0.6 : -0.3) + rand() * (forest ? 5 : 2.6)
       const x = meanderAt(z) + (rand() < 0.5 ? -1 : 1) * d
-      const sz = (inWater ? 0.35 : 0.3) + rand() * (forest ? 0.7 : 0.9)
-      out.push({ x, y: inWater ? -0.45 : height(x, z) - sz * 0.25, z, s: sz })
+      const sz = (inWater ? 0.3 : 0.3) + rand() * (forest ? 0.7 : 0.8)
+      // Stones in the stream show their rounded backs above the water.
+      out.push({ x, y: inWater ? -0.5 + sz * 0.35 : height(x, z) - sz * 0.25, z, s: sz })
     }
     return out
   }, [height, forest, half])
@@ -802,6 +1021,8 @@ function StreamWorld({ t, forest = false }: { t: Time; forest?: boolean }) {
   const keepReeds = useMemo(() => off(half + 0.15, half + 1.5), [off, half])
   const keepFerns = useMemo(() => off(half * 0.85), [off, half])
   const grassArea = useMemo(() => ({ x: 16, zNear: -2, zFar: -48 }), [])
+  const flowerArea = useMemo(() => ({ x: 14, zNear: -2, zFar: -40 }), [])
+  const keepFlowers = useMemo(() => off(half + (forest ? 0.4 : 0.9)), [off, half, forest])
   const reedArea = useMemo(() => ({ x: 8, zNear: -2, zFar: -60 }), [])
   const leafBox = useMemo(() => ({ x: 7, top: 9, zNear: -3, zFar: -32, ground: 0 }), [])
   const clouds = useMemo(() => {
@@ -817,29 +1038,32 @@ function StreamWorld({ t, forest = false }: { t: Time; forest?: boolean }) {
   return (
     <>
       {forest
-        ? <fog attach="fog" args={['#cfe4d8', 30, 340]} />
-        : <fog attach="fog" args={['#c4def0', 60, 900]} />}
+        ? <fog attach="fog" args={['#e4ebc6', 18, 170]} />
+        : <fog attach="fog" args={['#d4ebfb', 70, 1000]} />}
       {forest
-        ? <GradientSky top="#4a90d8" horizon="#cfe4d8" below="#6f8f5c" sun={sun} />
-        : <GradientSky top="#3f86d6" horizon="#c4def0" below="#9fb7a0" sun={sun} />}
+        ? <GradientSky top="#9cc9e8" horizon="#eef2d2" below="#7a9a58" sun={sun} sunColor="#fff0c0" />
+        : <GradientSky top="#2b7de0" horizon="#d4ebfb" below="#9fc2a0" sun={sun} />}
       {forest
-        ? <Lights sun={sun} intensity={1.5} hemi={0.95} sky="#e2f2e4" ground="#5a7a3e" />
-        : <Lights sun={sun} intensity={1.35} hemi={0.75} />}
+        ? <Lights sun={sun} sunColor="#ffe6b0" intensity={2.2} hemi={1.3} sky="#f4f8e2" ground="#7aa850" />
+        : <Lights sun={sun} sunColor="#fff2d4" intensity={1.75} hemi={1.0} sky="#e0f0ff" ground="#7aa84e" />}
       {!forest && (
-        <WaterSurface t={t} sun={sun} color="#1f5a52" width={80} length={1400} speed={0.6} distortion={1.6} normalScale={2.2} />
+        <WaterSurface t={t} sun={sun} color="#2a76a6" width={80} length={1400} speed={0.6} distortion={1.1} normalScale={3.2} />
       )}
       <Terrain width={900} depth={1100} z={-530} segX={240} segZ={300} height={height} color={color} />
-      <Trees spots={trees} />
+      {forest ? <Trees spots={trees} trunkColor="#96806a" slender={0.6} /> : <Trees spots={trees} />}
+      {forest && <Bushes spots={bushes} />}
       <Rocks spots={rocks} moss={forest ? 0.8 : 0.25} />
       {forest ? (
         <>
-          <Grass t={t} count={4200} area={grassArea} heightAt={height} keep={keepFerns} tall={1.5} flowers={false} hue={0.27} light={0.32} />
+          <Grass t={t} count={4200} area={grassArea} heightAt={height} keep={keepFerns} tall={1.1} flowers={false} hue={0.25} light={0.45} />
+          <Wildflowers t={t} count={1300} area={flowerArea} heightAt={height} keep={keepFlowers} mix={[0.55, 0.3, 0.15]} seed={17} />
           <FallingLeaves t={t} box={leafBox} />
-          <LightShafts beams={[{ x: -7, z: -20, w: 3 }, { x: 3, z: -30, w: 4.5 }, { x: -1, z: -46, w: 5 }, { x: 10, z: -58, w: 6 }]} />
+          <LightShafts beams={[{ x: -7, z: -20, w: 3 }, { x: 3, z: -30, w: 4.5 }, { x: -1, z: -46, w: 5 }, { x: 10, z: -58, w: 6 }, { x: -12, z: -40, w: 4 }, { x: 6, z: -75, w: 7 }]} />
         </>
       ) : (
         <>
-          <Grass t={t} count={4500} area={grassArea} heightAt={height} keep={keepGrass} />
+          <Grass t={t} count={4500} area={grassArea} heightAt={height} keep={keepGrass} flowers={false} />
+          <Wildflowers t={t} count={1500} area={flowerArea} heightAt={height} keep={keepFlowers} mix={[0.6, 0.2, 0.2]} seed={13} />
           <Grass t={t} count={1100} area={reedArea} heightAt={height} keep={keepReeds} tall={2.3} flowers={false} hue={0.19} light={0.42} />
           <CloudField t={t} puffs={clouds} drift={1.5} range={[-600, -2600]} />
           <Mountains z={-1150} seed={2} peak={190} />
@@ -850,7 +1074,24 @@ function StreamWorld({ t, forest = false }: { t: Time; forest?: boolean }) {
 }
 
 function OceanWorld({ t }: { t: Time }) {
-  const sun = useMemo(() => sunDir(26, 150), [])
+  // A low sunset sun ahead and a little to the left, laying a path of light on the sea.
+  const sun = useMemo(() => sunDir(3.5, 197), [])
+  const sunsetClouds = useMemo(() => {
+    const rand = rng(29), out: Puff[] = []
+    const tints = ['#ffd6bf', '#ffe4c2', '#f6c6d3', '#fff3e2']
+    const toSun = new THREE.Vector3(sun.x, 0, sun.z).normalize()
+    for (let i = 0; out.length < 22 && i < 200; i++) {
+      const x = (rand() - 0.5) * 9000, y = 380 + rand() * 1100, z = -3500 - rand() * 4200
+      // Keep the sun and the sky just above it clear.
+      const dir = new THREE.Vector3(x, 0, z).normalize()
+      if (dir.dot(toSun) > 0.97 && y < 1100) continue
+      out.push({
+        x, y, z, s: 600 + rand() * 900, tex: Math.floor(rand() * 4), tint: 0.96 + rand() * 0.04,
+        color: tints[out.length % tints.length], fog: false,
+      })
+    }
+    return out
+  }, [sun])
   const island = useMemo(() => {
     const g = new THREE.SphereGeometry(1, 48, 16, 0, Math.PI * 2, 0, Math.PI / 2)
     const pos = g.attributes.position as THREE.BufferAttribute
@@ -864,15 +1105,16 @@ function OceanWorld({ t }: { t: Time }) {
   useEffect(() => () => island.dispose(), [island])
   return (
     <>
-      <fog attach="fog" args={['#bcdcf0', 900, 8000]} />
-      <GradientSky top="#2f78cc" horizon="#bcdcf0" below="#1d5f86" sun={sun} />
-      <Lights sun={sun} sunColor="#ffe2bd" intensity={1.3} hemi={0.7} sky="#dbeeff" ground="#2b4b5a" />
-      <WaterSurface t={t} sun={sun} color="#0b4a6e" width={9000} length={9000} speed={0.8} distortion={3.6} normalScale={1} />
+      <fog attach="fog" args={['#f4d2ae', 1500, 9500]} />
+      <GradientSky top="#2558c4" horizon="#ffcb8e" below="#1f5f8c" sun={sun} sunColor="#ffd98f" sunDisc={260} glow={2.2} />
+      <Lights sun={sun} sunColor="#ffc98a" intensity={1.7} hemi={0.85} sky="#ffe0c0" ground="#2f5c6a" />
+      <WaterSurface t={t} sun={sun} color="#1d6fa8" width={9000} length={9000} speed={0.8} distortion={2.2} normalScale={1.8} sunColor="#ffcf7a" reflect={0.62} />
+      <CloudField t={t} puffs={sunsetClouds} drift={4} range={[-3000, -8000]} />
       <mesh geometry={island} position={[-520, -6, -1900]} scale={[260, 90, 160]}>
-        <meshStandardMaterial color="#4d6b4a" roughness={1} flatShading />
+        <meshStandardMaterial color="#6fae4a" roughness={0.95} />
       </mesh>
       <mesh geometry={island} position={[380, -4, -2600]} scale={[140, 40, 90]}>
-        <meshStandardMaterial color="#5d7563" roughness={1} flatShading />
+        <meshStandardMaterial color="#7bb655" roughness={0.95} />
       </mesh>
     </>
   )
@@ -962,15 +1204,15 @@ function MountainWorld({ t }: { t: Time }) {
     return r * r * (150 + far * 620) * open + fbm(x * 0.01, z * 0.01) * 26 - 8
   }, [])
   const color = useMemo(() => {
-    const forestC = new THREE.Color('#2d4a2a'), meadow = new THREE.Color('#5b7a3c')
-    const rock = new THREE.Color('#6c6862'), snow = new THREE.Color('#f3f6fa')
+    const forestC = new THREE.Color('#2f5c2c'), meadow = new THREE.Color('#6f9e46')
+    const rock = new THREE.Color('#7d7a76'), snow = new THREE.Color('#f7f9fc')
     return (h: number, x: number, z: number) => {
       const slope = (Math.abs(height(x + 3, z) - height(x - 3, z)) + Math.abs(height(x, z + 3) - height(x, z - 3))) / 6
       const steep = smooth(0.7, 1.5, slope)
-      const snowLine = 250 + (fbm(x * 0.02, z * 0.02) - 0.5) * 90
+      const snowLine = 195 + (fbm(x * 0.02, z * 0.02) - 0.5) * 90
       const c = forestC.clone().lerp(meadow, fbm(x * 0.03, z * 0.03))
       c.lerp(rock, Math.max(smooth(80, 190, h), steep * 0.9))
-      return c.lerp(snow, smooth(snowLine - 25, snowLine + 25, h) * (1 - steep * 0.55))
+      return c.lerp(snow, smooth(snowLine - 25, snowLine + 25, h) * (1 - steep * 0.3))
     }
   }, [height])
   // The ledge you stand on: grass and rock, breaking off into the valley.
@@ -979,13 +1221,13 @@ function MountainWorld({ t }: { t: Time }) {
     return MOUNTAIN_EYE - 4.6 + fbm(x * 0.08 + 2, z * 0.08) * 2.4 - edge * 70
   }, [])
   const ledgeColor = useMemo(() => {
-    const g1 = new THREE.Color('#5e7f3a'), g2 = new THREE.Color('#7f9a48'), stone = new THREE.Color('#77736b')
+    const g1 = new THREE.Color('#6fa443'), g2 = new THREE.Color('#9cc45a'), stone = new THREE.Color('#857f74')
     return (h: number, x: number, z: number) =>
       g1.clone().lerp(g2, fbm(x * 0.2, z * 0.2)).lerp(stone, smooth(0.62, 0.75, fbm(x * 0.35 + 5, z * 0.35)))
   }, [])
   const ledgeTrees = useMemo(() => {
     const rand = rng(61), out: TreeSpot[] = []
-    for (let i = 0; i < 26; i++) {
+    for (let i = 0; i < 40; i++) {
       const z = -10 - rand() * 34
       const x = (rand() < 0.5 ? -1 : 1) * (16 + rand() * 40)
       out.push({ x, y: ledge(x, z), z, s: 1.4 + rand() * 1.1, kind: 0 })
@@ -1020,15 +1262,17 @@ function MountainWorld({ t }: { t: Time }) {
     }
     return out
   }, [])
-  const grassArea = useMemo(() => ({ x: 10, zNear: -3, zFar: -30 }), [])
+  const grassArea = useMemo(() => ({ x: 34, zNear: -3, zFar: -34 }), [])
+  const flowerArea = useMemo(() => ({ x: 34, zNear: -3, zFar: -34 }), [])
   return (
     <>
-      <fog attach="fog" args={['#c3daea', 260, 3400]} />
-      <GradientSky top="#2e72c4" horizon="#c3daea" below="#dfe8ee" sun={sun} />
-      <Lights sun={sun} intensity={1.5} hemi={0.75} sky="#d2e6fb" ground="#55663f" />
+      <fog attach="fog" args={['#cfe3f3', 260, 3400]} />
+      <GradientSky top="#2a78d8" horizon="#cfe3f3" below="#e3edf3" sun={sun} />
+      <Lights sun={sun} sunColor="#fff2d8" intensity={1.8} hemi={0.95} sky="#dcedff" ground="#6b8a48" />
       <Terrain width={3400} depth={3000} z={-1560} segX={280} segZ={260} height={height} color={color} />
       <Terrain width={220} depth={80} z={-28} segX={150} segZ={60} height={ledge} color={ledgeColor} />
-      <Grass t={t} count={2600} area={grassArea} heightAt={ledge} />
+      <Grass t={t} count={7000} area={grassArea} heightAt={ledge} flowers={false} />
+      <Wildflowers t={t} count={2400} area={flowerArea} heightAt={ledge} mix={[0.6, 0.25, 0.15]} seed={23} />
       <Trees spots={ledgeTrees} />
       <Trees spots={valleyTrees} />
       <CloudField t={t} puffs={puffs} drift={3} range={[-80, -1800]} />

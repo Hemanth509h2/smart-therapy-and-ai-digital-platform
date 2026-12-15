@@ -34,7 +34,9 @@ export interface TranslationSettings {
 }
 
 const DEFAULT_TRANSLATION: TranslationSettings = {
-  enabled: false,
+  // On from the start; still runs only once both participants consent to AI
+  // features (translationActive in the session page).
+  enabled: true,
   // English for both until the therapist picks another language in the Captions popup.
   therapist: 'en',
   client: 'en',
@@ -46,7 +48,8 @@ function parse(raw: unknown): TranslationSettings {
   if (!raw || typeof raw !== 'object') return DEFAULT_TRANSLATION
   const r = raw as Record<string, unknown>
   return {
-    enabled: r.enabled === true,
+    // Only an explicit "off" from the therapist turns it off.
+    enabled: r.enabled !== false,
     therapist: isTranslationLanguage(r.therapist) ? r.therapist : DEFAULT_TRANSLATION.therapist,
     client: isTranslationLanguage(r.client) ? r.client : DEFAULT_TRANSLATION.client,
     speakToClient: r.speakToClient === true,

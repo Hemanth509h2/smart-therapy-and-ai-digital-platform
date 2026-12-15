@@ -17,7 +17,11 @@
 
 export type AmbienceScene = 'river' | 'sky' | 'ocean' | 'meadow' | 'mountains' | 'lake' | 'forest'
 
-const MASTER_VOLUME = 0.32
+const MASTER_VOLUME = 0.2
+/* Voice focus: the background drops to this share of its level so the people
+   speaking (and the spoken guidance) are clearly on top. */
+const VOICE_FOCUS_LEVEL = 0.25
+const FOCUS_RAMP_S = 0.25
 const FADE_IN_S = 1.6
 const FADE_OUT_S = 0.9
 const SOUND_KEY = 'staad-calm-mind-sound'
@@ -293,6 +297,7 @@ export class CalmAmbience {
   private current: { scene: AmbienceScene; bus: GainNode; stop: Stopper } | null = null
   private wanted: AmbienceScene | null = null
   private on = true
+  private voiceFocus = false
   private unlock = () => {
     void this.ctx?.resume()
   }
@@ -306,6 +311,19 @@ export class CalmAmbience {
   setOn(on: boolean) {
     this.on = on
     this.sync()
+  }
+
+  /** Voice focus on: background much quieter, so voices stand out. */
+  setVoiceFocus(on: boolean) {
+    this.voiceFocus = on
+    if (!this.ctx || !this.master) return
+    const t = this.ctx.currentTime
+    this.master.gain.cancelScheduledValues(t)
+    this.master.gain.setTargetAtTime(this.level(), t, FOCUS_RAMP_S)
+  }
+
+  private level() {
+    return MASTER_VOLUME * (this.voiceFocus ? VOICE_FOCUS_LEVEL : 1)
   }
 
   dispose() {
@@ -324,7 +342,7 @@ export class CalmAmbience {
     if (!Ctx) return null
     this.ctx = new Ctx()
     this.master = this.ctx.createGain()
-    this.master.gain.value = MASTER_VOLUME
+    this.master.gain.value = this.level()
     this.master.connect(this.ctx.destination)
     this.noise = { brown: noiseBuffer(this.ctx, 'brown'), pink: noiseBuffer(this.ctx, 'pink') }
     // Browsers start audio suspended until the page is clicked or a key is

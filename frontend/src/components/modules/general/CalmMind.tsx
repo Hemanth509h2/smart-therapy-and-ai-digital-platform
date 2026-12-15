@@ -6,7 +6,7 @@ import { doc, onSnapshot, updateDoc } from 'firebase/firestore'
 import {
   Leaf as LeafIcon, MessageCircle, Eye, Sparkles, Waves, Cloud, Heart,
   Lightbulb, HelpCircle, Pause, Play, ArrowRight, Wind, RotateCcw, Volume2,
-  Sailboat, Balloon, VolumeX, type LucideIcon,
+  Sailboat, Balloon, VolumeX, Mic, type LucideIcon,
 } from 'lucide-react'
 import { db } from '@/lib/firestore'
 import { logModuleEvent } from '@/lib/sessionEvents'
@@ -383,6 +383,11 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
   // Flat scenery shows until the first 3D frame is drawn (and whenever 3D is off).
   const flat = !(show3D && worldReady)
 
+  /* Voice focus: the background sound drops well below the voices. Set by the
+     therapist for both screens (moduleState.drVoiceFocus); on unless turned off. */
+  const [voiceFocus, setVoiceFocus] = useState(true)
+  useEffect(() => { ambienceRef.current?.setVoiceFocus(voiceFocus) }, [voiceFocus])
+
   /* Local-only, never synced: the mockup's "Help & Tips" popover. */
   const [showTips, setShowTips] = useState(false)
 
@@ -406,6 +411,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
       if (typeof s.drPaused === 'boolean') setPaused(s.drPaused)
       if (typeof s.drStep === 'number') setStep(s.drStep)
       if (typeof s.drScene === 'string') setSceneId(sceneOf(s.drScene).id)
+      setVoiceFocus(s.drVoiceFocus !== false)
       setLoaded(true)
     })
     return () => unsub()
@@ -433,6 +439,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
   }, [isT, input, leaves, write, sessionId, scene])
 
   const chooseScene = useCallback((id: SceneId) => { if (isT) write({ 'moduleState.drScene': id }) }, [isT, write])
+  const toggleVoiceFocus = useCallback(() => { if (isT) write({ 'moduleState.drVoiceFocus': !voiceFocus }) }, [isT, voiceFocus, write])
 
   const releaseAll = useCallback(() => { if (isT) write({ 'moduleState.drLeaves': [] }) }, [isT, write])
   const togglePause = useCallback(() => { if (isT) write({ 'moduleState.drPaused': !paused }) }, [isT, paused, write])
@@ -1051,6 +1058,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
             })}
             <span aria-hidden style={{ width: 1, margin: '4px 2px', background: BORDER }} />
             <SoundButton on={soundOn} onToggle={toggleSound} />
+            <VoiceFocusButton on={voiceFocus} onToggle={toggleVoiceFocus} />
           </div>
         )}
         {/* The client has no picker, but can still switch the sound off. */}
@@ -1104,6 +1112,27 @@ function SoundButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
     >
       {on ? <Volume2 size={15} strokeWidth={2.2} /> : <VolumeX size={15} strokeWidth={2.2} />}
       Sound
+    </button>
+  )
+}
+
+/* Therapist only; applies on both screens. */
+function VoiceFocusButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  return (
+    <button
+      onClick={onToggle}
+      aria-pressed={on}
+      aria-label={on ? 'Voice focus on: background sound is low. Turn off' : 'Turn voice focus on: lower the background sound'}
+      title={on ? 'Voice focus on: background sound is low so voices are clear (both screens)' : 'Voice focus off: background sound at normal level'}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 5,
+        padding: '6px 11px', borderRadius: 999, border: '1.5px solid transparent',
+        background: on ? MINT : 'transparent', color: on ? HEAD : MUTED,
+        fontSize: 15, fontWeight: 600, fontFamily: '"DM Sans", sans-serif', cursor: 'pointer', whiteSpace: 'nowrap',
+      }}
+    >
+      <Mic size={15} strokeWidth={2.2} />
+      Voice focus
     </button>
   )
 }
