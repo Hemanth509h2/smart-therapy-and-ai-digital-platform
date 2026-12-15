@@ -1,6 +1,7 @@
 'use client'
 
 import type { ComponentType } from 'react'
+import { ALL_MODULES } from '@/lib/modules'
 
 // ============================================================================
 // LAZY MODULE REGISTRY
@@ -33,11 +34,9 @@ const moduleLoaders: Record<string, ModuleLoader> = {
 
   // ADHD modules
   'n-back-challenge': () => import('@/components/modules/adhd/NBackChallenge').then(m => ({ default: m.default })),
-  'virtual-maze': () => import('@/components/modules/adhd/VirtualMaze').then(m => ({ default: m.default })),
   'simon-says': () => import('@/components/modules/adhd/SimonSays').then(m => ({ default: m.default })),
 
   // Anxiety modules
-  'grounding-game': () => import('@/components/modules/anxiety/GroundingGame').then(m => ({ default: m.default })),
   '5-4-3-2-1-grounding': () => import('@/components/modules/anxiety/GroundingGame').then(m => ({ default: m.default })),
   'emotional-charades': () => import('@/components/modules/anxiety/EmotionalCharades').then(m => ({ default: m.default })),
   'virtual-box-popping': () => import('@/components/modules/anxiety/BoxPopping').then(m => ({ default: m.default })),
@@ -154,6 +153,8 @@ export function getAvailableModuleIds(): string[] {
   return Object.keys(moduleLoaders)
 }
 
+const canonicalModuleIds = new Set(ALL_MODULES.map((module) => module.id))
+
 /**
  * Module metadata for the panel UI
  */
@@ -175,10 +176,8 @@ export const MODULE_METADATA: Record<string, {
   'bubble_splash': { title: 'Bubble Splash', subtitle: 'Sight words · reading fluency', icon: '🫧', label: 'Bubbles', category: 'core' },
 
   'n-back-challenge': { title: 'N-Back Challenge', subtitle: 'Working memory · n-back practice', icon: '🧠', label: 'N-Back', category: 'adhd' },
-  'virtual-maze': { title: 'Virtual Maze', subtitle: 'Spatial navigation · attention', icon: '🧭', label: 'V-Maze', category: 'adhd' },
   'simon-says': { title: 'Simon Says', subtitle: 'Executive function · inhibitory control', icon: '🎮', label: 'Simon', category: 'adhd' },
 
-  'grounding-game': { title: 'Grounding Game', subtitle: 'Sensory anchoring · anxiety reduction', icon: '🌱', label: 'Grounding', category: 'anxiety' },
   '5-4-3-2-1-grounding': { title: 'Grounding Game', subtitle: 'Sensory anchoring · anxiety reduction', icon: '🌱', label: 'Grounding', category: 'anxiety' },
   'emotional-charades': { title: 'Emotional Charades', subtitle: 'Emotion identification · social learning', icon: '🎭', label: 'Charades', category: 'anxiety' },
   'virtual-box-popping': { title: 'Virtual Box Popping', subtitle: 'Tension release · cognitive defusion', icon: '📦', label: 'Box Pop', category: 'anxiety' },
@@ -200,6 +199,15 @@ export const MODULE_METADATA: Record<string, {
   'build-together': { title: 'Build Together', subtitle: 'Shared problem solving · communication', icon: '🌉', label: 'Build', category: 'skill' },
   'treasure-quest': { title: 'Treasure Hunt (3D)', subtitle: '3D Treasure Quest · Sequential clue chain · shared discovery', icon: '🧭', label: 'Quest', category: 'skill' },
   'treasure-hunt': { title: 'Treasure Hunt (3D)', subtitle: '3D Treasure Quest · Sequential clue chain · shared discovery', icon: '🧭', label: 'Quest', category: 'skill' },
+}
+
+/** True only when an ID exists in the canonical catalogue and has both UI
+ * metadata and a working dynamic loader. Use this before presenting AI actions. */
+export function isLaunchableModuleId(moduleId: unknown): moduleId is string {
+  return typeof moduleId === 'string' &&
+    canonicalModuleIds.has(moduleId) &&
+    Object.prototype.hasOwnProperty.call(moduleLoaders, moduleId) &&
+    Object.prototype.hasOwnProperty.call(MODULE_METADATA, moduleId)
 }
 
 // Category display order and labels

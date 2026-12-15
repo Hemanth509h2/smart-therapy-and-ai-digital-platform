@@ -5,15 +5,33 @@ import { requireTherapist } from '@/lib/http/progressAuth';
 import { alertAdmins, deliver } from '@/lib/email/notify';
 import { safetyFlagAlert } from '@/lib/email/templates';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
-import { optStr, strList } from '@/lib/http/validate';
 import { callAIService } from '@/lib/ai-service';
-import { appendCopilotEvent, getSessionActivity, hasAIConsent, readSessionDoc, transcriptFrom } from '@/lib/sessions/transcript-store';
+import { appendCopilotEvent, appendRecommendationRecord, getSessionActivity, hasAIConsent, readSessionDoc, transcriptFrom } from '@/lib/sessions/transcript-store';
 import { getSetting } from '@/lib/core/settings';
 import { errorResponse, logError, notYourProfile } from '@/lib/http/apiError';
 import { clinicalRef } from '@/lib/sessions/clinical';
 import { handle, send } from '@/lib/http/reply';
+import { ALL_MODULE_IDS, MODULE_CATEGORIES } from '@/lib/modules/modules';
 
 export const router = Router();
+
+// Read one server-created recommendation trace for the session's therapist.
+router.get('/sessions/:sessionId/recommendation-traces/:recordId', handle(async (req, res) => {
+  try {
+    const auth = await requireTherapist(req)
+    if (!auth.ok) return send(res, auth.response)
+    const session = await prisma.session.findFirst({
+      where: { id: req.params.sessionId, therapistId: auth.therapist.id },
+      select: { id: true },
+    })
+    if (!session) return res.status(404).json({ error: 'This recommendation trace is unavailable.' })
+    const record = await clinicalRef(session.id).collection('recommendations').doc(req.params.recordId).get()
+    if (!record.exists) return res.status(404).json({ error: 'This recommendation trace is unavailable.' })
+    return res.json({ record: record.data() })
+  } catch (error: any) {
+    return send(res, errorResponse(error, 'recommendation trace GET'))
+  }
+}))
 
 // "Asha K. Rao" -> "Asha". Everything after the first word is dropped before
 // the name leaves for the third-party LLM.
@@ -37,7 +55,7 @@ router.post('/ai-insight', handle(async (req, res) => {
     }
 
     const body = req.body
-    const { sessionId, therapistId: bodyTherapistId, clientProfile, transcriptWindowMinutes } = body
+    const { sessionId, therapistId: bodyTherapistId, transcriptWindowMinutes } = body
 
     if (!sessionId || typeof sessionId !== 'string') {
       return res.status(400).json({ error: "We couldn't tell which session this is for. Refresh the page and try again." })
@@ -46,16 +64,6 @@ router.post('/ai-insight', handle(async (req, res) => {
     if (!bodyTherapistId || typeof bodyTherapistId !== 'string') {
       return res.status(400).json({ error: "Your therapist profile hasn't loaded yet. Refresh the page and try again." })
     }
-    if (!clientProfile || typeof clientProfile !== 'object') {
-      return res.status(400).json({ error: "The client's details haven't loaded yet. Refresh the page and try again." })
-    }
-
-    // Kept as a required field for the existing req contract, but never
-    // used: the client is taken from the verified session row below.
-    if (!String(clientProfile.clientId ?? '')) {
-      return res.status(400).json({ error: "The client's details haven't loaded yet. Refresh the page and try again." })
-    }
-
     // The body's therapistId must be the caller's own uid; from here on only the
     // verified uid is used (study material, previous notes, usage logging).
     if (bodyTherapistId !== auth.uid) {
@@ -69,24 +77,34 @@ router.post('/ai-insight', handle(async (req, res) => {
     // Non-owned and non-existent sessions get the same 404.
     const session = await prisma.session.findFirst({
       where: { id: sessionId, therapistId: auth.therapist.id },
-      select: { id: true, clientId: true },
+      include: { client: { select: { firstName: true, dateOfBirth: true, diagnosis: true } } },
     })
     if (!session) {
       return res.status(404).json({ error: 'This session no longer exists. It may have been deleted.' })
     }
 
-    // name/age/conditions are the owning therapist's descriptive input for the
-    // prompt only — not identity. First name only: the model doesn't need the
-    // client's full name (same as the session report).
-    const age = Number(clientProfile.age ?? 0)
-    const sessionNumber = Number(clientProfile.sessionNumber ?? 1)
+    // Identity and clinical context come from the owned session's database
+    // relation. Do not fabricate values when a legacy profile lacks DOB.
+    const dob = session.client.dateOfBirth
+    const today = new Date()
+    let age: number | undefined
+    if (dob && dob.getTime() <= today.getTime()) {
+      age = today.getUTCFullYear() - dob.getUTCFullYear()
+      if (today.getUTCMonth() < dob.getUTCMonth() ||
+          (today.getUTCMonth() === dob.getUTCMonth() && today.getUTCDate() < dob.getUTCDate())) age--
+      if (age < 0 || age > 130) age = undefined
+    }
+    const orderedSessions = await prisma.session.findMany({
+      where: { therapistId: auth.therapist.id, clientId: session.clientId, status: { not: 'CANCELLED' } },
+      orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
+      select: { id: true },
+    })
+    const sessionPosition = orderedSessions.findIndex((item) => item.id === session.id)
     const client = {
-      name: firstNameOnly(optStr(clientProfile.name, "The client's name", 120)),
-      age: Number.isFinite(age) && age >= 0 && age <= 130 ? age : 0,
-      conditions: Array.isArray(clientProfile.conditions)
-        ? strList(clientProfile.conditions.map(String), "The client's conditions", 30, 100) ?? []
-        : [],
-      sessionNumber: Number.isFinite(sessionNumber) && sessionNumber >= 1 && sessionNumber <= 100_000 ? sessionNumber : 1,
+      name: firstNameOnly(session.client.firstName),
+      ...(age !== undefined ? { age } : {}),
+      conditions: Array.isArray(session.client.diagnosis) ? session.client.diagnosis : [],
+      ...(sessionPosition >= 0 ? { sessionNumber: sessionPosition + 1 } : {}),
     }
 
     // Dev test mode bypasses the both-consent gate so the copilot can be verified
@@ -124,26 +142,110 @@ router.post('/ai-insight', handle(async (req, res) => {
     const [activity, previousNotes] = await Promise.all([
       getSessionActivity(sessionId, sessionDoc),
       prisma.therapistNote.findMany({
-        where: { session: { therapistId: auth.therapist.id, clientId: session.clientId } },
+        where: {
+          isPrivate: false,
+          session: { therapistId: auth.therapist.id, clientId: session.clientId, id: { not: sessionId } },
+        },
         orderBy: { createdAt: 'desc' },
         take: 3,
-        select: { content: true, createdAt: true },
+        select: { id: true, sessionId: true, content: true, createdAt: true },
       }),
     ])
+    const moduleOverrides = await appDb.moduleSetting.findMany({
+      where: { enabled: false },
+      select: { moduleId: true },
+    })
+    const disabledModules = new Set(moduleOverrides.map((row) => row.moduleId))
+    const availableModules = ALL_MODULE_IDS.filter((id) =>
+      (auth.therapist.allModulesAllowed || auth.therapist.moduleAccess.includes(id)) && !disabledModules.has(id)
+    )
+    const moduleCatalogue = Object.fromEntries(MODULE_CATEGORIES.flatMap((category) =>
+      category.modules.filter((module) => availableModules.includes(module.id)).map((module) => [module.id, {
+        name: module.name, category: category.name, desc: module.desc,
+      }])
+    ))
     const { insight } = await callAIService('insight', sessionId, {
       // The study material (document_chunks) is keyed by the Firebase uid.
       therapistUid: therapistId,
+      therapistProfileId: auth.therapist.id,
+      clientId: session.clientId,
       client,
+      availableModules,
+      moduleCatalogue,
       windowMinutes,
       transcript: existingTranscript,
       moduleEvents: activity.moduleEvents,
       inCallNotes: activity.inCallNotes,
-      previousNotes: previousNotes.map((n, i) => ({
-        content: n.content,
-        createdAt: n.createdAt.toISOString(),
-        sessionNumber: i + 1,
-      })),
+      previousNotes: previousNotes.map((n) => {
+        const sessionNumber = orderedSessions.findIndex((item) => item.id === n.sessionId) + 1
+        return {
+          id: n.id,
+          sessionId: n.sessionId,
+          content: n.content,
+          createdAt: n.createdAt.toISOString(),
+          ...(sessionNumber > 0 ? { sessionNumber } : {}),
+        }
+      }),
     })
+    // Fail closed if the model or a stale AI service returns anything outside
+    // the therapist's current access, canonical catalogue, or enabled modules.
+    if (!availableModules.includes(insight.module)) insight.module = ''
+    if (!['available', 'empty', 'unavailable', 'partial'].includes(insight.historyStatus ?? '')) {
+      insight.historyStatus = 'unavailable'
+      insight.historyReason = 'status_missing'
+    }
+    if (insight.historyStatus === 'unavailable' || insight.historyStatus === 'partial') {
+      const status = insight.historyStatus
+      const knownReasons = new Set(['not_configured', 'session_scope_unavailable', 'session_scope_mismatch', 'retrieval_error', 'status_missing'])
+      const reason = typeof insight.historyReason === 'string' && knownReasons.has(insight.historyReason)
+        ? insight.historyReason : 'unspecified'
+      logError(`ai-insight: historical retrieval ${status}; reason=${reason}`, new Error('historical retrieval incomplete'))
+      insight.historyUsed = status === 'partial'
+    } else {
+      insight.historyUsed = insight.historyStatus === 'available'
+    }
+
+    const generatedAt = Number.isFinite(insight.generatedAt) ? insight.generatedAt : Date.now()
+    const transcriptObservations = existingTranscript
+      .filter((line) => line.speaker === 'client' && typeof line.text === 'string')
+      .slice(-8)
+      .map((line) => ({ timestamp: line.timestamp, speaker: 'client', excerpt: line.text.slice(0, 240) }))
+    const clinicalEvidenceReferences = insight.module && Array.isArray(insight.moduleEvidence)
+      ? insight.moduleEvidence.filter((evidence) => evidence.moduleId === insight.module).map((evidence) => ({
+          source: 'module_report_chunks', moduleId: evidence.moduleId,
+          moduleName: evidence.moduleName, section: evidence.section, score: evidence.score,
+        }))
+      : []
+    const recommendationRecordId = await appendRecommendationRecord(sessionId, {
+      sessionId,
+      clientId: session.clientId,
+      therapistProfileId: auth.therapist.id,
+      timestamp: new Date(generatedAt).toISOString(),
+      transcriptWindowMinutes: windowMinutes,
+      transcriptObservations,
+      historicalObservations: previousNotes.map((note) => {
+        const sessionNumber = orderedSessions.findIndex((item) => item.id === note.sessionId) + 1
+        return {
+          noteId: note.id,
+          sessionId: note.sessionId,
+          ...(sessionNumber > 0 ? { sessionNumber } : {}),
+          recordedAt: note.createdAt.toISOString(),
+          excerpt: note.content.slice(0, 240),
+        }
+      }),
+      historyStatus: insight.historyStatus ?? 'unavailable',
+      historyReason: insight.historyReason ?? null,
+      historyReferences: Array.isArray(insight.historyReferences) ? insight.historyReferences.slice(0, 30) : [],
+      clinicalEvidenceReferences,
+      riskAssessment: insight.riskAssessment ?? {
+        level: insight.riskLevel ?? 'none', cue: '', detail: insight.riskDetail ?? '',
+      },
+      recommendedModuleId: insight.module || null,
+      explanation: insight.recommendationExplanation || insight.summary || '',
+      model: insight.model || 'unknown',
+      pipelineVersion: insight.pipelineVersion || 'unknown',
+    })
+    insight.recommendationRecordId = recommendationRecordId
 
     // Professional-only: the insight carries the risk level and detail, so it
     // goes in the clinical subdocument only the therapist may read, never on
@@ -151,7 +253,7 @@ router.post('/ai-insight', handle(async (req, res) => {
     await clinicalRef(sessionId).set(
       {
         aiInsight: insight,
-        aiInsightGeneratedAt: new Date().toISOString(),
+        aiInsightGeneratedAt: new Date(generatedAt).toISOString(),
       },
       { merge: true }
     )

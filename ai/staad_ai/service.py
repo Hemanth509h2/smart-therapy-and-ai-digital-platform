@@ -3,7 +3,8 @@ copilot/). It has no endpoint of its own.
 
 session_history(session_id): what the AI assistant and the call plan use. The
 client's records (earlier session reports, progress notes and metrics,
-non-private therapist notes) as redacted text, scoped to the session's owner.
+non-private therapist notes) as redacted text with explicit available/empty/
+unavailable status, scoped to the session's owner and client.
 
 run(request, session_id) with request["type"]:
   "context"        ->  {"type": "context", "context": {systemPrompt, userPrompt,
@@ -145,10 +146,34 @@ class OpenRouterModel:
         return await safety.run_safety_scan(transcript, self.chat, self.env)
 
 
-def context_reply(payload) -> dict[str, Any]:
+def context_reply(payload, retrieved=None) -> dict[str, Any]:
+    history_counts = {
+        "previousNotes": len(retrieved.previous_notes),
+        "sessionReports": sum(1 for row in retrieved.reports if isinstance(row, dict) and row.get("type") == "session_report"),
+        "progressNotes": sum(1 for row in retrieved.reports if isinstance(row, dict) and row.get("type") == "progress_note"),
+        "progressReports": sum(1 for row in retrieved.reports if isinstance(row, dict) and row.get("type") == "progress_report"),
+        "progressMetrics": len(retrieved.progress_metrics),
+    } if retrieved is not None else {}
+    has_history = any(history_counts.values())
+    references = []
+    if retrieved is not None:
+        references.extend({"type": "session_note", "sessionId": note.session_id,
+                           "sessionNumber": note.session_number, "recordedAt":
+                           note.created_at.isoformat() if note.created_at else None}
+                          for note in retrieved.previous_notes)
+        references.extend({"type": row.get("type", "historical_record"), "id": row.get("id"),
+                           "sessionId": row.get("sessionId"),
+                           "recordedAt": row.get("generatedAt") or row.get("periodEnd") or row.get("createdAt")}
+                          for row in retrieved.reports if isinstance(row, dict))
+        references.extend({"type": "progress_metric", "id": metric.get("id"),
+                           "sessionId": metric.get("sessionId"), "recordedAt": metric.get("recordedAt"),
+                           "metricType": metric.get("metricType")}
+                          for metric in retrieved.progress_metrics)
     return {"systemPrompt": payload.system_prompt, "userPrompt": payload.user_prompt,
             "sections": payload.structured_sections, "tokenEstimate": payload.token_estimate,
-            "metadata": payload.metadata}
+            "metadata": payload.metadata,
+            "historical": {"status": "available" if has_history else "empty", "counts": history_counts,
+                           "references": references}}
 
 
 async def run(request: Mapping[str, Any], session_id: str, env=os.environ, retrieval=None, model=None):
@@ -158,27 +183,44 @@ async def run(request: Mapping[str, Any], session_id: str, env=os.environ, retri
     pipeline_request = pipeline_input(request, session_id)
     retrieval = retrieval or make_retriever(request, env)
     if kind == "context":
-        payload, _ = await process_pipeline_with_details(pipeline_request, retrieval)
-        return {"type": "context", "context": context_reply(payload)}
+        payload, retrieved = await process_pipeline_with_details(pipeline_request, retrieval)
+        return {"type": "context", "context": context_reply(payload, retrieved)}
     insight = await analyze(pipeline_request, retrieval, model or OpenRouterModel(env=env))
     return {"type": "staad-insight", "insight": insight.to_dict()}
 
 
-async def session_history(session_id, env=os.environ, owner=None):
-    """The client's records for this session, as redacted prompt text; "" when there
-    are none. Never raises: no database or any failure means no history, and the
-    feature goes on without it. session_id must be the one the caller's token was
-    verified for; the therapist is the session's owner in the database, so a
-    browser-supplied identity is never trusted. `owner(session_id, env)` is for tests."""
+async def session_history(session_id, env=os.environ, expected_client_id=None,
+                          expected_therapist_id=None, owner=None):
+    """Return redacted records plus explicit available/empty/unavailable status.
+
+    Scope always comes from the database session row. Expected identities are
+    cross-checks from the already-verified backend request, never lookup keys.
+    """
     if not session_id or not is_configured(env):
-        return ""
+        return {"status": "unavailable", "reason": "not_configured", "content": "", "counts": {}, "references": []}
     try:
-        therapist = await asyncio.to_thread(owner or postgres_adapters.session_owner, session_id, env)
-        if not therapist:
-            return ""
-        reply = await run({"type": "context", "therapistUid": therapist, "notesLimit": 3, "reportsLimit": 3,
+        if owner:
+            therapist_id = await asyncio.to_thread(owner, session_id, env)
+            scope = {"therapistId": therapist_id, "clientId": expected_client_id} if therapist_id else None
+        else:
+            scope = await asyncio.to_thread(postgres_adapters.session_scope, session_id, env)
+        if not scope:
+            return {"status": "unavailable", "reason": "session_scope_unavailable", "content": "", "counts": {}, "references": []}
+        if ((expected_therapist_id and scope["therapistId"] != expected_therapist_id) or
+                (expected_client_id and scope["clientId"] != expected_client_id)):
+            log.warning("[staad] client history scope did not match verified session")
+            return {"status": "unavailable", "reason": "session_scope_mismatch", "content": "", "counts": {}, "references": []}
+        reply = await run({"type": "context", "therapistUid": scope["therapistId"],
+                           "clientId": scope["clientId"], "notesLimit": 3, "reportsLimit": 3,
                            "metricsLimit": 10, "tokenBudget": 3000}, session_id, env)
-        return reply["context"]["sections"].get("historical", "")[:HISTORY_MAX_CHARS]
+        historical = reply["context"].get("historical", {})
+        return {
+            "status": historical.get("status", "unavailable"),
+            "reason": None,
+            "content": reply["context"]["sections"].get("historical", "")[:HISTORY_MAX_CHARS],
+            "counts": historical.get("counts", {}),
+            "references": historical.get("references", []),
+        }
     except Exception as e:  # type only: messages can quote data
         log.warning("[staad] client records unavailable: %s", type(e).__name__)
-        return ""
+        return {"status": "unavailable", "reason": "retrieval_error", "content": "", "counts": {}, "references": []}

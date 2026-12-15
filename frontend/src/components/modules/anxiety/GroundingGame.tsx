@@ -282,7 +282,7 @@ export default function GroundingGame({ sessionId, role, isLocked }: GroundingGa
         setCompleted(true)
         writeToFirestore({ 'moduleState.ggCompleted': true })
         logModuleEvent(sessionId, {
-          module: 'grounding-game',
+          module: '5-4-3-2-1-grounding',
           type: 'completed',
           detail: `Completed the 5-4-3-2-1 grounding exercise (named 15 things across the senses)${startMood ? `, having started feeling "${startMood}"` : ''}`,
           metrics: startMood ? { mood: startMood, moodWhen: 'before' } : undefined,
@@ -312,7 +312,7 @@ export default function GroundingGame({ sessionId, role, isLocked }: GroundingGa
       setEndMood(mood)
       writeToFirestore({ 'moduleState.ggEndMood': mood })
       logModuleEvent(sessionId, {
-        module: 'grounding-game',
+        module: '5-4-3-2-1-grounding',
         type: 'mood_check',
         detail: `After grounding, reported feeling "${mood}"`,
         metrics: { mood, moodWhen: 'after' },

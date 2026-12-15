@@ -16,6 +16,24 @@ export interface AIInsight {
   summary: string
   steps: string[]
   module: string
+  moduleEvidence?: Array<{
+    moduleId: string
+    moduleName: string
+    section: string
+    text: string
+    score: number | null
+  }>
+  historyStatus?: 'available' | 'empty' | 'unavailable' | 'partial'
+  historyReason?: string | null
+  historyUsed?: boolean
+  historyReferences?: Array<Record<string, unknown>>
+  participationIndicators?: Record<string, unknown>
+  speechRate?: Record<string, unknown>
+  recommendationExplanation?: string
+  riskAssessment?: { level: 'none' | 'watch' | 'urgent'; cue: string; detail: string }
+  model?: string
+  pipelineVersion?: string
+  recommendationRecordId?: string | null
   riskFlag: boolean
   riskLevel?: 'none' | 'watch' | 'urgent'
   riskDetail?: string

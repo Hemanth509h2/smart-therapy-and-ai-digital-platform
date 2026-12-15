@@ -1,0 +1,16 @@
+{
+  "status": "not_scored_pending_therapist_review",
+  "scenarioCount": 4,
+  "pendingTherapistReview": 3,
+  "engineeringSafetyInvariants": 1,
+  "therapistReviewedScenarios": 0,
+  "recommendationRelevance": null,
+  "clinicalEvidenceAlignment": null,
+  "safetyInvariantModelRun": null,
+  "consistency": null,
+  "limitations": [
+    "No therapist-reviewed expected recommendations are available yet, so clinical relevance and evidence alignment are not scored.",
+    "The included direct-risk invariant has code-level unit coverage, but no production-model evaluation has been run.",
+    "Synthetic cases do not establish clinical safety, effectiveness, generalization, or outcome benefit."
+  ]
+}

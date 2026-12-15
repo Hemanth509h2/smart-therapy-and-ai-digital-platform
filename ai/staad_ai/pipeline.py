@@ -138,7 +138,12 @@ def _sections(context: RetrievedContext, request: PipelineInput) -> dict[str, st
                                        "state": context.session_state}, ensure_ascii=False, default=str), client),
         "transcript": _redact(_transcript_text(turns), client),
         "activity": _redact("\n".join(filter(None, [_event_text(e) for e in events] + [_event_text(n) for n in context.in_call_notes])), client),
-        "historical": _redact("\n".join([f"Session {n.session_number or '?'}: {n.content}" for n in notes[:request.notes_limit]] + [_event_text(r) for r in context.reports[:request.reports_limit]] + [_event_text(m) for m in context.progress_metrics[:request.metrics_limit]]), client),
+        "historical": _redact("\n".join([
+            f"Session {n.session_number}: {n.content}" if n.session_number is not None
+            else f"Session number unavailable: {n.content}"
+            for n in notes[:request.notes_limit]
+        ] + [_event_text(r) for r in context.reports[:request.reports_limit]] +
+             [_event_text(m) for m in context.progress_metrics[:request.metrics_limit]]), client),
         "knowledge": _redact("\n".join(f"[{c.file_name} #{c.chunk_index}; relevance={c.similarity:.2f}] {c.text}" for c in chunks), client),
         "safetyDirectives": SAFETY_DIRECTIVES,
         "responseRequirements": "Return JSON with emotions, summary, steps, module, riskFlag, riskLevel, riskDetail.",

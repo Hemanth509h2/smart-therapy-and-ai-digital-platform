@@ -200,6 +200,40 @@ export interface CopilotEventLog {
   riskDetail: string
 }
 
+export interface RecommendationTraceRecord {
+  sessionId: string
+  clientId: string
+  therapistProfileId: string
+  timestamp: string
+  transcriptWindowMinutes: number
+  transcriptObservations: Array<{ timestamp: number; speaker: string; excerpt: string }>
+  historicalObservations: Array<{ noteId: string; sessionId: string; sessionNumber?: number; recordedAt: string; excerpt: string }>
+  historyStatus: string
+  historyReason: string | null
+  historyReferences: Array<Record<string, unknown>>
+  clinicalEvidenceReferences: Array<Record<string, unknown>>
+  riskAssessment: Record<string, unknown>
+  recommendedModuleId: string | null
+  explanation: string
+  model: string
+  pipelineVersion: string
+}
+
+/** Persist one private, structured recommendation trace in its own document. */
+export async function appendRecommendationRecord(
+  sessionId: string,
+  record: RecommendationTraceRecord
+): Promise<string | null> {
+  try {
+    const ref = clinicalRef(sessionId).collection('recommendations').doc()
+    await ref.set({ ...record, recordId: ref.id })
+    return ref.id
+  } catch (e) {
+    logError('transcript-store: failed to persist recommendation trace', e)
+    return null
+  }
+}
+
 // Lightweight audit trail of every copilot suggestion the therapist requested.
 // Append-only on the professional-only clinical doc (it carries risk levels and
 // details, which the client must never be able to read), so it can later feed

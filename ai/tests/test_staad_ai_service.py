@@ -144,24 +144,42 @@ def use_history(monkeypatch, history):
 def test_session_history_is_redacted_records_for_the_session_owner(monkeypatch):
     use_history(monkeypatch, HistoryWithRecords())
 
-    text = asyncio.run(service.session_history("s-1", ENV, owner=lambda sid, env: "t-1"))
+    result = asyncio.run(service.session_history(
+        "s-1", ENV, expected_client_id="c-1", expected_therapist_id="t-1",
+        owner=lambda sid, env: "t-1",
+    ))
 
-    assert "Practised box breathing." in text
-    assert "metricType: anxiety" in text
-    assert "98765" not in text
+    assert result["status"] == "available"
+    assert "Practised box breathing." in result["content"]
+    assert "metricType: anxiety" in result["content"]
+    assert "98765" not in result["content"]
+    assert result["references"]
 
 
-def test_session_history_is_empty_without_database_session_or_owner():
-    assert asyncio.run(service.session_history("s-1", {})) == ""
-    assert asyncio.run(service.session_history(None, ENV)) == ""
-    assert asyncio.run(service.session_history("s-1", ENV, owner=lambda sid, env: None)) == ""
+def test_session_history_distinguishes_unavailable_from_empty():
+    not_configured = asyncio.run(service.session_history("s-1", {}))
+    missing_session = asyncio.run(service.session_history(None, ENV))
+    missing_owner = asyncio.run(service.session_history("s-1", ENV, owner=lambda sid, env: None))
+    empty = asyncio.run(service.session_history(
+        "s-1", ENV, expected_client_id="c-1", expected_therapist_id="t-1",
+        owner=lambda sid, env: "t-1",
+    ))
+
+    assert not_configured["status"] == "unavailable"
+    assert not_configured["reason"] == "not_configured"
+    assert missing_session["status"] == "unavailable"
+    assert missing_owner["status"] == "unavailable"
+    assert empty["status"] == "empty"
 
 
 def test_session_history_never_raises():
     def broken(sid, env):
         raise ConnectionError("postgres://user:pass@host is down")
 
-    assert asyncio.run(service.session_history("s-1", ENV, owner=broken)) == ""
+    result = asyncio.run(service.session_history("s-1", ENV, owner=broken))
+
+    assert result["status"] == "unavailable"
+    assert result["reason"] == "retrieval_error"
 
 
 def test_copilot_prompt_includes_client_records():

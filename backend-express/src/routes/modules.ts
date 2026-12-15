@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { logError } from '@/lib/http/apiError'
-import { appDb } from '@/lib/core/db';
+import { appDb, prisma } from '@/lib/core/db';
+import { firestore } from '@/lib/core/firestore';
 import { requireAuth } from '@/lib/http/apiAuth';
 import { requireTherapist } from '@/lib/http/progressAuth';
 import { errorResponse } from '@/lib/http/apiError';
@@ -8,8 +9,44 @@ import { provisionPreviewRoom } from '@/lib/sessions/session-provisioning';
 import { requireActivePlan } from '@/lib/billing/subscriptions';
 import { handle, send } from '@/lib/http/reply';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
+import { ALL_MODULE_IDS } from '@/lib/modules/modules';
 
 export const router = Router();
+
+// Therapist-only module switch. The database permission check stays server
+// side; browser clients cannot write activeModuleId directly (firestore.rules).
+router.post('/sessions/:sessionId/module', handle(async (req, res) => {
+  try {
+    const auth = await requireTherapist(req);
+    if (!auth.ok) return send(res, auth.response);
+    const { moduleId } = req.body as { moduleId?: unknown };
+    if (moduleId !== null && (typeof moduleId !== 'string' || !ALL_MODULE_IDS.includes(moduleId))) {
+      return res.status(400).json({ error: 'This module is not available.' });
+    }
+    const session = await prisma.session.findFirst({
+      where: { id: req.params.sessionId, therapistId: auth.therapist.id },
+      select: { id: true },
+    });
+    if (!session) return res.status(404).json({ error: 'This session is unavailable.' });
+    if (typeof moduleId === 'string') {
+      const noPlan = await requireActivePlan({ therapistId: auth.therapist.id }, 'open modules');
+      if (noPlan) return send(res, noPlan);
+      const permitted = auth.therapist.allModulesAllowed || auth.therapist.moduleAccess.includes(moduleId);
+      if (!permitted) return res.status(403).json({ error: 'This module is not included in your plan.' });
+      const setting = await appDb.moduleSetting.findUnique({ where: { moduleId }, select: { enabled: true } });
+      if (setting?.enabled === false) return res.status(403).json({ error: 'This module is currently unavailable.' });
+    }
+
+    await firestore().collection('liveSessions').doc(session.id).update({
+      activeModuleId: moduleId,
+      ...(typeof moduleId === 'string' ? { 'whiteboard.active': false } : {}),
+      'timestamps.updatedAt': new Date().toISOString(),
+    });
+    return res.json({ ok: true });
+  } catch (error: any) {
+    return send(res, errorResponse(error, 'sessions/module POST', 'Could not change the active module.'));
+  }
+}));
 
 // ---- /api/modules/settings -----------------------------------------------------
 

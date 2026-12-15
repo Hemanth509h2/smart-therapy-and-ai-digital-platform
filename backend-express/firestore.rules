@@ -162,7 +162,7 @@ service cloud.firestore {
     // Field-level limits. Written from the browser (see frontend/src):
     //   both sides  moduleState (therapy modules), lastReaction (ReactionOverlay),
     //               their own participants entry (session page), timestamps
-    //   therapist   activeModuleId, whiteboard, therapistControl, status:'ended'
+    //   therapist   whiteboard, therapistControl, status:'ended'
     //               (session page; all gated on isTherapist there)
     // allowedUids, therapistUid and everything else are server-only
     // (session-provisioning.ts). When the session ends the server cuts
@@ -181,8 +181,9 @@ service cloud.firestore {
       allow update: if isSessionMember(sessionId)
         && request.resource.data.allowedUids == resource.data.allowedUids
         && changedKeys().hasOnly([
-             'activeModuleId', 'therapistControl', 'whiteboard', 'status',
+             'therapistControl', 'whiteboard', 'status',
              'participants', 'lastReaction', 'moduleState', 'timestamps'])
+        && !changedKeys().hasAny(['activeModuleId'])
         && (isProfessional()
             || !changedKeys().hasAny(['activeModuleId', 'therapistControl', 'whiteboard', 'status']))
         && ownParticipantOnly()

@@ -39,6 +39,16 @@ def session_owner(session_id, env=os.environ) -> str | None:
     return row[0] if row else None
 
 
+def session_scope(session_id, env=os.environ) -> dict[str, str] | None:
+    """Database ownership tuple used to verify client history retrieval."""
+    with _connect(env) as conn:
+        row = conn.execute(
+            'SELECT "therapistId", "clientId" FROM "Session" WHERE "id" = %s',
+            (session_id,),
+        ).fetchone()
+    return {"therapistId": row[0], "clientId": row[1]} if row else None
+
+
 def _age_from_dob(dob: date | datetime | None) -> int | None:
     if dob is None:
         return None
@@ -211,8 +221,17 @@ class PostgresHistoricalRetriever:
 
             cur.execute(
                 f'''
-                SELECT n."sessionId", n."content", n."createdAt", n."isPrivate"
+                SELECT n."sessionId", n."content", n."createdAt", n."isPrivate", sessions.session_number
                 FROM "TherapistNote" n
+                JOIN (
+                  SELECT id, therapist_id, client_id, session_number FROM (
+                    SELECT id, "therapistId" AS therapist_id, "clientId" AS client_id,
+                           row_number() OVER (PARTITION BY "therapistId", "clientId"
+                                              ORDER BY "scheduledAt" ASC, id ASC) AS session_number
+                    FROM "Session"
+                    WHERE status <> 'CANCELLED'
+                  ) ordered_sessions
+                ) sessions ON sessions.id = n."sessionId"
                 JOIN "Session" s ON s."id" = n."sessionId"
                 WHERE s."therapistId" = %s
                   AND s."clientId" = %s
@@ -222,12 +241,13 @@ class PostgresHistoricalRetriever:
                 ''',
                 (therapist_id, client_id, request.notes_limit),
             )
-            for session_id, content, created_at, is_private in cur.fetchall():
+            for session_id, content, created_at, is_private, session_number in cur.fetchall():
                 previous_notes.append(
                     PreviousNote(
                         session_id=session_id,
                         content=content,
                         created_at=created_at,
+                        session_number=session_number,
                         private=bool(is_private),
                     )
                 )

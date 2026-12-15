@@ -11,6 +11,7 @@ import { adminDb } from '@/lib/core/firebaseAdmin'
 //   therapistNotes[], therapistNotesLastUpdated, callPlan   therapist's browser
 //   aiInsight, aiInsightGeneratedAt                          /api/ai-insight
 //   copilotEvents[], copilotEventsLastUpdated                /api/ai-insight
+//   recommendations/{recordId}                               /api/ai-insight, append-only traces
 //   reportStats, reportJob                                   /api/session-report
 //
 // Sessions created before the move may still carry these fields on the parent

@@ -25,6 +25,7 @@ import VideoStatsBadge from '@/components/session/VideoStatsBadge';
 import { SkillModuleView } from '@/components/GlassModulePanel';
 import ReactionOverlay from '@/components/ReactionOverlay';
 import { resolveAllowedModuleIds, isSkillModule, moduleName as moduleDisplayName } from '@/lib/modules';
+import { isLaunchableModuleId } from '@/lib/moduleRegistry';
 import { loadModuleSettings } from '@/hooks/useModuleSettings';
 import { RC } from '@/components/session/roomTheme';
 import type { SidebarPanel } from '@/components/session/sessionPanels';
@@ -476,7 +477,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
     setActivePanel(null);
     if (synced) toast(`${moduleName} launched`, 'success');
     // Log module usage for the admin dashboard (best-effort).
-    if (isTherapist && profile?.id) {
+    if (synced && isTherapist && profile?.id) {
       apiFetch('/api/usage', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -491,10 +492,12 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
       logModuleEvent(sessionId, { module: activeModule, type: 'module_closed', detail: 'Module closed' });
     }
     try {
-      await updateDoc(doc(db, 'liveSessions', sessionId), {
-        activeModuleId: null,
-        'timestamps.updatedAt': new Date().toISOString(),
+      const response = await apiFetch(`/api/sessions/${sessionId}/module`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ moduleId: null }),
       });
+      if (!response.ok) throw new Error(await apiErrorMessage(response, 'close the module'));
     } catch {
       toast('Could not close the module. Check your connection and try again.', 'error');
     }
@@ -696,7 +699,10 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
     const unsubInsight = isTherapist
       ? onSnapshot(clinicalDoc(sessionId), (snap) => {
           const insight = snap.data()?.aiInsight;
-          if (insight) setAiInsight(insight);
+          if (insight) setAiInsight({
+            ...insight,
+            module: isLaunchableModuleId(insight.module) ? insight.module : '',
+          });
           // Each new insight from Analyse shows as a
           // suggestion toast, but not one that was already there when the
           // room opened.
@@ -718,23 +724,24 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   // module then opens on the therapist's screen only).
   const handleModuleSwitch = async (moduleId: string): Promise<boolean> => {
     if (!isTherapist) return false;
-    // Open/close events let the report measure time spent in each module
-    // (backend lib/reports/stats.ts). Logged by the therapist only, once.
-    if (moduleId !== activeModule) {
-      logModuleEvent(sessionId, { module: moduleId, type: 'module_opened', detail: 'Module opened' });
+    if (!resolveAllowedModuleIds(profile).includes(moduleId) || !isLaunchableModuleId(moduleId)) {
+      toast('This module is not included in your plan.', 'warning');
+      return false;
     }
     try {
-      await updateDoc(doc(db, 'liveSessions', sessionId), {
-        activeModuleId: moduleId,
-        // The client shows the whiteboard ahead of any module, so launching a
-        // module must also take the board down for them.
-        whiteboard: { active: false, shared: whiteboardShared },
-        'timestamps.updatedAt': new Date().toISOString(),
+      const response = await apiFetch(`/api/sessions/${sessionId}/module`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ moduleId }),
       });
+      if (!response.ok) throw new Error(await apiErrorMessage(response, 'launch the module'));
+      // Log only after the backend accepts and applies the authorized launch.
+      if (moduleId !== activeModule) {
+        logModuleEvent(sessionId, { module: moduleId, type: 'module_opened', detail: 'Module opened' });
+      }
       return true;
-    } catch {
-      setActiveModule(moduleId);
-      toast('Could not reach your client. The module opened on your screen only.', 'warning');
+    } catch (e) {
+      toast(caughtErrorMessage(e, 'launch the module'), 'error');
       return false;
     }
   };
@@ -757,7 +764,6 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
     if (analyseLoadingRef.current || analyseCooldown) return;
     analyseLoadingRef.current = true;
     setAnalyseLoading(true);
-    const clientParticipant = Object.values(participants).find((p) => p.role === 'client');
     try {
       const res = await apiFetch('/api/ai-insight', {
         method: 'POST',
@@ -765,16 +771,6 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
         body: JSON.stringify({
           sessionId,
           therapistId: uid,
-          // Route expects `clientProfile` (was `client` — the mismatch made the
-          // copilot button 400 every time).
-          clientProfile: {
-            clientId: clientParticipant?.uid ?? '',
-            name: clientParticipant?.name ?? 'Client',
-            age: 0,
-            conditions: [],
-            sessionNumber: 1,
-            therapistId: uid,
-          },
         }),
       });
       if (!res.ok) throw new Error(await apiErrorMessage(res, 'analyse the session'));

@@ -87,15 +87,69 @@ def test_transcript_window_keeps_only_recent_lines():
     assert analysis.format_transcript(old, 5, now_ms=NOW) == "No transcript available for this time window."
 
 
+def test_transcript_metrics_include_pauses_and_require_sufficient_complete_data():
+    chunks = [
+        {"speaker": "client", "text": "I feel worried about the presentation tomorrow", "timestamp": NOW - 90_000, "isFinal": True},
+        {"speaker": "client", "text": "I keep thinking I will forget what to say", "timestamp": NOW - 45_000, "isFinal": True},
+        {"speaker": "client", "text": "My hands feel tense when I imagine standing there", "timestamp": NOW, "isFinal": True},
+        {"speaker": "therapist", "text": "What do you notice now?", "timestamp": NOW - 10_000, "isFinal": True},
+    ]
+    participation, rate = analysis.transcript_metrics(chunks, 5, now_ms=NOW)
+    assert participation["status"] == "available"
+    assert participation["clientTurns"] == 3
+    assert rate["status"] == "available"
+    assert rate["elapsedSeconds"] == 90
+    assert rate["wordsPerMinute"] == round(rate["clientWords"] / 1.5, 1)
+
+    incomplete = chunks[:2] + [{**chunks[2], "isFinal": False}]
+    participation, rate = analysis.transcript_metrics(incomplete, 5, now_ms=NOW)
+    assert participation["status"] == "unavailable"
+    assert rate["status"] == "unavailable" and rate["wordsPerMinute"] is None
+
+
+def test_invalid_module_recommendation_is_rejected():
+    invalid = INSIGHT.replace('"module": "emotion-wheel"', '"module": "not-a-real-module"')
+    insight = analysis.parse_insight(invalid, 5, ["emotion-wheel"])
+    assert insight["module"] == ""
+
+
 def test_prompt_has_every_part_of_the_context():
     context = asyncio.run(analysis.build_context(request(), search=no_material, now_ms=NOW))
     prompt = build_analysis_prompt(context)
-    for part in ["session number 3 for Test Client, age 14", "[CLIENT]: I sleep all day.",
+    for part in ["for Test Client, session number 3, age 14", "[CLIENT]: I sleep all day.",
                  "- Finished Worry Box with 3 worries", "- Seems tired", "Session 1 (2026-10-13):",
                  "Low mood last week.", "AVAILABLE THERAPY MODULES: word-building"]:
         assert part in prompt
     assert "Too old to show" not in prompt
     assert "RELEVANT STUDY MATERIAL" not in prompt
+
+
+def test_historical_notes_keep_database_numbers_and_sort_by_timestamp():
+    notes = analysis.normalise_notes([
+        {"content": "Older note", "createdAt": "2026-10-10T10:00:00Z", "sessionNumber": 8},
+        {"content": "Newest note", "createdAt": "2026-10-12T10:00:00Z", "sessionNumber": 3},
+        {"content": "Number unavailable", "createdAt": "2026-10-11T10:00:00Z"},
+    ])
+
+    assert [note["content"] for note in notes] == ["Newest note", "Number unavailable", "Older note"]
+    assert [note.get("sessionNumber") for note in notes] == [3, None, 8]
+    assert "sessionNumber" not in notes[1]
+
+
+def test_historical_prompt_marks_missing_session_number_unavailable():
+    class EmptyHistory:
+        async def __call__(self, session_id, env):
+            return {"status": "empty", "content": "", "counts": {}}
+
+    req = request(previousNotes=[
+        {"content": "Later note", "createdAt": "2026-10-12T10:00:00Z", "sessionNumber": 3},
+        {"content": "Older note", "createdAt": "2026-10-10T10:00:00Z"},
+    ])
+    context = asyncio.run(analysis.build_context(
+        req, search=no_material, now_ms=NOW, history=EmptyHistory(),
+    ))
+    prompt = build_analysis_prompt(context)
+    assert prompt.index("Session 3 (2026-10-12)") < prompt.index("Session number unavailable (2026-10-10)")
 
 
 def test_transcript_is_quoted_as_untrusted_data():
@@ -131,6 +185,12 @@ def test_safety_scan_raises_the_flag_the_analysis_missed():
     assert insight["riskFlag"] is True
     assert insight["riskLevel"] == "watch"
     assert insight["riskDetail"] == "Passive hopelessness."
+
+
+def test_urgent_safety_verdict_withholds_module_recommendation():
+    insight = analyse(request(), fake_chat(INSIGHT, verdict("urgent", "Immediate danger.")))
+    assert insight["riskFlag"] is True
+    assert insight["module"] == ""
 
 
 def test_unreadable_safety_reply_is_a_soft_flag_not_safe():

@@ -35,20 +35,29 @@ export default function AIAssistantPanel({
   const emotionalTone = insight?.emotions?.length
     ? insight.emotions.join(', ')
     : '—'
+  const participation = insight?.participationIndicators
+  const speechRate = insight?.speechRate
+  const selectedModuleEvidence = insight?.moduleEvidence?.filter((evidence) => evidence.moduleId === insight.module)
 
   const rows: Array<{ icon: React.ReactNode; label: string; value: React.ReactNode }> = [
     { icon: <Activity size={13} />, label: 'Emotional Tone', value: emotionalTone },
     {
       icon: <Gauge size={13} />,
-      label: 'Engagement',
-      value: insight ? (insight.riskFlag ? 'Needs attention' : 'High') : '—',
+      label: 'Participation indicators',
+      value: !insight
+        ? 'Not analyzed'
+        : participation?.status === 'available'
+        ? `${participation.clientTurns} client turns · ${participation.clientWords} words`
+        : 'Unavailable · insufficient or incomplete transcript',
     },
     {
       icon: <AudioLines size={13} />,
-      label: 'Speech Pace',
-      value: insight
-        ? `Moderate · ${insight.transcriptWindowMinutes ?? 0} min window`
-        : '—',
+      label: 'Client speech rate',
+      value: !insight
+        ? 'Not analyzed'
+        : speechRate?.status === 'available' && speechRate.wordsPerMinute !== null
+        ? `${speechRate.wordsPerMinute} words/min · ${speechRate.windowMinutes} min window`
+        : 'Unavailable · insufficient or incomplete transcript',
     },
     {
       icon: <Sparkles size={13} />,
@@ -167,19 +176,54 @@ export default function AIAssistantPanel({
             }}
           >
             <div style={{ fontSize: 11, fontWeight: 600, color: GLASS.ink, marginBottom: 6 }}>
-              Session summary
+              AI-generated session summary
             </div>
             <p style={{ fontSize: 11, color: GLASS.inkMuted, lineHeight: 1.6, fontStyle: 'italic' }}>
               {insight.summary}
             </p>
+            {insight.module && insight.recommendationExplanation && (
+              <div style={{ marginTop: 8 }}>
+                <div style={{ fontSize: 10, fontWeight: 600, color: GLASS.inkMuted, marginBottom: 3 }}>AI-generated recommendation explanation</div>
+                <div style={{ fontSize: 11, color: GLASS.inkMuted, lineHeight: 1.5 }}>{insight.recommendationExplanation}</div>
+              </div>
+            )}
             {insight.steps?.length > 0 && (
               <div style={{ marginTop: 10 }}>
+                <div style={{ fontSize: 10, fontWeight: 600, color: GLASS.inkMuted, marginBottom: 5 }}>AI-generated next steps</div>
                 {insight.steps.map((step, i) => (
                   <div key={i} style={{ display: 'flex', gap: 7, marginBottom: 5 }}>
                     <span style={{ fontSize: 10, color: GLASS.accent, flexShrink: 0 }}>{i + 1}.</span>
                     <span style={{ fontSize: 11, color: GLASS.inkMuted, lineHeight: 1.5 }}>{step}</span>
                   </div>
                 ))}
+              </div>
+            )}
+            {insight.historyStatus && (
+              <div style={{ marginTop: 9, fontSize: 10, color: insight.historyStatus === 'unavailable' || insight.historyStatus === 'partial' ? '#f5b041' : GLASS.inkMuted }}>
+                {insight.historyStatus === 'available' ? 'Prior records were considered.' :
+                  insight.historyStatus === 'empty' ? 'No prior records were found.' :
+                    insight.historyStatus === 'partial' ? 'Some historical sources could not be retrieved; only the available records were considered.' :
+                      'Prior records could not be retrieved. This analysis used current-session information only.'}
+              </div>
+            )}
+            {insight.recommendationRecordId && (
+              <div style={{ marginTop: 7, fontSize: 9, color: GLASS.inkFaint, fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
+                Recommendation trace · {insight.recommendationRecordId}
+              </div>
+            )}
+            {insight.module && (
+              <div style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${GLASS.fillBorder}` }}>
+                <div style={{ fontSize: 10, fontWeight: 600, color: GLASS.ink, marginBottom: 6 }}>Retrieved clinical report evidence</div>
+                {selectedModuleEvidence?.length ? (
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    {selectedModuleEvidence.slice(0, 6).map((evidence, i) => (
+                      <div key={`${evidence.moduleId}-${evidence.section}-${i}`}>
+                        <div style={{ fontSize: 10, fontWeight: 600, color: GLASS.inkMuted }}>{evidence.moduleName} · {evidence.section}</div>
+                        <div style={{ fontSize: 10, color: GLASS.inkMuted, lineHeight: 1.5 }}>{evidence.text}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : <div style={{ fontSize: 10, color: GLASS.inkMuted }}>No module report excerpts were retrieved; the recommendation is AI-generated without report evidence.</div>}
               </div>
             )}
           </div>
@@ -218,6 +262,9 @@ export default function AIAssistantPanel({
         >
           <Lock size={10} />
           Shown only to you. AI can be wrong, so review before acting.
+        </div>
+        <div style={{ fontSize: 9, color: GLASS.inkFaint, textAlign: 'center', lineHeight: 1.4 }}>
+          Transcript observations, not a clinical engagement rating. Participation needs 2 client turns and 10 words. Speech rate includes pauses and needs 3 turns, 20 words, and 30 seconds; transcription may be incomplete.
         </div>
       </div>
     </PanelShell>
