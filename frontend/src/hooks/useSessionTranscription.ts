@@ -1,6 +1,6 @@
 'use client'
 import { useEffect, useRef, useCallback, useState } from 'react'
-import { Track, RoomEvent, RemoteParticipant, RemoteTrack } from 'livekit-client'
+import { Track, RoomEvent, type LocalParticipant, type RemoteParticipant } from 'livekit-client'
 import { useSessionRoom } from '@/components/StaadVideo'
 import type { TranscriptChunk } from '@/lib/rag/types'
 import { apiFetch } from '@/lib/api';
@@ -31,7 +31,10 @@ interface UseSessionTranscriptionOptions {
 
 interface TranscriptionState {
   isRecording: boolean
+  /** Why captions aren't running right now, in words for the therapist. */
   error: string | null
+  /** True when `error` won't fix itself (captions are not being retried). */
+  stopped: boolean
   chunkCount: number
 }
 
@@ -76,6 +79,14 @@ const CONNECT_TIMEOUT_MS = 20_000
 const MAX_BACKOFF_MS = 15_000
 // A pipe that stayed open this long was healthy; its next drop retries from 1s.
 const STABLE_PIPE_MS = 30_000
+// How often the pipes are checked against the mics actually in the call. LiveKit
+// swaps the underlying track (headset unplugged, device changed, reconnect)
+// without a room event, and stopping the old track fires no 'ended' either.
+const MIC_CHECK_MS = 3_000
+// The relay accepts a socket before it refuses it, so an open pipe only clears
+// the error once it has survived this long.
+const OPEN_SETTLE_MS = 2_000
+const RECONNECTING = 'Live captions lost their connection. Reconnecting…'
 
 export function useSessionTranscription({
   sessionId,
@@ -94,12 +105,26 @@ export function useSessionTranscription({
   const pendingRef = useRef<Set<string>>(new Set())
   const retriesRef = useRef<Map<string, number>>(new Map())
   const retryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
-  const startPipeRef = useRef<((key: string, track: MediaStreamTrack, speaker: TranscriptChunk['speaker']) => Promise<void>) | null>(null)
+  // Pipes that failed for a reason retrying won't fix; not reopened.
+  const blockedRef = useRef<Set<string>>(new Set())
+  // One entry per pipe, so one speaker reconnecting doesn't hide the other's error.
+  const errorsRef = useRef<Map<string, string>>(new Map())
+  const syncMicsRef = useRef<() => void>(() => {})
   const [state, setState] = useState<TranscriptionState>({
     isRecording: false,
     error: null,
+    stopped: false,
     chunkCount: 0,
   })
+  const setPipeError = useCallback((key: string, message: string | null, permanent = false) => {
+    if (message) errorsRef.current.set(key, message)
+    else errorsRef.current.delete(key)
+    if (permanent) blockedRef.current.add(key)
+    // A permanent failure is the one worth showing when there are several.
+    const blocked = Array.from(blockedRef.current).find((k) => errorsRef.current.has(k))
+    const error = (blocked ? errorsRef.current.get(blocked) : Array.from(errorsRef.current.values())[0]) ?? null
+    setState((s) => (s.error === error && s.stopped === !!blocked ? s : { ...s, error, stopped: !!blocked }))
+  }, [])
   const shouldRun = enabled && userRole === 'therapist'
 
   const writeChunk = useCallback(
@@ -175,28 +200,27 @@ export function useSessionTranscription({
     try { pipe.ctx.close() } catch {}
     try { pipe.ws.close() } catch {}
     pipesRef.current.delete(key)
+    if (pipesRef.current.size === 0) setState((s) => ({ ...s, isRecording: false }))
   }, [])
 
   // Reopen a pipe after a failed connect or a drop, while transcription is on.
+  // syncMics picks the mic track up fresh: it may have been replaced meanwhile.
   const scheduleRetry = useCallback(
-    (key: string, track: MediaStreamTrack, speaker: TranscriptChunk['speaker']) => {
-      if (!startedRef.current || track.readyState === 'ended') {
-        setState((s) => ({ ...s, error: 'Transcription disconnected' }))
-        return
-      }
+    (key: string) => {
+      if (!startedRef.current) return
       const attempt = (retriesRef.current.get(key) ?? 0) + 1
       retriesRef.current.set(key, attempt)
-      setState((s) => ({ ...s, error: 'Connecting to the transcription service…' }))
+      setPipeError(key, RECONNECTING)
       clearTimeout(retryTimersRef.current.get(key))
       retryTimersRef.current.set(
         key,
         setTimeout(() => {
           retryTimersRef.current.delete(key)
-          if (startedRef.current && !pipesRef.current.has(key)) startPipeRef.current?.(key, track, speaker)
+          syncMicsRef.current()
         }, Math.min(1000 * 2 ** (attempt - 1), MAX_BACKOFF_MS))
       )
     },
-    []
+    [setPipeError]
   )
 
   // Open a Sarvam socket + audio graph for one participant track.
@@ -232,12 +256,14 @@ export function useSessionTranscription({
         const data = await res.json()
         token = data.token
       } catch (err) {
-        if (process.env.NODE_ENV === 'production') {
+        // A refusal (e.g. minutes used up) is final in dev too: going on without
+        // a token would only turn it into an unexplained "Unauthorized".
+        if (permanent || process.env.NODE_ENV === 'production') {
           console.error('[Transcription] Failed to get token:', err)
           // Stopped while the token was being fetched: nothing to retry.
-          const wanted = pendingRef.current.delete(key)
-          if (wanted && !permanent) scheduleRetry(key, track, speaker)
-          else setState((s) => ({ ...s, error: caughtErrorMessage(err, 'start live transcription') }))
+          if (!pendingRef.current.delete(key)) return
+          if (permanent) setPipeError(key, caughtErrorMessage(err, 'start live transcription'), true)
+          else scheduleRetry(key)
           return
         }
         console.warn('[Transcription] No STT token (dev): continuing without one')
@@ -249,10 +275,22 @@ export function useSessionTranscription({
       }
       pendingRef.current.delete(key)
 
-      const ws = new WebSocket(buildProxyUrl(sessionId, speaker, token, targetFor(speaker)))
-      const ctx = new AudioContext({ sampleRate: STT_SAMPLE_RATE })
-      const source = ctx.createMediaStreamSource(new MediaStream([track]))
-      const processor = ctx.createScriptProcessor(4096, 1, 1)
+      let ctx: AudioContext | undefined
+      let source: MediaStreamAudioSourceNode
+      let processor: ScriptProcessorNode
+      let ws: WebSocket
+      try {
+        ctx = new AudioContext({ sampleRate: STT_SAMPLE_RATE })
+        source = ctx.createMediaStreamSource(new MediaStream([track]))
+        processor = ctx.createScriptProcessor(4096, 1, 1)
+        ws = new WebSocket(buildProxyUrl(sessionId, speaker, token, targetFor(speaker)))
+      } catch (err) {
+        // This browser can't capture the audio (or the relay URL is invalid).
+        console.error('[Transcription] Could not set up audio capture:', err)
+        ctx?.close().catch(() => {})
+        setPipeError(key, "Live captions couldn't start in this browser. Try the latest Chrome or Edge.", true)
+        return
+      }
       const pipe: Pipe = { ws, ctx, source, processor, track, speaker, closing: false, openedAt: 0 }
 
       // A handshake that hangs never fires onclose by itself; closing it here
@@ -274,10 +312,13 @@ export function useSessionTranscription({
         pipe.openedAt = Date.now()
         // The target may have changed while this socket was connecting.
         try { ws.send(buildTranslateControl(targetFor(speaker))) } catch {}
-        if (ctx.state === 'suspended') ctx.resume().catch(() => {})
+        if (pipe.ctx.state === 'suspended') pipe.ctx.resume().catch(() => {})
         source.connect(processor)
-        processor.connect(ctx.destination)
-        setState((s) => ({ ...s, isRecording: true, error: null }))
+        processor.connect(pipe.ctx.destination)
+        setState((s) => ({ ...s, isRecording: true }))
+        setTimeout(() => {
+          if (pipesRef.current.get(key) === pipe) setPipeError(key, null)
+        }, OPEN_SETTLE_MS)
         console.log(`[Transcription] Pipe open (${speaker})`)
       }
 
@@ -285,10 +326,11 @@ export function useSessionTranscription({
         const msg = parseSarvamMessage(event.data)
         if (msg.kind === 'error') {
           console.warn(`[Transcription] Service error (${speaker}):`, msg.code ?? '')
-          setState((s) => ({ ...s, error: 'Transcription service error' }))
+          setPipeError(key, 'The transcription service reported a problem. Live captions may be missing lines.')
           return
         }
         if (msg.kind !== 'transcript') return
+        setPipeError(key, null) // lines are arriving again
         // Fresh segment id per message. Sarvam's request_id is not documented as
         // unique per utterance, so it must not drive dedupe or the overlay's
         // replace-by-segment-id (that dropped every caption after the first).
@@ -300,67 +342,77 @@ export function useSessionTranscription({
         writeChunk(msg.text, speaker)
       }
 
-      ws.onerror = () => {
-        setState((s) => ({ ...s, error: 'Transcription connection error' }))
-      }
-
       ws.onclose = (ev) => {
         clearTimeout(connectTimer)
         if (pipe.closing) return
         console.log(`[Transcription] Pipe closed (${speaker}) code=${ev.code}`)
         stopPipe(key)
-        if (pipesRef.current.size === 0) setState((s) => ({ ...s, isRecording: false }))
-        // Auth/config failures will not fix themselves; everything else is retried.
+        // Auth/config failures will not fix themselves; everything else is
+        // retried. Without a token (dev: the token request failed) a refusal is
+        // expected, and the next attempt asks for a token again.
         const reason = ev.reason || ''
-        if (/not configured|auth/i.test(reason)) {
-          setState((s) => ({ ...s, error: reason }))
+        if (/STT not configured/i.test(reason) || (token && /not configured|auth/i.test(reason))) {
+          console.error(`[Transcription] Refused (${speaker}): ${reason}`)
+          setPipeError(key, "Live captions stopped: the transcription service isn't set up correctly. Ask an admin to check it.", true)
           return
         }
         // Reset the backoff only after a stable pipe, so a relay that accepts
         // and then drops at once doesn't retry every second.
         if (pipe.openedAt && Date.now() - pipe.openedAt > STABLE_PIPE_MS) retriesRef.current.delete(key)
-        scheduleRetry(key, track, speaker)
+        scheduleRetry(key)
       }
 
-      // Track ended (e.g. mic unpublished): tear the pipe down without touching the track.
+      // Track ended (mic unpublished or unplugged): tear the pipe down without
+      // touching the track. syncMics opens a new one when a live mic is back.
       track.onended = () => stopPipe(key)
 
       pipesRef.current.set(key, pipe)
     },
-    [writeChunk, publishCaption, sessionId, stopPipe, scheduleRetry]
-  )
-  startPipeRef.current = startPipe
-
-  const addRemoteMic = useCallback(
-    (participant: RemoteParticipant) => {
-      const track = participant
-        .getTrackPublication(Track.Source.Microphone)
-        ?.track?.mediaStreamTrack
-      if (track) startPipe(participant.identity, track, 'client')
-    },
-    [startPipe]
+    [writeChunk, publishCaption, sessionId, stopPipe, scheduleRetry, setPipeError]
   )
 
-  // The local mic (therapist) is published asynchronously by LiveKit, often a
-  // beat AFTER room.state flips to 'connected'. So we attach it both at start
-  // and whenever it (re)appears; startPipe de-dupes by key, so this is safe.
-  const addLocalMic = useCallback(() => {
-    if (!room) return
-    const track = room.localParticipant
-      .getTrackPublication(Track.Source.Microphone)
-      ?.track?.mediaStreamTrack
-    if (track) startPipe('local', track, 'therapist')
-    else console.log('[Transcription] Started; waiting for the local microphone track to publish')
-  }, [room, startPipe])
+  // Make the pipes match the mics in the call: open missing ones, and move a
+  // pipe whose mic track was replaced to the new track (the old one is silent).
+  // Safe to call any time; startPipe de-dupes by key. The local mic (therapist)
+  // is often published a beat AFTER room.state flips to 'connected'.
+  const syncMics = useCallback(() => {
+    if (!room || !startedRef.current) return
+    const sync = (
+      key: string,
+      participant: LocalParticipant | RemoteParticipant,
+      speaker: TranscriptChunk['speaker']
+    ) => {
+      const track = participant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack
+      if (!track || track.readyState === 'ended') return
+      const pipe = pipesRef.current.get(key)
+      if (pipe?.track === track) {
+        // The browser can suspend audio when the output device changes.
+        if (pipe.ws.readyState === WebSocket.OPEN && pipe.ctx.state === 'suspended') pipe.ctx.resume().catch(() => {})
+        return
+      }
+      if (pipe) {
+        console.log(`[Transcription] Microphone changed (${speaker}); reconnecting captions to it`)
+        stopPipe(key)
+      }
+      if (blockedRef.current.has(key) || retryTimersRef.current.has(key)) return
+      startPipe(key, track, speaker)
+    }
+    // This hook only runs in the therapist browser: local = therapist, remote = client(s).
+    sync('local', room.localParticipant, 'therapist')
+    room.remoteParticipants.forEach((p) => sync(p.identity, p, 'client'))
+  }, [room, startPipe, stopPipe])
+  syncMicsRef.current = syncMics
 
   const stopTranscription = useCallback(() => {
     for (const key of Array.from(pipesRef.current.keys())) stopPipe(key)
     pendingRef.current.clear()
     retriesRef.current.clear()
+    blockedRef.current.clear()
+    errorsRef.current.clear()
     for (const timer of Array.from(retryTimersRef.current.values())) clearTimeout(timer)
     retryTimersRef.current.clear()
     startedRef.current = false
-    setState((s) => ({ ...s, isRecording: false }))
+    setState((s) => ({ ...s, isRecording: false, error: null, stopped: false }))
     console.log('[Transcription] Stopped')
   }, [stopPipe])
 
@@ -369,43 +421,33 @@ export function useSessionTranscription({
     startedRef.current = true
     startTimeRef.current = Date.now()
 
-    // Local mic = therapist (this hook only runs in the therapist browser). May
-    // not be published yet — the LocalTrackPublished listener below catches it.
-    addLocalMic()
+    syncMics()
+  }, [shouldRun, room, syncMics])
 
-    // Existing remote mics = client(s).
-    room.remoteParticipants.forEach((p) => addRemoteMic(p))
-  }, [shouldRun, room, addLocalMic, addRemoteMic])
-
-  // Attach pipes for mics that arrive after we start: remote (client) mics via
-  // TrackSubscribed, and the local (therapist) mic via LocalTrackPublished —
-  // the latter is the common case, since the mic publishes just after connect.
+  // Pick up mics that arrive or change after we start. The events make it
+  // quick; the interval catches the swaps LiveKit doesn't announce.
   useEffect(() => {
     if (!shouldRun || !room) return
-    const onSubscribed = (
-      track: RemoteTrack,
-      _pub: unknown,
-      participant: RemoteParticipant
-    ) => {
-      if (track.source === Track.Source.Microphone && startedRef.current) {
-        addRemoteMic(participant)
-      }
+    const onLeft = (participant: RemoteParticipant) => {
+      const key = participant.identity
+      stopPipe(key)
+      clearTimeout(retryTimersRef.current.get(key))
+      retryTimersRef.current.delete(key)
+      retriesRef.current.delete(key)
+      blockedRef.current.delete(key)
+      setPipeError(key, null)
     }
-    const onLocalPublished = (pub: { source?: Track.Source }) => {
-      if (pub.source === Track.Source.Microphone && startedRef.current) {
-        addLocalMic()
-      }
-    }
-    const onLeft = (participant: RemoteParticipant) => stopPipe(participant.identity)
-    room.on(RoomEvent.TrackSubscribed, onSubscribed)
-    room.on(RoomEvent.LocalTrackPublished, onLocalPublished)
+    room.on(RoomEvent.TrackSubscribed, syncMics)
+    room.on(RoomEvent.LocalTrackPublished, syncMics)
     room.on(RoomEvent.ParticipantDisconnected, onLeft)
+    const timer = setInterval(syncMics, MIC_CHECK_MS)
     return () => {
-      room.off(RoomEvent.TrackSubscribed, onSubscribed)
-      room.off(RoomEvent.LocalTrackPublished, onLocalPublished)
+      room.off(RoomEvent.TrackSubscribed, syncMics)
+      room.off(RoomEvent.LocalTrackPublished, syncMics)
       room.off(RoomEvent.ParticipantDisconnected, onLeft)
+      clearInterval(timer)
     }
-  }, [shouldRun, room, addLocalMic, addRemoteMic, stopPipe])
+  }, [shouldRun, room, syncMics, stopPipe, setPipeError])
 
   useEffect(() => {
     if (!shouldRun || !room || room.state !== 'connected') {
