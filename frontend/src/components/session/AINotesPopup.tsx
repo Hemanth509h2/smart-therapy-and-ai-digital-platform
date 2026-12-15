@@ -67,12 +67,23 @@ interface AINotesPopupProps {
   }
 }
 
+const POPUP_WIDTH = 380
+const POPUP_HEIGHT = 500
+const EDGE_GAP = 16
+// Clears the session top bar (12px padding + 32px buttons + its own padding).
+const TOP_BAR_CLEARANCE = 68
+
+/** Opens in the top-right corner, below the top bar, whatever the window width. */
+function topRightPosition() {
+  return { x: Math.max(EDGE_GAP, window.innerWidth - POPUP_WIDTH - EDGE_GAP), y: TOP_BAR_CLEARANCE }
+}
+
 export default function AINotesPopup({
   sessionId,
   sessionStartedAt,
   insight,
   onClose,
-  initialPosition = { x: 420, y: 140 },
+  initialPosition,
   planAgent,
 }: AINotesPopupProps) {
   const [tab, setTab] = useState<Tab>('notes')
@@ -88,14 +99,14 @@ export default function AINotesPopup({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   // Draggable popup state
-  const [position, setPosition] = useState(initialPosition)
+  const [position, setPosition] = useState(() => initialPosition ?? topRightPosition())
   const [isDragging, setIsDragging] = useState(false)
   const dragOffset = useRef({ x: 0, y: 0 })
 
   // Resizable popup state
-  const [size, setSize] = useState({ width: 380, height: 500 })
+  const [size, setSize] = useState({ width: POPUP_WIDTH, height: POPUP_HEIGHT })
   const [isResizing, setIsResizing] = useState(false)
-  const resizeStart = useRef({ x: 0, y: 0, w: 380, h: 500 })
+  const resizeStart = useRef({ x: 0, y: 0, w: POPUP_WIDTH, h: POPUP_HEIGHT })
 
   useEffect(() => {
     const handleMove = (e: MouseEvent) => {

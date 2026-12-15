@@ -1523,7 +1523,6 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
             sessionId={sessionId}
             sessionStartedAt={startTime.current}
             insight={aiInsight}
-            initialPosition={{ x: 820, y: 140 }}
             onClose={() => setShowNotesPopup(false)}
             planAgent={
               isTherapist
