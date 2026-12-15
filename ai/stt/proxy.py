@@ -116,6 +116,22 @@ def _as_text(msg):
     return msg if isinstance(msg, str) else msg.decode("utf-8", "replace")
 
 
+def _close_info(ws):
+    """Close code and reason a peer sent, for the logs. Sarvam's reasons are
+    short status text (no audio or transcript), cut to stay that way."""
+    frame = getattr(ws, "close_rcvd", None) or getattr(getattr(ws, "protocol", None), "close_rcvd", None)
+    if frame is None:
+        return "no close frame"
+    return f"code {frame.code} {frame.reason[:120]!r}"
+
+
+def _task_error(task):
+    """The exception that ended a finished task, or None."""
+    if not task.done() or task.cancelled():
+        return None
+    return task.exception()
+
+
 async def handle_proxy_connection(client, query, env=os.environ):
     denied = authorize(query, env)
     if denied:
@@ -163,6 +179,9 @@ async def handle_proxy_connection(client, query, env=os.environ):
             denoiser.close()
         return cleaned
 
+    sent = {"messages": 0}  # audio messages forwarded to Sarvam (count only)
+    received = {"messages": 0}  # messages from Sarvam (count only)
+
     async def pump_client():
         try:
             async for msg in client:
@@ -177,6 +196,7 @@ async def handle_proxy_connection(client, query, env=os.environ):
                 upstream = state["upstream"]
                 if upstream is not None:
                     await upstream.send(text)
+                    sent["messages"] += 1
                 elif len(queue) < MAX_QUEUED:
                     queue.append(text)
         except ConnectionClosed:
@@ -212,7 +232,19 @@ async def handle_proxy_connection(client, query, env=os.environ):
         async def pump_upstream():
             try:
                 async for msg in upstream:
+                    received["messages"] += 1
                     text = _as_text(msg)
+                    if '"error"' in text[:200]:
+                        # Sarvam reports problems (credits, bad audio) as a message
+                        # before closing; the type and code only, never transcript.
+                        try:
+                            err = json.loads(text)
+                            data = err.get("data") if isinstance(err.get("data"), dict) else {}
+                            if err.get("type") == "error":
+                                log.warning("[stt-proxy] Sarvam error message: %s %s",
+                                            str(data.get("code") or "")[:60], str(data.get("message") or data.get("error") or "")[:160])
+                        except (ValueError, AttributeError):
+                            pass
                     if state["target"]:
                         text = await translate.add_translation(text, state["target"], api_key, env)
                     if client.state is State.OPEN:
@@ -227,12 +259,32 @@ async def handle_proxy_connection(client, query, env=os.environ):
             # arrive during a send are appended and drained by the same loop.
             while queue:
                 await upstream.send(queue.pop(0))
+                sent["messages"] += 1
             state["upstream"] = upstream
             upstream_task = asyncio.create_task(pump_upstream())
+            started = time.monotonic()
             await asyncio.wait({client_task, upstream_task}, return_when=asyncio.FIRST_COMPLETED)
+            # Say which side ended the stream and why: the browser often can't
+            # tell (proxies in front of the relay may drop the close code).
+            secs = time.monotonic() - started
+            if upstream_task.done():
+                err = _task_error(upstream_task)
+                if err is not None:
+                    log.error("[stt-proxy] stream ended by an error relaying Sarvam's messages: %s after %.1fs",
+                              type(err).__name__, secs)
+                else:
+                    log.warning("[stt-proxy] Sarvam closed the stream (%s) after %.1fs, %d sent, %d received",
+                                _close_info(upstream), secs, sent["messages"], received["messages"])
+            else:
+                err = _task_error(client_task)
+                if err is not None:
+                    log.error("[stt-proxy] stream ended by an error handling browser audio: %s after %.1fs",
+                              type(err).__name__, secs)
+                else:
+                    log.info("[stt-proxy] browser closed the stream (%s) after %.1fs", _close_info(client), secs)
             upstream_task.cancel()
-        except ConnectionClosed:
-            pass
+        except ConnectionClosed as e:
+            log.warning("[stt-proxy] Sarvam closed while queued audio was sent: %s", type(e).__name__)
         finally:
             queue.clear()
             await _safe_close(upstream)
