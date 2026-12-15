@@ -35,8 +35,9 @@ export interface TranslationSettings {
 
 const DEFAULT_TRANSLATION: TranslationSettings = {
   enabled: false,
+  // English for both until the therapist picks another language in the Captions popup.
   therapist: 'en',
-  client: 'hi',
+  client: 'en',
   speakToClient: false,
   speakToTherapist: false,
 }
