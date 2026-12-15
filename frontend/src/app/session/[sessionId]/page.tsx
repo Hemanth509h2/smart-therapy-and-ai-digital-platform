@@ -92,12 +92,19 @@ function TranscriptionBridge({
   enabled: boolean;
   userRole: 'therapist' | 'client';
   translateTo?: { therapist: string | null; client: string | null };
-  onState: (s: { isRecording: boolean; chunkCount: number }) => void;
+  onState: (s: { isRecording: boolean; chunkCount: number; error: string | null }) => void;
 }) {
-  const { isRecording, chunkCount } = useSessionTranscription({ sessionId, enabled, userRole, translateTo });
+  const { isRecording, chunkCount, error, stopped } = useSessionTranscription({ sessionId, enabled, userRole, translateTo });
   useEffect(() => {
-    onState({ isRecording, chunkCount });
-  }, [isRecording, chunkCount, onState]);
+    onState({ isRecording, chunkCount, error });
+  }, [isRecording, chunkCount, error, onState]);
+  // Say so when captions stop, even with the Captions popup closed. A brief
+  // reconnect stays quiet (the popup still shows it).
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => toast(error, stopped ? 'error' : 'warning'), stopped ? 0 : 15_000);
+    return () => clearTimeout(timer);
+  }, [error, stopped]);
   return null;
 }
 
@@ -955,9 +962,10 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   // The transcription hook needs the LiveKit room from <StaadVideo>'s context,
   // so it must run INSIDE that provider — see <TranscriptionBridge> rendered in
   // the JSX below. We lift just the bits we display/use back up to here.
-  const [transcription, setTranscription] = useState<{ isRecording: boolean; chunkCount: number }>({
+  const [transcription, setTranscription] = useState<{ isRecording: boolean; chunkCount: number; error: string | null }>({
     isRecording: false,
     chunkCount: 0,
+    error: null,
   });
   // Attention scoring shares the transcription consent gate. NOTE: it does NOT
   // honour sttTestMode — that escape hatch bypasses client consent, and running
@@ -1534,6 +1542,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
           <CaptionsPopup
             sessionId={sessionId}
             live={transcription.isRecording || translationActive}
+            problem={transcription.error}
             translation={translationSettings}
             onTranslationChange={(patch) => writeTranslationSettings(sessionId, patch)}
             liveOnVideo={captionsOnVideo}

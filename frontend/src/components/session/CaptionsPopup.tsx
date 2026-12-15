@@ -15,6 +15,8 @@ import type { TranslationSettings } from '@/lib/translation'
 interface CaptionsPopupProps {
   sessionId: string
   live: boolean
+  /** Why new captions aren't arriving, or null when all is well. */
+  problem?: string | null
   translation: TranslationSettings
   onTranslationChange: (patch: Partial<TranslationSettings>) => void
   /** Subtitle bar at the bottom of the video, on both the therapist's and the client's screen. */
@@ -34,6 +36,7 @@ const asText = (captions: StoredCaption[]) =>
 export default function CaptionsPopup({
   sessionId,
   live,
+  problem = null,
   translation,
   onTranslationChange,
   liveOnVideo,
@@ -233,6 +236,24 @@ export default function CaptionsPopup({
           <OnOffButton on={liveOnVideo} onChange={onLiveOnVideoChange} label="Live captions on video" />
         </div>
       </div>
+
+      {problem && (
+        <p
+          role="status"
+          style={{
+            margin: '8px 14px 0',
+            padding: '9px 12px',
+            borderRadius: 12,
+            background: 'rgba(232,194,122,0.14)',
+            border: '1px solid rgba(232,194,122,0.45)',
+            fontSize: 12,
+            lineHeight: 1.45,
+            color: GLASS.ink,
+          }}
+        >
+          {problem}
+        </p>
+      )}
 
       {/* Caption list */}
       <div
