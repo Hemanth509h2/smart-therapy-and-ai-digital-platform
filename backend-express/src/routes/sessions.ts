@@ -12,7 +12,7 @@ import { provisionSessionDocs, markSessionEnded, revokeSessionUid } from '@/lib/
 import { getOrCreateGuestInvite } from '@/lib/sessions/guest-invite';
 import { checkAIConsent } from '@/lib/sessions/transcript-store';
 import { removeParticipantByUid } from '@/lib/sessions/livekit-room';
-import { getLobbyEntry, listLobby, setLobbyStatus, touchLobbyEntry } from '@/lib/sessions/lobby';
+import { getLobbyEntry, isLobbyEntryGone, listLobby, markLobbyLeft, setLobbyStatus, touchLobbyEntry } from '@/lib/sessions/lobby';
 import { RoomServiceClient } from 'livekit-server-sdk';
 import { isTranslationLanguage } from '@/lib/sessions/translationLanguages';
 import { handle, queryParams, send } from '@/lib/http/reply';
@@ -548,6 +548,8 @@ router.post('/sessions/:sessionId/feedback', handle(async (req, res) => {
 
 // Waiting room for invite-link guests (see lib/sessions/lobby.ts).
 //   POST  — guest knocks (polled every few seconds); returns their status
+//   DELETE — guest's page is closing; hides them from the therapist until it
+//           knocks again
 //   GET   — therapist lists who is waiting and who is in the call
 //   PATCH — therapist admits, denies or removes one guest:
 //           { uid, action: 'admit' | 'deny' | 'remove' }
@@ -612,6 +614,19 @@ router.post('/sessions/:sessionId/lobby', handle(async (req, res) => {
   }
 }));
 
+router.delete('/sessions/:sessionId/lobby', handle(async (req, res) => {
+  try {
+    const auth = await requireAuth(req);
+    if (!auth.ok) return send(res, auth.response);
+    // Only ever the caller's own entry.
+    const entry = await getLobbyEntry(req.params.sessionId, auth.uid);
+    if (entry) await markLobbyLeft(req.params.sessionId, auth.uid);
+    return res.json({ ok: true });
+  } catch (error) {
+    return send(res, errorResponse(error, '[lobby leave]'));
+  }
+}));
+
 router.get('/sessions/:sessionId/lobby', handle(async (req, res) => {
   try {
     const owner = await requireSessionTherapist(req, req.params.sessionId);
@@ -635,6 +650,10 @@ router.patch('/sessions/:sessionId/lobby', handle(async (req, res) => {
     if (!entry) return res.status(404).json({ error: 'That person is no longer in the waiting room.' });
 
     if (action === 'admit') {
+      // They left while the therapist's list still showed them.
+      if (entry.status === 'waiting' && isLobbyEntryGone(entry)) {
+        return res.status(409).json({ error: `${entry.name} has left the waiting room. They will appear again if they come back.` });
+      }
       // Grant Firestore access first, so the guest's room page can read the
       // session as soon as it sees it was admitted.
       await provisionSessionDocs(req.params.sessionId, { extraUids: [uid] });

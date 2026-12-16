@@ -77,19 +77,27 @@ export default function LobbyRequests({
   // Last time checking started or someone was waiting; the auto-stop clock.
   const lastActiveAt = useRef(Date.now())
   const seenWaiting = useRef<Set<string>>(new Set())
-  // Clients already seen in the call: only a newly joined one stops checking,
-  // so Resume isn't undone by the client who is still there.
-  const seenInCall = useRef<Set<string>>(new Set())
   // Admitted clients seen in the video room, and those who have since left it.
   // A left client is kept out of "In the call" even while the server still
-  // lists them, and doesn't count as newly joined.
+  // lists them, until they are back in the video room.
   const everLive = useRef<Set<string>>(new Set())
-  const left = useRef<Set<string>>(new Set())
+  const left = useRef<Map<string, Person>>(new Map())
+  // A client just connected, so checking can stop (see the effect below). Only
+  // a new arrival sets it, so Resume isn't undone by the client still there.
+  const justJoined = useRef(false)
 
   const stop = (reason: StopReason) => {
     pausedRef.current = true
     setStopReason(reason)
   }
+  const resume = () => {
+    lastActiveAt.current = Date.now()
+    pausedRef.current = false
+    setStopReason(null)
+  }
+
+  const fast = useRef(false)
+  fast.current = open || waiting.length > 0
 
   // Resolves true when the lists were refreshed.
   const load = useCallback(async () => {
@@ -105,21 +113,20 @@ export default function LobbyRequests({
       setWaiting(w)
       setInCall(c)
       setLoadError('')
-      if (w.length) lastActiveAt.current = Date.now()
+      if (w.length) {
+        lastActiveAt.current = Date.now()
+        // Now, not at the next render: the next poll is scheduled before that.
+        fast.current = true
+      }
       // Someone new is knocking: open the panel so the therapist notices.
       if (w.some((p) => !seenWaiting.current.has(p.uid))) setOpen(true)
       seenWaiting.current = new Set(w.map((p) => p.uid))
-      if (c.some((p) => !seenInCall.current.has(p.uid))) stop('joined')
-      seenInCall.current = new Set(c.map((p) => p.uid))
       return true
     } catch {
       // Keep the last list on a network blip.
       return false
     }
   }, [sessionId])
-
-  const fast = useRef(false)
-  fast.current = open || waiting.length > 0
 
   // Chained timeouts rather than setInterval, so a slow response never
   // overlaps the next poll. Nothing is fetched while the tab is hidden; coming
@@ -157,30 +164,40 @@ export default function LobbyRequests({
     }
   }, [load])
 
-  // A client in the call dropped out of the video room (left, or closed the
-  // tab): take them off "In the call", say so, and start checking again so
-  // their knock shows up if they open the link again.
+  // Follow the video room. A client who dropped out of it (left, or closed the
+  // tab) comes off "In the call" and checking starts again, so their knock shows
+  // up if they open the link again; one who reconnects is put back.
+  // Checking stops once a client has joined, but not while anyone listed is
+  // still waiting or not connected yet: they may leave, and their name has to go.
   useEffect(() => {
     if (!liveUids) return
+    const back = [...left.current.values()].filter((p) => liveUids.has(p.uid))
+    if (back.length) {
+      for (const p of back) left.current.delete(p.uid)
+      setInCall((c) => [...c, ...back.filter((b) => !c.some((p) => p.uid === b.uid))])
+    }
     const gone: Person[] = []
     for (const p of inCall) {
-      if (liveUids.has(p.uid)) everLive.current.add(p.uid)
-      else if (everLive.current.has(p.uid)) gone.push(p)
+      if (liveUids.has(p.uid)) {
+        if (!everLive.current.has(p.uid)) justJoined.current = true
+        everLive.current.add(p.uid)
+      } else if (everLive.current.has(p.uid)) gone.push(p)
     }
-    if (!gone.length) return
+    if (!gone.length) {
+      if (justJoined.current && inCall.length && !waiting.length && inCall.every((p) => liveUids.has(p.uid))) {
+        justJoined.current = false
+        if (!pausedRef.current) stop('joined')
+      }
+      return
+    }
     for (const p of gone) {
       everLive.current.delete(p.uid)
-      seenInCall.current.delete(p.uid)
-      left.current.add(p.uid)
+      left.current.set(p.uid, p)
       toast(`${p.name} left the call.`, 'info')
     }
     setInCall((c) => c.filter((p) => !left.current.has(p.uid)))
-    if (stopReason === 'joined') {
-      lastActiveAt.current = Date.now()
-      pausedRef.current = false
-      setStopReason(null)
-    }
-  }, [liveUids, inCall, stopReason])
+    if (stopReason === 'joined') resume()
+  }, [liveUids, inCall, waiting, stopReason])
 
   // Once per outage, not on every failed poll.
   useEffect(() => {
@@ -211,15 +228,14 @@ export default function LobbyRequests({
           const rest = c.filter((p) => p.uid !== person.uid)
           return action === 'admit' ? [...rest, person] : rest
         })
-        // Client let in: nothing more to look for (see StopReason).
-        if (action === 'admit') {
-          seenInCall.current.add(person.uid)
-          stop('joined')
-        }
+        // Keep checking until they connect: they may leave before that.
+        if (action === 'admit') resume()
         if (action === 'admit') toast(`${person.name} was admitted to the call.`, 'success')
         else if (action === 'deny') toast(`${person.name} was not admitted.`, 'info')
         else toast(`${person.name} was removed from the call.`, 'info')
       } else {
+        // 404 / 409: they left before the therapist decided.
+        if (res.status === 404 || res.status === 409) setWaiting((w) => w.filter((p) => p.uid !== person.uid))
         await toastApiError(res, lobbyAction(action, person.name))
       }
     } catch (e) {
@@ -345,9 +361,7 @@ export default function LobbyRequests({
                 type="button"
                 onClick={() => {
                   if (paused) {
-                    lastActiveAt.current = Date.now()
-                    pausedRef.current = false
-                    setStopReason(null)
+                    resume()
                     load()
                   } else {
                     stop('manual')

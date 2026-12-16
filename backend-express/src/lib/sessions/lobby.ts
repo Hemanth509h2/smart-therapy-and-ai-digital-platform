@@ -19,10 +19,12 @@ export interface LobbyEntry {
   lastSeen: string
 }
 
-// The guest's page knocks every few seconds; anyone not seen for this long has
-// closed the tab and is no longer shown to the therapist. Generous because a
-// browser throttles timers in a background tab to about once a minute, and a
-// guest waiting in another tab must not vanish from the therapist's list.
+// The guest's page knocks every few seconds and says so when it closes (see
+// markLobbyLeft). This is the fallback for when that message never arrives
+// (crash, lost connection): anyone not seen for this long is no longer shown to
+// the therapist. Generous because a browser throttles timers in a background tab
+// to about once a minute, and a guest waiting in another tab must not vanish from
+// the therapist's list.
 const STALE_MS = 75_000
 // A waiting guest knocks every 3s, but lastSeen only needs to be far fresher
 // than STALE_MS, so most knocks skip the Firestore write.
@@ -47,6 +49,17 @@ export async function touchLobbyEntry(sessionId: string, entry: LobbyEntry): Pro
   await entryRef(sessionId, entry.uid).update({ lastSeen: new Date().toISOString() })
 }
 
+// The guest closed or left the page: hide them from the therapist right away.
+// Their status is kept, and the next knock refreshes lastSeen, so reloading the
+// page or coming back to it shows them again.
+export async function markLobbyLeft(sessionId: string, uid: string): Promise<void> {
+  await entryRef(sessionId, uid).update({ lastSeen: new Date(0).toISOString() })
+}
+
+export function isLobbyEntryGone(entry: LobbyEntry): boolean {
+  return Date.now() - Date.parse(entry.lastSeen) > STALE_MS
+}
+
 export async function setLobbyStatus(sessionId: string, uid: string, status: LobbyStatus): Promise<void> {
   await entryRef(sessionId, uid).update({ status })
 }
@@ -62,10 +75,9 @@ export async function listLobby(sessionId: string): Promise<{ waiting: LobbyPers
     .collection('lobby')
     .where('status', 'in', ['waiting', 'admitted'])
     .get()
-  const cutoff = Date.now() - STALE_MS
   const live = snap.docs
     .map((d) => d.data() as LobbyEntry)
-    .filter((e) => Date.parse(e.lastSeen) >= cutoff)
+    .filter((e) => !isLobbyEntryGone(e))
     .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt))
   const pick = ({ uid, name, requestedAt }: LobbyEntry) => ({ uid, name, requestedAt })
   return {
