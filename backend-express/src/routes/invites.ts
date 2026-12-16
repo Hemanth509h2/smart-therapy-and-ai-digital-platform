@@ -6,7 +6,7 @@ import { PublicError, errorResponse, notYourProfile } from '@/lib/http/apiError'
 import { sessionForInvite } from '@/lib/sessions/guest-invite';
 import { adminAuth } from '@/lib/core/firebaseAdmin';
 import { provisionSessionDocs } from '@/lib/sessions/session-provisioning';
-import { createLobbyEntry } from '@/lib/sessions/lobby';
+import { createLobbyEntry, getLobbyEntry, markLobbyLeft } from '@/lib/sessions/lobby';
 import { handle, queryParams, send } from '@/lib/http/reply';
 import { limitByIp } from '@/lib/http/rateLimit';
 import { adminOverride } from '@/lib/http/adminAccess';
@@ -113,6 +113,22 @@ router.get('/invites/:token', inviteLimit, handle(async (req, res) => {
 }));
 
 // ---- /api/invites/:token/join --------------------------------------------------
+
+// Every join gets a new guest uid. A browser that was already waiting is still
+// signed in as its previous guest: stop showing that one, so the same person
+// isn't listed twice. Normally their page said it was closing; this covers when
+// it couldn't. Best-effort, and only with a verified token for that guest.
+async function retirePreviousGuest(req: Request, sessionId: string) {
+  if (!req.get('authorization')) return;
+  try {
+    const auth = await requireAuth(req);
+    if (!auth.ok || !auth.uid.startsWith('guest:')) return;
+    const previous = await getLobbyEntry(sessionId, auth.uid);
+    if (previous?.status === 'waiting') await markLobbyLeft(sessionId, auth.uid);
+  } catch (e) {
+    console.warn('[invites/join] could not retire the previous guest (non-fatal):', (e as Error).message);
+  }
+}
 
 /**
  * POST /api/invites/[token]/join — GUEST join, no account required.
@@ -230,6 +246,7 @@ router.post('/invites/:token/join', inviteLimit, handle(async (req, res) => {
     // therapist can never admit them.
     const clientName = `${invite.firstName} ${invite.lastName}`.trim() || 'Guest';
     await createLobbyEntry(sessionId, guestUid, clientName);
+    await retirePreviousGuest(req, sessionId);
     const therapist = await appDb.profileTherapist.findUnique({
       where: { id: invite.therapistId },
       select: { firstName: true, lastName: true },

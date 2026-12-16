@@ -8,9 +8,13 @@
 //
 // It keeps checking after admission too: if the therapist removes the guest,
 // the room unmounts (the server has already cut their video and access).
+//
+// When the guest closes or leaves the page it tells the server, so their name
+// disappears from the therapist's list at once; knocking again brings it back.
 
 import { useEffect, useState } from 'react'
 import { apiFetch } from '@/lib/api'
+import { auth } from '@/lib/firebase'
 import WaitingLobby from './WaitingLobby'
 
 type GateStatus = 'checking' | 'waiting' | 'admitted' | 'denied' | 'removed' | 'invalid'
@@ -41,7 +45,19 @@ export default function GuestAdmissionGate({
     let inFlight = false
     let admitted = false
     let lastKnockAt = 0
+    // Kept ready for leave(): a closing page has no time to fetch one.
+    let idToken: string | null = null
     let timer: ReturnType<typeof setTimeout> | undefined
+
+    const url = `/api/sessions/${sessionId}/lobby`
+
+    const leave = () => {
+      apiFetch(url, {
+        method: 'DELETE',
+        keepalive: true, // outlives the page
+        headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+      }).catch(() => {})
+    }
 
     const knock = async () => {
       if (stopped || inFlight) return
@@ -49,7 +65,6 @@ export default function GuestAdmissionGate({
       lastKnockAt = Date.now()
       clearTimeout(timer)
       try {
-        const url = `/api/sessions/${sessionId}/lobby`
         let res: Response
         try {
           res = await apiFetch(url, { method: 'POST' })
@@ -63,6 +78,7 @@ export default function GuestAdmissionGate({
           if (stopped) return
           res = await apiFetch(url, { method: 'POST' })
         }
+        idToken = (await auth.currentUser?.getIdToken().catch(() => null)) ?? idToken
         const data = await res.json().catch(() => ({}))
         if (stopped) return
         if (res.status === 403 || res.status === 404) {
@@ -101,12 +117,22 @@ export default function GuestAdmissionGate({
     }
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', onVisible)
+    // The browser's Back/Forward can restore this page after it said it left.
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) knock()
+    }
+    window.addEventListener('pagehide', leave)
+    window.addEventListener('pageshow', onPageShow)
     knock()
     return () => {
       stopped = true
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
+      window.removeEventListener('pagehide', leave)
+      window.removeEventListener('pageshow', onPageShow)
+      // Back to the join page is an in-app navigation: no pagehide.
+      leave()
     }
   }, [sessionId])
 
