@@ -469,10 +469,16 @@ function Trees({ spots, trunkColor = '#76573a', slender = 1 }: {
       round.current?.setMatrixAt(i, m)
       round.current?.setColorAt(i, c.setHSL(0.24 + rand() * 0.07, 0.5 + rand() * 0.14, 0.36 + rand() * 0.1))
     })
+    // Placed after the mesh may already have been drawn once: the culling
+    // bounds three.js keeps for an instanced mesh are computed once and then
+    // reused, so recompute them now or the whole set can be skipped as
+    // off-screen (tree trunks vanished this way, leaving the crowns floating).
     for (const r of [trunk, pine, round]) {
       if (!r.current) continue
       r.current.instanceMatrix.needsUpdate = true
       if (r.current.instanceColor) r.current.instanceColor.needsUpdate = true
+      r.current.computeBoundingSphere()
+      r.current.computeBoundingBox()
     }
   }, [spots, pines, rounds])
   return (
@@ -512,6 +518,8 @@ function Bushes({ spots }: { spots: RockSpot[] }) {
     if (ref.current) {
       ref.current.instanceMatrix.needsUpdate = true
       if (ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true
+      ref.current.computeBoundingSphere()
+      ref.current.computeBoundingBox()
     }
   }, [spots])
   return (
@@ -562,6 +570,8 @@ function Rocks({ spots, moss = 0.3 }: { spots: RockSpot[]; moss?: number }) {
     if (ref.current) {
       ref.current.instanceMatrix.needsUpdate = true
       if (ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true
+      ref.current.computeBoundingSphere()
+      ref.current.computeBoundingBox()
     }
   }, [spots])
   return (
@@ -750,6 +760,8 @@ function Grass({ t, count, area, heightAt, keep, tall = 1, flowers: withFlowers 
       if (!r.current) continue
       r.current.instanceMatrix.needsUpdate = true
       if (r.current.instanceColor) r.current.instanceColor.needsUpdate = true
+      r.current.computeBoundingSphere()
+      r.current.computeBoundingBox()
     }
   }, [count, flowerCount, area, heightAt, keep, tall, hue, light])
 

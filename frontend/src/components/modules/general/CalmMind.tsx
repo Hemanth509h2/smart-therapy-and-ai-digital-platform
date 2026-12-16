@@ -6,7 +6,7 @@ import { doc, onSnapshot, updateDoc } from 'firebase/firestore'
 import {
   Leaf as LeafIcon, MessageCircle, Eye, Sparkles, Waves, Cloud, Heart,
   Lightbulb, HelpCircle, Pause, Play, ArrowRight, Wind, RotateCcw, Volume2,
-  Sailboat, Balloon, VolumeX, Mic, type LucideIcon,
+  Sailboat, Balloon, VolumeX, Mic, Box, Image as ImageIcon, type LucideIcon,
 } from 'lucide-react'
 import { db } from '@/lib/firestore'
 import { logModuleEvent } from '@/lib/sessionEvents'
@@ -27,6 +27,18 @@ const CalmWorld3D = dynamic(() => import('./CalmWorld3D'), { ssr: false, loading
    Same helper shape as WorryVault, the first module redesigned this way.
 --------------------------------------------------------------------------- */
 const CM_SCENE = `/assets/modules/Background/${encodeURIComponent('Calm mind.webp')}`
+/* A still picture of each place, for the "Picture" view and while the 3D world
+   loads. The river keeps its painted artwork (with the drawn water on top); the
+   others are stills of their 3D world, so switching views keeps the same place,
+   horizon and light. */
+const SCENE_PICTURE: Partial<Record<string, string>> = {
+  forest: '/assets/modules/Background/calm-mind/forest.webp',
+  lake: '/assets/modules/Background/calm-mind/lake.webp',
+  ocean: '/assets/modules/Background/calm-mind/ocean.webp',
+  mountains: '/assets/modules/Background/calm-mind/mountains.webp',
+  sky: '/assets/modules/Background/calm-mind/sky.webp',
+  meadow: '/assets/modules/Background/calm-mind/meadow.webp',
+}
 
 /* ---------------------------------------------------------------------------
    Palette — nature greens on white cards, dark ink on every pale surface.
@@ -369,7 +381,11 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
   const [worldKey, setWorldKey] = useState(0)
   const worldFailed = worldFails >= 3
   const [worldReady, setWorldReady] = useState(false)
-  const show3D = !isPreview && webgl === true && !worldFailed
+  /* The therapist's choice of view for both screens (moduleState.drView): the
+     moving 3D place, or a still picture of it. 3D unless set to 'picture'. */
+  const [pictureView, setPictureView] = useState(false)
+  const can3D = !isPreview && webgl === true && !worldFailed
+  const show3D = can3D && !pictureView
   useEffect(() => { if (!show3D) setWorldReady(false) }, [show3D])
   const rebuildTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const onWorldFail = useCallback(() => {
@@ -382,6 +398,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
   const onWorldReady = useCallback(() => setWorldReady(true), [])
   // Flat scenery shows until the first 3D frame is drawn (and whenever 3D is off).
   const flat = !(show3D && worldReady)
+  const picture = SCENE_PICTURE[scene.id]
 
   /* Voice focus: the background sound drops well below the voices. Set by the
      therapist for both screens (moduleState.drVoiceFocus); on unless turned off. */
@@ -412,6 +429,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
       if (typeof s.drStep === 'number') setStep(s.drStep)
       if (typeof s.drScene === 'string') setSceneId(sceneOf(s.drScene).id)
       setVoiceFocus(s.drVoiceFocus !== false)
+      setPictureView(s.drView === 'picture')
       setLoaded(true)
     })
     return () => unsub()
@@ -440,6 +458,11 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
 
   const chooseScene = useCallback((id: SceneId) => { if (isT) write({ 'moduleState.drScene': id }) }, [isT, write])
   const toggleVoiceFocus = useCallback(() => { if (isT) write({ 'moduleState.drVoiceFocus': !voiceFocus }) }, [isT, voiceFocus, write])
+  const toggleView = useCallback(() => {
+    if (!isT) return
+    setPictureView(!pictureView) // at once here; the snapshot confirms it
+    write({ 'moduleState.drView': pictureView ? '3d' : 'picture' })
+  }, [isT, pictureView, write])
 
   const releaseAll = useCallback(() => { if (isT) write({ 'moduleState.drLeaves': [] }) }, [isT, write])
   const togglePause = useCallback(() => { if (isT) write({ 'moduleState.drPaused': !paused }) }, [isT, paused, write])
@@ -604,7 +627,14 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
         {/* ===== Water layer: ripples, drifting leaves, sparkles. Sits behind
             every card so a leaf can float the full width of the scene. ===== */}
         <div aria-hidden style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none', overflow: 'hidden' }}>
-          {flat && <SceneBackdrop scene={scene.id} paused={paused} />}
+          {/* A still picture of the place, when it has one; otherwise the drawn scenery. */}
+          {flat && picture && (
+            <div style={{
+              position: 'absolute', inset: 0,
+              background: `url("${picture}") center 44% / cover no-repeat`,
+            }} />
+          )}
+          {flat && !picture && <SceneBackdrop scene={scene.id} paused={paused} />}
 
           {show3D && (
             <CalmWorld3D key={worldKey} world={scene.id} paused={paused} onFail={onWorldFail} onReady={onWorldReady} />
@@ -612,7 +642,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
 
           {/* Moving water: a receding band of streaks flowing toward the
               horizon, trapezoid-clipped to the river's narrowing banks. */}
-          {flat && STREAM_CLIP[scene.id] && <div style={{
+          {flat && !picture && STREAM_CLIP[scene.id] && <div style={{
             position: 'absolute', left: 0, right: 0, top: '44%', bottom: 0,
             clipPath: STREAM_CLIP[scene.id],
             WebkitMaskImage: 'linear-gradient(180deg, transparent 0%, #000 30%)',
@@ -626,7 +656,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
           }} />}
 
           {/* ripple lines across the water band, drifting with the surface */}
-          {flat && scene.water && [58, 68, 78, 88].map((top, i) => (
+          {flat && !picture && scene.water && [58, 68, 78, 88].map((top, i) => (
             <div key={i} style={{
               position: 'absolute', top: `${top}%`, left: 0, width: '200%', height: 20,
               animation: `${i % 2 ? 'cm-drift-r' : 'cm-drift'} ${14 + i * 4}s linear infinite`,
@@ -640,7 +670,7 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
           ))}
 
           {/* sun glints catching the current */}
-          {flat && scene.water && [
+          {flat && !picture && scene.water && [
             { l: 30, t: 72, d: '0s' }, { l: 62, t: 64, d: '1.3s' }, { l: 46, t: 84, d: '2.1s' },
             { l: 72, t: 90, d: '0.6s' }, { l: 22, t: 92, d: '1.8s' }, { l: 54, t: 56, d: '2.7s' },
           ].map((g, k) => (
@@ -1059,6 +1089,8 @@ export default function CalmMind({ sessionId, role }: CalmMindProps) {
             <span aria-hidden style={{ width: 1, margin: '4px 2px', background: BORDER }} />
             <SoundButton on={soundOn} onToggle={toggleSound} />
             <VoiceFocusButton on={voiceFocus} onToggle={toggleVoiceFocus} />
+            {/* Only where 3D can run here; otherwise the picture is all there is. */}
+            {can3D && <ViewButton picture={pictureView} onToggle={toggleView} />}
           </div>
         )}
         {/* The client has no picker, but can still switch the sound off. */}
@@ -1112,6 +1144,26 @@ function SoundButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
     >
       {on ? <Volume2 size={15} strokeWidth={2.2} /> : <VolumeX size={15} strokeWidth={2.2} />}
       Sound
+    </button>
+  )
+}
+
+/* Therapist only; applies on both screens. Shows what a press switches to. */
+function ViewButton({ picture, onToggle }: { picture: boolean; onToggle: () => void }) {
+  return (
+    <button
+      onClick={onToggle}
+      aria-label={picture ? 'Switch to the moving 3D place (both screens)' : 'Switch to a still picture of this place (both screens)'}
+      title={picture ? 'Showing a still picture. Switch to the moving 3D place (both screens)' : 'Showing the moving 3D place. Switch to a still picture (both screens)'}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 5,
+        padding: '6px 11px', borderRadius: 999, border: '1.5px solid transparent',
+        background: 'transparent', color: HEAD,
+        fontSize: 15, fontWeight: 600, fontFamily: '"DM Sans", sans-serif', cursor: 'pointer', whiteSpace: 'nowrap',
+      }}
+    >
+      {picture ? <Box size={15} strokeWidth={2.2} /> : <ImageIcon size={15} strokeWidth={2.2} />}
+      {picture ? '3D' : 'Picture'}
     </button>
   )
 }
