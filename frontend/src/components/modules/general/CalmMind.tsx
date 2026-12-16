@@ -29,8 +29,8 @@ const CalmWorld3D = dynamic(() => import('./CalmWorld3D'), { ssr: false, loading
 const CM_SCENE = `/assets/modules/Background/${encodeURIComponent('Calm mind.webp')}`
 /* A still picture of each place, for the "Picture" view and while the 3D world
    loads. The river keeps its painted artwork (with the drawn water on top); the
-   others are stills of their 3D world, so switching views keeps the same place,
-   horizon and light. */
+   others are real photographs of the same kind of place (CC0, from Wikimedia
+   Commons: see public/assets/modules/Background/calm-mind/CREDITS.md). */
 const SCENE_PICTURE: Partial<Record<string, string>> = {
   forest: '/assets/modules/Background/calm-mind/forest.webp',
   lake: '/assets/modules/Background/calm-mind/lake.webp',
