@@ -21,6 +21,7 @@ else is dropped, so the frontend can launch every module it gets back.
 import json
 import time
 
+import openrouter
 from call_plan import llm, module_reports
 
 MAX_ATTEMPTS = 2
@@ -219,7 +220,7 @@ async def make_plan(notes_text, modules, client_name="", on_step=None, chat=None
         reading = parse_reading(await chat([
             {"role": "system", "content": READ_SYSTEM},
             {"role": "user", "content": f"PREVIOUS SESSION NOTES:\n\n{notes_text}"},
-        ], 1200))
+        ], openrouter.AGENT_MAX_TOKENS))
         if reading:
             break
     if not reading:
@@ -242,7 +243,7 @@ async def make_plan(notes_text, modules, client_name="", on_step=None, chat=None
     ]
     plan, problems = None, []
     for _ in range(MAX_ATTEMPTS):
-        raw = await chat(messages, 1500)
+        raw = await chat(messages, openrouter.AGENT_MAX_TOKENS)
         plan, problems = validate_plan(raw, catalogue)
         if plan and plan["modules"] and len(plan["tasks"]) >= MIN_TASKS:
             break

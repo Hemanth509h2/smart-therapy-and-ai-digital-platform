@@ -52,6 +52,19 @@ def test_404_falls_back_without_retrying():
     assert [m for m, _ in calls] == ["m1", "m2"]
 
 
+def test_empty_reply_error_says_why_without_content(monkeypatch):
+    def urlopen(req, timeout=None):
+        return FakeResponse({"provider": "P", "choices": [{"finish_reason": "length",
+                             "message": {"content": "", "reasoning": "private thoughts"}}]})
+    monkeypatch.setattr(openrouter.urllib.request, "urlopen", urlopen)
+    with pytest.raises(openrouter.LLMError) as e:
+        openrouter._post([{"role": "user", "content": "x"}], "m1", 64, 0.2, {"OPENROUTER_REASONING_EFFORT": "low"})
+    message = str(e.value)
+    for part in ("finish_reason=length", "reasoning=yes", "max_tokens=64", "effort=low", "provider=P"):
+        assert part in message
+    assert "private thoughts" not in message
+
+
 def test_falls_back_after_retries_are_used_up():
     env = {**ENV, "OPENROUTER_FALLBACK_MODELS": "m2"}
     err = openrouter.LLMError("down", status=503, retryable=True)

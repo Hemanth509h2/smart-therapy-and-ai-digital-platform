@@ -349,7 +349,7 @@ async def run_analysis(request, chat=None, search=None, env=os.environ, now_ms=N
     started = time.monotonic()
     raw, verdict = await asyncio.gather(
         chat([{"role": "system", "content": SYSTEM_PROMPT},
-              {"role": "user", "content": build_analysis_prompt(context)}], 1024),
+              {"role": "user", "content": build_analysis_prompt(context)}], openrouter.INSIGHT_MAX_TOKENS),
         safety.run_safety_scan(context["transcript"], chat, env),
     )
     log.info("[copilot] analysis + safety scan took %.1fs", time.monotonic() - started)

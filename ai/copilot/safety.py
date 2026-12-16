@@ -60,5 +60,5 @@ async def run_safety_scan(transcript, chat=None, env=os.environ):
             f"{quote_block('TRANSCRIPT', [defuse(transcript)])}\n\n"
             "Scan the client's utterances for safeguarding risk and return your verdict as JSON.")
     raw = await chat([{"role": "system", "content": SAFETY_SYSTEM_PROMPT},
-                      {"role": "user", "content": user}], 256)
+                      {"role": "user", "content": user}], openrouter.SAFETY_MAX_TOKENS)
     return parse_verdict(raw)

@@ -14,6 +14,7 @@ import asyncio
 import logging
 import os
 import re
+import urllib.error
 
 import rag
 from rag import libpq_url  # noqa: F401  (re-exported)
@@ -121,7 +122,8 @@ async def search(query_text, catalogue, env=os.environ):
         try:
             [embedding] = await asyncio.to_thread(rag.embed, [query_text], "query", env)
         except Exception as e:
-            log.warning("[call-plan] embedding failed (%s), using keyword search", type(e).__name__)
+            log.warning("[call-plan] embedding failed (%s%s), using keyword search", type(e).__name__,
+                        f" {e.code}" if isinstance(e, urllib.error.HTTPError) else "")
     try:
         # Only the reports of modules this therapist may launch.
         top, detail = await asyncio.to_thread(_query, embedding, query_text, list(ids_by_name), env)

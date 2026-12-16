@@ -140,7 +140,7 @@ class OpenRouterModel:
 
     async def complete_json(self, system_prompt, user_prompt):
         return await self.chat([{"role": "system", "content": system_prompt},
-                                {"role": "user", "content": user_prompt}], 1024)
+                                {"role": "user", "content": user_prompt}], openrouter.INSIGHT_MAX_TOKENS)
 
     async def scan_safety(self, transcript):
         return await safety.run_safety_scan(transcript, self.chat, self.env)

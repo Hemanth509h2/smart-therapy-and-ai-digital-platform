@@ -25,8 +25,8 @@ Resilience (all settable in ai/.env):
   OPENROUTER_REASONING_EFFORT       sent as reasoning.effort (e.g. "low") when
                                     set. Reasoning models otherwise can spend
                                     the whole max_tokens thinking and reply
-                                    with no text (meta/muse-ember-1.1:free does
-                                    at 1024 tokens). Unset = model's default.
+                                    with no text (paid meta/muse-ember-1.1 does
+                                    without it). Unset = model's default.
 Bad credentials (401/403) fail at once: another model won't help. An empty
 reply moves on to the next model (an empty insight or safety verdict would
 otherwise read as "Analysis failed" and a false "watch" flag).
@@ -59,6 +59,21 @@ BACKOFF_MAX_SECONDS = 10.0
 RETRYABLE_STATUSES = {408, 425, 429, 500, 502, 503, 504}
 # Statuses no other model can fix.
 FATAL_STATUSES = {401, 403}
+
+# max_tokens per feature. The copilot models reason before they answer and the
+# reasoning counts against max_tokens: measured 2026-12-16 with the real
+# prompts, nemotron-3-super spent 400-850 reasoning tokens on an insight and
+# 175-230 on a safety scan, so 1024 / 256 cut replies off (an empty insight =
+# "Analysis failed"; a cut-off safety verdict = a false "watch" flag that
+# emails admins). These are ceilings: only tokens generated are billed, and
+# OPENROUTER_TIMEOUT_SECONDS still bounds each call. Insight + safety run
+# while the backend waits (SYNC_TIMEOUT_MS = 50s in backend-express
+# ai-service.ts), at ~100 tokens/s on nemotron, so keep those two near 2x
+# the largest reply seen (~1050 tokens), not higher.
+INSIGHT_MAX_TOKENS = 2048
+SAFETY_MAX_TOKENS = 1024
+AGENT_MAX_TOKENS = 4096
+REPORT_MAX_TOKENS = 6000
 
 # Backward-compatible name for the per-call timeout's default.
 TIMEOUT_SECONDS = DEFAULT_TIMEOUT_SECONDS
@@ -176,14 +191,24 @@ def _post(messages, model, max_tokens, temperature, env, timeout=None):
     except ValueError as e:  # not JSON: usually a proxy error page
         raise LLMError(f"OpenRouter request failed: {type(e).__name__}", retryable=True) from e
     try:
-        content = data["choices"][0]["message"]["content"] or ""
+        choice = data["choices"][0]
+        message = choice["message"]
+        content = message["content"] or ""
     except (KeyError, IndexError, TypeError) as e:
         # A 200 carrying an upstream provider error instead of choices: transient.
         raise LLMError("OpenRouter reply had no message", retryable=True) from e
     if not content.strip():
         # Usually the model spent max_tokens reasoning; the same call would do
-        # it again, so move on to the next model rather than retry.
-        raise LLMError(f"OpenRouter returned an empty reply for model {model}", retryable=False)
+        # it again, so move on to the next model rather than retry. The details
+        # (finish reason, whether reasoning text came back, max_tokens, effort,
+        # provider) say which; none of them is session content.
+        raise LLMError(
+            f"OpenRouter returned an empty reply for model {model} "
+            f"(finish_reason={choice.get('finish_reason')}, "
+            f"reasoning={'yes' if message.get('reasoning') else 'no'}, "
+            f"max_tokens={max_tokens}, effort={effort or 'unset'}, "
+            f"provider={data.get('provider') or '?'})",
+            retryable=False)
     return content
 
 
@@ -235,8 +260,9 @@ async def chat(messages, model, max_tokens=1500, temperature=0.2, env=os.environ
                     break
                 await asyncio.sleep(delay)
         if index + 1 < len(candidates):
-            log.warning("[openrouter] %s failed (%s); falling back to %s", current,
-                        getattr(last, "status", None) or "network", candidates[index + 1])
+            # str(last) carries OpenRouter's own reason (e.g. which 404), never the prompt.
+            log.warning("[openrouter] %s failed (%s); falling back to %s: %s", current,
+                        getattr(last, "status", None) or "network", candidates[index + 1], last)
     raise last or LLMError("OpenRouter request failed")
 
 
