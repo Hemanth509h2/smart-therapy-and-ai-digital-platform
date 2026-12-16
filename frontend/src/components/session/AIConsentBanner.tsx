@@ -97,8 +97,8 @@ export default function AIConsentBanner({
             transcript is kept. Nothing here nudges toward "yes". */}
         <p style={{ fontSize: 12, color: 'rgba(255,255,255,0.82)', lineHeight: 1.6, marginBottom: 6 }}>
           {userRole === 'therapist'
-            ? 'Turns on live captions and a transcript, AI insights shown only to you, and an AI-drafted session report. Audio is sent live to our speech-to-text provider and is not recorded. Transcripts are deleted automatically, by default within 48 hours.'
-            : 'Your therapist would like to use AI in this session for live captions, a transcript and notes that only your therapist sees. Audio is sent live to our speech-to-text provider and is not recorded. Transcripts are deleted automatically, by default within 48 hours.'}
+            ? 'Turns on live captions and a transcript, AI insights shown only to you, and an AI-drafted session report. Your browser also reads the client’s camera on this device to estimate attention and facial-expression cues; no video leaves it. Audio is sent live to our speech-to-text provider and is not recorded. Transcripts are deleted automatically, by default within 48 hours.'
+            : 'Your therapist would like to use AI in this session for live captions, a transcript and notes that only your therapist sees. Your therapist’s browser also reads your camera picture to estimate attention and facial expressions; no video is saved or sent. Audio is sent live to our speech-to-text provider and is not recorded. Transcripts are deleted automatically, by default within 48 hours.'}
         </p>
         <p style={{ fontSize: 11, color: 'rgba(255,255,255,0.74)', lineHeight: 1.6, marginBottom: 20 }}>
           AI can make mistakes. It only observes and summarises, makes no clinical decisions, and

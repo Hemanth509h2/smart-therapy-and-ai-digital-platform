@@ -10,7 +10,7 @@ import { SUPPORT_EMAIL } from '@/content/help';
 import { businessContactLines } from '@/content/business';
 import type { PolicySection } from '@/content/legal';
 
-export const TERMS_UPDATED = '4 November 2026';
+export const TERMS_UPDATED = '16 December 2026';
 
 export const TERMS_INTRO: string[] = [
   'These Terms & Conditions (the "Terms") govern your use of STAAD, a collaborative therapy platform for running live online sessions, interactive therapy modules and progress tracking. They form a binding agreement between you and STAAD ("STAAD", "we", "us" or "our"). Please read them carefully, together with our Privacy Policy, which explains how we handle personal data and forms part of these Terms.',
@@ -38,7 +38,7 @@ export const TERMS_SECTIONS: PolicySection[] = [
         '"Administrator" means a member of STAAD staff who runs the platform.',
         '"Client Data" means the information a therapist enters into, or generates through, the Services about their clients, including client records, session notes, progress data, transcripts and reports.',
         '"Plan" means a subscription tier that sets which therapy tools and how much usage a therapist’s account includes.',
-        '"AI Features" means the optional live captions, transcription, translation, in-session insights, attention scoring and end-of-session reports described in section 8.',
+        '"AI Features" means the optional live captions, transcription, translation, in-session insights, attention scoring, mood cues and end-of-session reports described in section 8.',
       ],
     ],
   },
@@ -116,11 +116,12 @@ export const TERMS_SECTIONS: PolicySection[] = [
     id: 'ai',
     title: 'AI features',
     body: [
-      'STAAD offers optional AI Features, including live captions and transcription, caption translation, in-session insights and safety flags for the therapist, attention scoring and end-of-session reports. How they work and what data they use is explained in the "AI features" section of our Privacy Policy.',
+      'STAAD offers optional AI Features, including live captions and transcription, caption translation, in-session insights and safety flags for the therapist, attention scoring, mood cues for the therapist and end-of-session reports. How they work and what data they use is explained in the "AI features" section of our Privacy Policy.',
       'AI Features run in a session only when both the therapist and the client agree at the start of that session. Either participant may decline, and declining does not affect the rest of the session.',
       'You acknowledge that:',
       [
-        'AI output is generated automatically and may be inaccurate, incomplete, out of date, mistranslated or inappropriate for a particular client. Captions may mishear speech, and attention scores are estimates.',
+        'AI output is generated automatically and may be inaccurate, incomplete, out of date, mistranslated or inappropriate for a particular client. Captions may mishear speech. Attention scores and mood cues are camera estimates: lighting, camera angle, a second screen or a client looking down at a worksheet can all affect them, and a mood cue describes what a face shows, not what a person feels.',
+        'Attention scores and mood cues must not be used to diagnose, assess risk or label a client. They are at most a prompt for the therapist to check in.',
         'The AI observes and summarises; it does not diagnose, treat or make clinical decisions. A missing safety flag does not mean there is no risk, and a flag does not mean there is one.',
         'The therapist is solely responsible for deciding whether and how to use any AI output, and must review it before relying on it or sharing it.',
         'AI Features depend on third-party providers and may change, be limited by your Plan, or be unavailable from time to time.',

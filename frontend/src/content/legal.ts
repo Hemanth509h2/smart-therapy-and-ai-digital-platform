@@ -19,4 +19,4 @@ export interface PolicySection {
  * (to the date of the change) when either document changes materially:
  * therapists who accepted an older version are asked to accept again.
  */
-export const LEGAL_VERSION = '2026-11-04';
+export const LEGAL_VERSION = '2026-12-16';

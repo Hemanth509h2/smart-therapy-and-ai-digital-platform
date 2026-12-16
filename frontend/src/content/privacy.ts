@@ -11,7 +11,7 @@ import { SUPPORT_EMAIL } from '@/content/help';
 import { businessContactLines } from '@/content/business';
 import type { PolicySection } from '@/content/legal';
 
-export const PRIVACY_UPDATED = '4 November 2026';
+export const PRIVACY_UPDATED = '16 December 2026';
 
 export const PRIVACY_INTRO: string[] = [
   'STAAD is a collaborative therapy platform that helps therapists run live online sessions, interactive therapy modules and progress tracking with their clients, many of whom are children and neurodivergent learners. Because the people who use STAAD trust us with some of the most sensitive information there is, we have written this policy to explain, in plain language and in detail, what we collect, why we collect it, who we share it with, how long we keep it and what control you have over it.',
@@ -78,7 +78,7 @@ export const PRIVACY_SECTIONS: PolicySection[] = [
         'Live audio and video. Session audio and video stream between participants in real time through our video provider. STAAD does not record session video or audio.',
         'Live captions and transcripts, only if both the therapist and the client agree to AI features for that session (see "AI features").',
         'Activity inside therapy modules, such as which module was used, scores, answers and completion, so that the therapist can see progress over time.',
-        'Attention scores, if AI features are enabled — a number only, never video (see "AI features").',
+        'Attention scores and short attention summaries, if AI features are enabled — numbers only, never video or images (see "AI features").',
         'Caption language choices, if translated captions are turned on.',
       ],
       'Payments and subscriptions:',
@@ -145,9 +145,10 @@ export const PRIVACY_SECTIONS: PolicySection[] = [
       'When both participants consent, the following may run:',
       [
         'Live transcription and captions. Session audio is streamed to our speech-to-text provider, Sarvam AI, through a STAAD relay so that captions can appear on screen. If translated captions are turned on, the selected languages are used to translate captions as well.',
-        'In-session insights and the call plan for the therapist. Recent transcript text and session activity are sent to a large language model, accessed through OpenRouter, to suggest next steps and to flag possible safety concerns. Short excerpts may also be sent to NVIDIA to search STAAD’s clinical reference material. These insights are shown only to the therapist.',
+        'In-session insights and the call plan for the therapist. Recent transcript text and session activity are sent to a large language model, accessed through OpenRouter, to suggest next steps and to flag possible safety concerns. Short excerpts may also be sent to NVIDIA to search STAAD’s clinical reference material. If attention scoring is running, a numeric summary of the client’s attention over the same few minutes is sent as well (see the next point). These insights are shown only to the therapist.',
         'An end-of-session report. After the session, the transcript, session activity, the therapist’s notes and the client’s first name, age and recorded conditions are sent to a large language model, accessed through OpenRouter, to draft a summary report for the therapist. The report is labelled as AI-generated, and it can only be generated for sessions where both participants consented.',
-        'Attention scoring. The therapist’s browser can estimate whether the client is facing the screen, using a face-landmark model that runs entirely on the therapist’s own device. No video ever leaves the browser for this; only a numeric attention score is saved. It never analyses the therapist’s own camera.',
+        'Attention scoring. The therapist’s browser runs a face-landmark model entirely on the therapist’s own device, on the client’s video only; it never analyses the therapist’s own camera. It estimates whether the client’s face is in view, whether their head and eyes are turned towards the screen, and whether their eyes stay closed for long stretches or they yawn. No video, image or facial landmark ever leaves the browser. Only numbers do: a rolling attention score from 0 to 100, saved to the session record every few seconds, and, when the therapist asks for an in-session insight, a summary of the last few minutes (for example the average score, how often the face was in view, and how many times the client looked away, closed their eyes for a long stretch or yawned). That summary is sent with the insight request and kept with the insight on the therapist-only session record. The language model is told these are approximate camera estimates, to be used only as a secondary signal when suggesting an activity, and never to diagnose or label the client or to raise a safety flag.',
+        'Mood cues for the therapist. The same on-device model also reads facial-expression cues, such as a smile, a furrowed brow, raised eyebrows or pressed lips. When these change noticeably, the therapist may see a short notice such as "Client may be tense", at most every few minutes, and can mute these notices for the session. Mood cues are not saved, not sent to STAAD or to any AI provider, and not added to any report. They describe what a face shows, not what a person feels, and they are not a diagnosis.',
       ],
       'The AI observes and summarises; it never makes clinical decisions. Every insight, flag and report is a suggestion for the therapist, who remains responsible for all clinical judgement. AI output can be wrong or incomplete and should always be reviewed.',
       'Live transcripts are cleared automatically by a daily job once they are older than a retention window set by our administrators (24 hours by default), so a transcript is gone within 48 hours of the session. Session reports the therapist chooses to keep remain part of the client’s record until the therapist deletes them or closes their account.',
@@ -209,6 +210,7 @@ export const PRIVACY_SECTIONS: PolicySection[] = [
       'We keep personal data only for as long as we need it for the purposes in this policy, and then delete or anonymise it:',
       [
         'Live session transcripts and captions — cleared automatically by a daily job after the retention window (24 hours by default), so within 48 hours of the session.',
+        'In-session AI insights, with the attention summary each one was given, and attention scores — kept with the session record, which only the therapist can see, until the therapist’s account is deleted. Mood cues are never stored.',
         'Session audio and video — not recorded or stored by STAAD.',
         'Therapist accounts and profiles — for as long as the account is open. When a therapist deletes their account, we delete their profile, sessions, notes, client records and invites.',
         'Client records, notes, progress data and reports — for as long as the therapist keeps them, or until the therapist’s account is deleted.',
