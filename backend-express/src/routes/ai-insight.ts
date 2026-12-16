@@ -12,6 +12,7 @@ import { errorResponse, logError, notYourProfile } from '@/lib/http/apiError';
 import { clinicalRef } from '@/lib/sessions/clinical';
 import { handle, send } from '@/lib/http/reply';
 import { ALL_MODULE_IDS, MODULE_CATEGORIES } from '@/lib/modules/modules';
+import { sanitizeAttention } from '@/lib/sessions/attention';
 
 export const router = Router();
 
@@ -138,6 +139,9 @@ router.post('/ai-insight', handle(async (req, res) => {
     // timestamp, ai/copilot/analysis.py), so only those lines are decrypted
     // and sent; a minute of slack covers clock differences.
     const windowMinutes = Number(transcriptWindowMinutes) || 5
+    // Camera-derived numbers from the therapist's browser (useAttentionScoring),
+    // which only runs with both consents, checked above for this request too.
+    const attention = sanitizeAttention(body.attention, windowMinutes)
     const existingTranscript = transcriptFrom(sessionDoc, Date.now() - (windowMinutes + 1) * 60_000)
     const [activity, previousNotes] = await Promise.all([
       getSessionActivity(sessionId, sessionDoc),
@@ -174,6 +178,7 @@ router.post('/ai-insight', handle(async (req, res) => {
       moduleCatalogue,
       windowMinutes,
       transcript: existingTranscript,
+      attention,
       moduleEvents: activity.moduleEvents,
       inCallNotes: activity.inCallNotes,
       previousNotes: previousNotes.map((n) => {
@@ -237,6 +242,7 @@ router.post('/ai-insight', handle(async (req, res) => {
       historyReason: insight.historyReason ?? null,
       historyReferences: Array.isArray(insight.historyReferences) ? insight.historyReferences.slice(0, 30) : [],
       clinicalEvidenceReferences,
+      attentionObservations: attention,
       riskAssessment: insight.riskAssessment ?? {
         level: insight.riskLevel ?? 'none', cue: '', detail: insight.riskDetail ?? '',
       },

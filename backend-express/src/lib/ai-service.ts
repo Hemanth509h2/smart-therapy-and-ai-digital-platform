@@ -1,5 +1,6 @@
 import { mintSttToken } from '@/lib/sessions/stt-token'
 import { PublicError } from '@/lib/http/apiError'
+import type { AttentionIndicators } from '@/lib/sessions/attention'
 
 // All AI work (prompts, model calls, study-material search) runs in the Python
 // AI service (ai/). Routes here keep auth, plan and consent checks and every
@@ -29,6 +30,7 @@ export interface AIInsight {
   historyReferences?: Array<Record<string, unknown>>
   participationIndicators?: Record<string, unknown>
   speechRate?: Record<string, unknown>
+  attentionIndicators?: AttentionIndicators
   recommendationExplanation?: string
   riskAssessment?: { level: 'none' | 'watch' | 'urgent'; cue: string; detail: string }
   model?: string

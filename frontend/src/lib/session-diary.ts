@@ -36,7 +36,12 @@ type SessionLogEntryType = 'attention'
  *
  * Only the resulting NUMBER is written. No frame, landmark set, or image data
  * is persisted or transmitted anywhere — that is the privacy contract of this
- * feature, and this function is the only egress point for attention data.
+ * feature. This function is the only place the browser persists attention
+ * data. The only other egress is the numeric summary sent with an Analyse
+ * request (useAttentionScoring getSummary -> POST /api/ai-insight), also
+ * numbers only; the server keeps that summary, checked and clamped, with the
+ * insight it informed (clinical doc `aiInsight.attentionIndicators` and the
+ * `recommendations` trace's `attentionObservations`).
  */
 export async function appendAttentionEntry(
   sessionId: string,

@@ -1,6 +1,7 @@
 'use client'
 
-import { Activity, Gauge, AudioLines, Sparkles, Lock, X, GripHorizontal } from 'lucide-react'
+import { Activity, Gauge, AudioLines, Eye, Sparkles, Lock, X, GripHorizontal } from 'lucide-react'
+import { attentionText } from './AIAssistantPanel'
 import type { AIInsight } from '@/lib/rag/types'
 import { GLASS } from './roomTheme'
 import RiskAlert from './RiskAlert'
@@ -116,6 +117,13 @@ export default function AIAssistantPopup({
         : speechRate?.status === 'available' && speechRate.wordsPerMinute !== null
         ? `${speechRate.wordsPerMinute} words/min · ${speechRate.windowMinutes} min window`
         : 'Unavailable · insufficient or incomplete transcript',
+    },
+    {
+      icon: <Eye size={13} />,
+      label: 'Visual attention',
+      value: !insight
+        ? 'Not analyzed'
+        : attentionText(insight.attentionIndicators),
     },
     {
       icon: <Sparkles size={13} />,

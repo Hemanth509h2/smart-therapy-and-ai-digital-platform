@@ -14,6 +14,7 @@ import AIConsentBanner from '@/components/session/AIConsentBanner';
 import { AIErrorBoundary } from '@/components/session/AIErrorBoundary';
 import { useSessionTranscription } from '@/hooks/useSessionTranscription';
 import { useAttentionScoring, type AttentionState } from '@/hooks/useAttentionScoring';
+import type { AttentionSummary } from '@/lib/attention-scoring';
 import { useVideoFrameStyle } from '@/hooks/useVideoTrackDimensions';
 import { useTracks, VideoTrack, type TrackReference } from '@livekit/components-react';
 import { Track } from 'livekit-client';
@@ -37,6 +38,7 @@ import { clinicalDoc } from '@/lib/sessionClinical';
 import SessionTopBar from '@/components/session/SessionTopBar';
 import SessionBottomBar from '@/components/session/SessionBottomBar';
 import AISuggestionToast from '@/components/session/AISuggestionToast';
+import MoodToast from '@/components/session/MoodToast';
 import type { AIInsight } from '@/lib/rag/types';
 import WaitingLobby from '@/components/session/WaitingLobby';
 import GuestAdmissionGate from '@/components/session/GuestAdmissionGate';
@@ -120,16 +122,25 @@ function AttentionBridge({
   enabled,
   userRole,
   onState,
+  summaryRef,
 }: {
   sessionId: string;
   enabled: boolean;
   userRole: 'therapist' | 'client';
   onState: (s: AttentionState) => void;
+  /** Lifts getSummary up so Analyse can send it with the insight request. */
+  summaryRef: React.MutableRefObject<((windowMinutes?: number) => AttentionSummary | null) | null>;
 }) {
-  const attention = useAttentionScoring({ sessionId, enabled, userRole });
+  const { state, getSummary } = useAttentionScoring({ sessionId, enabled, userRole });
   useEffect(() => {
-    onState(attention);
-  }, [attention, onState]);
+    onState(state);
+  }, [state, onState]);
+  useEffect(() => {
+    summaryRef.current = getSummary;
+    return () => {
+      summaryRef.current = null;
+    };
+  }, [getSummary, summaryRef]);
   return null;
 }
 
@@ -283,6 +294,8 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   const [aiInsight, setAiInsight] = useState<any>(null);
   const [analyseLoading, setAnalyseLoading] = useState(false);
   const analyseLoadingRef = useRef(false);
+  // getSummary from the attention hook, set by <AttentionBridge>.
+  const attentionSummaryRef = useRef<((windowMinutes?: number) => AttentionSummary | null) | null>(null);
   const [analyseCooldown, setAnalyseCooldown] = useState(false);
   // Newest insight not yet dismissed, shown as a toast over the video.
   const [suggestion, setSuggestion] = useState<AIInsight | null>(null);
@@ -778,6 +791,10 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
         body: JSON.stringify({
           sessionId,
           therapistId: uid,
+          // Numbers only (lib/attention-scoring.ts), over the same 5 minutes
+          // the insight reads of the transcript. Null when camera analysis is
+          // off or has too little data; the AI is then told it's unavailable.
+          attention: attentionSummaryRef.current?.(5) ?? null,
         }),
       });
       if (!res.ok) throw new Error(await apiErrorMessage(res, 'analyse the session'));
@@ -1007,7 +1024,25 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
     faceDetected: false,
     analyzedIdentity: null,
     error: null,
+    mood: null,
+    moodAlert: null,
   });
+  // Mood notifications: each new moodAlert from the attention hook shows once,
+  // unless the therapist muted them for this session.
+  const [moodToast, setMoodToast] = useState<AttentionState['moodAlert']>(null);
+  const [moodMuted, setMoodMuted] = useState(false);
+  const dismissMoodToast = useCallback(() => setMoodToast(null), []);
+  const muteMoodToasts = useCallback(() => {
+    setMoodMuted(true);
+    setMoodToast(null);
+  }, []);
+  useEffect(() => {
+    if (attention.moodAlert && !moodMuted) setMoodToast(attention.moodAlert);
+  }, [attention.moodAlert, moodMuted]);
+  // Consent withdrawn (or analysis stopped): take down any notification at once.
+  useEffect(() => {
+    if (attention.status === 'idle') setMoodToast(null);
+  }, [attention.status]);
 
   // Observability for the attention feature. No UI surface is introduced here
   // (the session layout is deliberately untouched) — this just makes the score
@@ -1210,12 +1245,14 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
         onState={setTranscription}
       />
       {/* Observes the CLIENT's incoming camera track only, in the therapist's
-          browser only, and writes the score to sessions/{id}/rawSessionLog. */}
+          browser only, and writes the score to sessions/{id}/rawSessionLog.
+          Analyse also sends a numeric summary of it with the insight request. */}
       <AttentionBridge
         sessionId={sessionId}
         enabled={attentionEnabled}
         userRole={userRole}
         onState={setAttention}
+        summaryRef={attentionSummaryRef}
       />
       {/* Skill Development modules take over the whole room with their own
           full-canvas layout. Every other module falls through to the normal
@@ -1464,6 +1501,16 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
               )}
 
               <ReactionOverlay sessionId={sessionId} open={reactionBarOpen} onOpenChange={setReactionBarOpen} />
+
+              {/* Mood notification: camera cues from the client's face, on change */}
+              {isTherapist && moodToast && (
+                <MoodToast
+                  key={moodToast.at}
+                  reading={moodToast}
+                  onDismiss={dismissMoodToast}
+                  onMute={muteMoodToasts}
+                />
+              )}
 
               {/* AI suggestion: each new copilot insight */}
               {isTherapist && suggestion && (

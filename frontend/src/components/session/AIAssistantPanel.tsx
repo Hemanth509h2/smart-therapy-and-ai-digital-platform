@@ -1,5 +1,5 @@
 'use client'
-import { Activity, Gauge, AudioLines, Sparkles, Lock } from 'lucide-react'
+import { Activity, Gauge, AudioLines, Eye, Sparkles, Lock } from 'lucide-react'
 import type { AIInsight } from '@/lib/rag/types'
 import { GLASS } from './roomTheme'
 import RiskAlert from './RiskAlert'
@@ -58,6 +58,13 @@ export default function AIAssistantPanel({
         : speechRate?.status === 'available' && speechRate.wordsPerMinute !== null
         ? `${speechRate.wordsPerMinute} words/min · ${speechRate.windowMinutes} min window`
         : 'Unavailable · insufficient or incomplete transcript',
+    },
+    {
+      icon: <Eye size={13} />,
+      label: 'Visual attention',
+      value: !insight
+        ? 'Not analyzed'
+        : attentionText(insight.attentionIndicators),
     },
     {
       icon: <Sparkles size={13} />,
@@ -269,4 +276,16 @@ export default function AIAssistantPanel({
       </div>
     </PanelShell>
   )
+}
+
+/** One line for the camera-derived attention the analysis used. */
+export function attentionText(a: AIInsight['attentionIndicators']): string {
+  if (a?.status !== 'available' || typeof a.meanScore !== 'number') {
+    return 'Unavailable · camera analysis off or too little video'
+  }
+  const band = a.band === 'high' ? 'high' : a.band === 'low' ? 'low' : 'moderate'
+  const parts = [`${a.meanScore}/100 · ${band}`]
+  if (typeof a.gazeCentredPct === 'number') parts.push(`eyes on screen ${a.gazeCentredPct}%`)
+  if (a.trend === 'rising' || a.trend === 'falling') parts.push(a.trend)
+  return parts.join(' · ')
 }

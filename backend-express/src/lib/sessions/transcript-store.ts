@@ -3,6 +3,7 @@ import { logError } from '@/lib/http/apiError'
 import { adminDb } from '@/lib/core/firebaseAdmin'
 import { clinicalRef, getClinicalData } from '@/lib/sessions/clinical'
 import { decryptText, encryptText, isTranscriptEncryptionEnabled } from '@/lib/sessions/transcript-crypto'
+import type { AttentionIndicators } from '@/lib/sessions/attention'
 
 // Session data on the persistent `sessions/{id}` Firestore doc that the AI
 // features read (the AI work itself runs in the Python AI service, see
@@ -212,6 +213,8 @@ export interface RecommendationTraceRecord {
   historyReason: string | null
   historyReferences: Array<Record<string, unknown>>
   clinicalEvidenceReferences: Array<Record<string, unknown>>
+  /** The camera-derived attention summary the recommendation was given. */
+  attentionObservations: AttentionIndicators
   riskAssessment: Record<string, unknown>
   recommendedModuleId: string | null
   explanation: string

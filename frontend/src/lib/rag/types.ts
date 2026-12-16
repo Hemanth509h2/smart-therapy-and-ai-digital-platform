@@ -39,6 +39,25 @@ export interface AIInsight {
     elapsedSeconds: number
     windowMinutes: number
   }
+  /**
+   * Camera-derived attention over the window, as the AI was given it
+   * (lib/attention-scoring.ts AttentionSummary, checked by the server).
+   */
+  attentionIndicators?: {
+    status: 'available' | 'unavailable'
+    windowMinutes: number
+    coveredSeconds?: number
+    samples?: number
+    meanScore?: number
+    band?: 'low' | 'moderate' | 'high'
+    facePresentPct?: number
+    headForwardPct?: number | null
+    gazeCentredPct?: number | null
+    lookAwayEpisodes?: number
+    prolongedEyeClosures?: number
+    yawns?: number
+    trend?: 'rising' | 'falling' | 'steady' | null
+  }
   recommendationExplanation?: string
   riskAssessment?: { level: 'none' | 'watch' | 'urgent'; cue: string; detail: string }
   model?: string

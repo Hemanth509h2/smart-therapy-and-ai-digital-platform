@@ -51,7 +51,7 @@ AVAILABLE_MODULES = [
 ]
 MAX_LIST_ITEMS = 10
 PREVIOUS_NOTES = 3
-COPILOT_PIPELINE_VERSION = "copilot-insight/3"
+COPILOT_PIPELINE_VERSION = "copilot-insight/4"  # 4: camera-derived attention indicators
 
 
 async def _search_module_reports(query, catalogue, env):
@@ -131,6 +131,47 @@ def _number(value):
 
 def _strings(value):
     return [v for v in value if isinstance(v, str) and v] if isinstance(value, list) else []
+
+
+ATTENTION_MIN_SAMPLES = 20
+
+
+def _bounded_int(value, low, high):
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value != value \
+            or value in (float("inf"), float("-inf")):
+        return None
+    return max(low, min(high, int(round(value))))
+
+
+def normalise_attention(raw, window_minutes):
+    """The camera-derived attention summary the backend checked and passed on
+    (backend-express/src/lib/sessions/attention.ts). Checked again here: only
+    bounded numbers and fixed words reach the prompt. Anything short of a usable
+    summary becomes {"status": "unavailable"}, never a made-up score."""
+    unavailable = {"status": "unavailable", "windowMinutes": window_minutes}
+    if not isinstance(raw, dict) or raw.get("status") != "available":
+        return unavailable
+    samples = _bounded_int(raw.get("samples"), 0, 100_000)
+    mean_score = _bounded_int(raw.get("meanScore"), 0, 100)
+    face = _bounded_int(raw.get("facePresentPct"), 0, 100)
+    if samples is None or samples < ATTENTION_MIN_SAMPLES or mean_score is None or face is None:
+        return unavailable
+    trend = raw.get("trend") if raw.get("trend") in ("rising", "falling", "steady") else None
+    return {
+        "status": "available",
+        "windowMinutes": window_minutes,
+        "coveredSeconds": _bounded_int(raw.get("coveredSeconds"), 0, 86_400) or 0,
+        "samples": samples,
+        "meanScore": mean_score,
+        "band": "low" if mean_score < 40 else "high" if mean_score >= 80 else "moderate",
+        "facePresentPct": face,
+        "headForwardPct": _bounded_int(raw.get("headForwardPct"), 0, 100),
+        "gazeCentredPct": _bounded_int(raw.get("gazeCentredPct"), 0, 100),
+        "lookAwayEpisodes": _bounded_int(raw.get("lookAwayEpisodes"), 0, 10_000) or 0,
+        "prolongedEyeClosures": _bounded_int(raw.get("prolongedEyeClosures"), 0, 10_000) or 0,
+        "yawns": _bounded_int(raw.get("yawns"), 0, 10_000) or 0,
+        "trend": trend,
+    }
 
 
 def normalise_client(raw):
@@ -240,6 +281,7 @@ async def build_context(request, search=None, env=os.environ, now_ms=None, sessi
         "transcript": transcript,
         "participationIndicators": participation,
         "speechRate": speech_rate,
+        "attentionIndicators": normalise_attention(request.get("attention"), minutes),
         "window_minutes": minutes,
         "module_events": _strings(request.get("moduleEvents")),
         "in_call_notes": _strings(request.get("inCallNotes")),
@@ -251,7 +293,8 @@ async def build_context(request, search=None, env=os.environ, now_ms=None, sessi
 
 
 def parse_insight(raw, window_minutes, available_modules=None, module_evidence=None, history_status="unavailable",
-                  participation=None, speech_rate=None, history_references=None, history_reason=None):
+                  participation=None, speech_rate=None, history_references=None, history_reason=None,
+                  attention=None):
     parsed = openrouter.extract_json(raw)
     now = int(time.time() * 1000)
     if parsed is None:
@@ -265,6 +308,7 @@ def parse_insight(raw, window_minutes, available_modules=None, module_evidence=N
                 "historyReferences": history_references if isinstance(history_references, list) else [],
                 "participationIndicators": participation,
                 "speechRate": speech_rate,
+                "attentionIndicators": attention,
                 "recommendationExplanation": "",
                 "generatedAt": now, "transcriptWindowMinutes": window_minutes}
     return {
@@ -284,6 +328,7 @@ def parse_insight(raw, window_minutes, available_modules=None, module_evidence=N
         "historyReferences": history_references if isinstance(history_references, list) else [],
         "participationIndicators": participation,
         "speechRate": speech_rate,
+        "attentionIndicators": attention,
         "generatedAt": now,
         "transcriptWindowMinutes": window_minutes,
     }
@@ -312,7 +357,8 @@ async def run_analysis(request, chat=None, search=None, env=os.environ, now_ms=N
     insight = parse_insight(raw, context["window_minutes"], context["available_modules"],
                             context["module_evidence"], context["history_status"],
                             context["participationIndicators"], context["speechRate"],
-                            context.get("history_references", []), context.get("history_reason"))
+                            context.get("history_references", []), context.get("history_reason"),
+                            context.get("attentionIndicators"))
     insight["riskLevel"] = verdict["level"]
     insight["riskDetail"] = verdict["rationale"] or insight.get("riskDetail") or ""
     insight["riskAssessment"] = {"level": verdict["level"], "cue": verdict.get("cue", ""),
