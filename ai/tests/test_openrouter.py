@@ -91,6 +91,50 @@ def test_free_model_falls_back_to_the_paid_default():
     assert [m for m, _ in calls] == [free, openrouter.DEFAULT_MODEL]
 
 
+class FakeResponse:
+    def __init__(self, body):
+        self.body = json.dumps(body).encode()
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def capture_urlopen(monkeypatch, content):
+    sent = []
+
+    def urlopen(req, timeout=None):
+        sent.append(json.loads(req.data))
+        return FakeResponse({"choices": [{"message": {"content": content}}]})
+    monkeypatch.setattr(openrouter.urllib.request, "urlopen", urlopen)
+    return sent
+
+
+def test_reasoning_effort_is_sent_only_when_set(monkeypatch):
+    sent = capture_urlopen(monkeypatch, "ok")
+    msgs = [{"role": "user", "content": "x"}]
+    assert openrouter._post(msgs, "m1", 10, 0.2, {"OPENROUTER_REASONING_EFFORT": " Low "}) == "ok"
+    assert sent[0]["reasoning"] == {"effort": "low"}
+    assert sent[0]["provider"] == {"data_collection": "deny"}
+    openrouter._post(msgs, "m1", 10, 0.2, {})
+    assert "reasoning" not in sent[1]
+
+
+def test_empty_reply_moves_on_to_the_next_model(monkeypatch):
+    capture_urlopen(monkeypatch, None)
+    with pytest.raises(openrouter.LLMError) as e:
+        openrouter._post([{"role": "user", "content": "x"}], "m1", 10, 0.2, {})
+    assert e.value.retryable is False
+    post, calls = fake_post([openrouter.LLMError("empty", retryable=False), "from m2"])
+    assert run(post, {**ENV, "OPENROUTER_FALLBACK_MODELS": "m2"}) == "from m2"
+    assert [m for m, _ in calls] == ["m1", "m2"]
+
+
 def test_health_reports_config_and_databases_without_blocking():
     body = json.loads(server.health_body({"STT_TOKEN_SECRET": "s", "DATABASE_URL": "postgresql://u:p@db.example:5432/x"}))
     assert body["ok"] is True

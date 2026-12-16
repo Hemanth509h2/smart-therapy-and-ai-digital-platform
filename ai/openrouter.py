@@ -22,7 +22,14 @@ Resilience (all settable in ai/.env):
                                     retries are used up. Empty = no fallback.
   OPENROUTER_TOTAL_TIMEOUT_SECONDS  cap on one chat() including retries and
                                     fallbacks (default 150)
-Bad credentials (401/403) fail at once: another model won't help.
+  OPENROUTER_REASONING_EFFORT       sent as reasoning.effort (e.g. "low") when
+                                    set. Reasoning models otherwise can spend
+                                    the whole max_tokens thinking and reply
+                                    with no text (meta/muse-ember-1.1:free does
+                                    at 1024 tokens). Unset = model's default.
+Bad credentials (401/403) fail at once: another model won't help. An empty
+reply moves on to the next model (an empty insight or safety verdict would
+otherwise read as "Analysis failed" and a false "watch" flag).
 """
 
 import asyncio
@@ -104,6 +111,10 @@ def total_timeout_seconds(env=os.environ):
     return _number(env, "OPENROUTER_TOTAL_TIMEOUT_SECONDS", DEFAULT_TOTAL_TIMEOUT_SECONDS, 1)
 
 
+def reasoning_effort(env=os.environ):
+    return (env.get("OPENROUTER_REASONING_EFFORT") or "").strip().lower() or None
+
+
 def fallback_models(env=os.environ):
     return [m.strip() for m in (env.get("OPENROUTER_FALLBACK_MODELS") or "").split(",") if m.strip()]
 
@@ -133,7 +144,7 @@ def _retry_after(e):
 
 
 def _post(messages, model, max_tokens, temperature, env, timeout=None):
-    body = json.dumps({
+    payload = {
         "model": model,
         "messages": messages,
         "temperature": temperature,
@@ -142,7 +153,11 @@ def _post(messages, model, max_tokens, temperature, env, timeout=None):
         # store prompts or train on them. Requests that no such provider can
         # serve fail with a 404 instead of falling back to one that does.
         "provider": {"data_collection": "deny"},
-    }).encode()
+    }
+    effort = reasoning_effort(env)
+    if effort:
+        payload["reasoning"] = {"effort": effort}
+    body = json.dumps(payload).encode()
     req = urllib.request.Request(OPENROUTER_URL, data=body, method="POST", headers={
         "Authorization": f"Bearer {env.get('OPENROUTER_API_KEY', '')}",
         "Content-Type": "application/json",
@@ -161,10 +176,15 @@ def _post(messages, model, max_tokens, temperature, env, timeout=None):
     except ValueError as e:  # not JSON: usually a proxy error page
         raise LLMError(f"OpenRouter request failed: {type(e).__name__}", retryable=True) from e
     try:
-        return data["choices"][0]["message"]["content"] or ""
+        content = data["choices"][0]["message"]["content"] or ""
     except (KeyError, IndexError, TypeError) as e:
         # A 200 carrying an upstream provider error instead of choices: transient.
         raise LLMError("OpenRouter reply had no message", retryable=True) from e
+    if not content.strip():
+        # Usually the model spent max_tokens reasoning; the same call would do
+        # it again, so move on to the next model rather than retry.
+        raise LLMError(f"OpenRouter returned an empty reply for model {model}", retryable=False)
+    return content
 
 
 def _error_message(e):
