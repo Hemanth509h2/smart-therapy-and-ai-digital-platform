@@ -700,13 +700,6 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
         const data = snap.data();
         const aiConsent = data?.aiConsent ?? {};
         setConsentStatus(aiConsent);
-        // Diagnostic (booleans only): a pending local write that later flips back
-        // to false means the server rejected/rolled back the consent write.
-        console.log(
-          `[Consent] therapist=${aiConsent.therapist ?? 'unset'} client=${aiConsent.client ?? 'unset'} ` +
-          `pendingWrite=${snap.metadata.hasPendingWrites} fromCache=${snap.metadata.fromCache}`
-        );
-
         const myKey = isTherapist ? 'therapist' : 'client';
         if (aiConsent[myKey] != null) {
           setShowConsentBanner(false);
@@ -1046,18 +1039,6 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   useEffect(() => {
     if (attention.status === 'idle') setMoodToast(null);
   }, [attention.status]);
-
-  // Observability for the attention feature. No UI surface is introduced here
-  // (the session layout is deliberately untouched) — this just makes the score
-  // and, crucially, WHICH feed produced it, visible while verifying.
-  useEffect(() => {
-    if (attention.status === 'idle') return;
-    console.log(
-      `[Attention] status=${attention.status} score=${attention.score ?? '—'} ` +
-        `face=${attention.faceDetected} source=${attention.analyzedIdentity ?? 'none'}` +
-        (attention.error ? ` error=${attention.error}` : '')
-    );
-  }, [attention]);
 
   // The therapist drives the sidebar from the bottom bar. The client has no
   // panel controls, so — exactly as before — the client's sidebar simply mirrors

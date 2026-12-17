@@ -153,7 +153,7 @@ export function useAttentionScoring({ sessionId, enabled, userRole }: Options): 
 
     const evaluate = () => {
       const remotes = Array.from(room.remoteParticipants.values())
-      const { participant, reason } = resolveClientParticipant(remotes)
+      const { participant } = resolveClientParticipant(remotes)
       if (!participant) {
         setClientKey(null)
         setState((s) => ({
@@ -163,7 +163,6 @@ export function useAttentionScoring({ sessionId, enabled, userRole }: Options): 
           faceDetected: false,
           analyzedIdentity: null,
         }))
-        console.log(`[Attention] Not attaching — ${reason}`)
         return
       }
       setClientKey(participant.identity)
@@ -230,12 +229,6 @@ export function useAttentionScoring({ sessionId, enabled, userRole }: Options): 
         console.error('[Attention] REFUSING TO ATTACH: target is the local participant.')
         return
       }
-
-      console.log(
-        `[Attention] ✓ Attaching to identity="${participant.identity}" role="${confirmedRole}" ` +
-          `trackSid="${pub?.trackSid}" isLocal=${participant.isLocal}. ` +
-          `Therapist's own camera is NOT analysed.`
-      )
 
       setState((s) => ({
         ...s,
@@ -377,7 +370,6 @@ export function useAttentionScoring({ sessionId, enabled, userRole }: Options): 
       trackerRef.current.reset()
       moodSamplesRef.current = []
       expressionRef.current.reset()
-      console.log('[Attention] Stopped and cleaned up')
     }
   }, [shouldRun, room, clientKey, sessionId, computeScore])
 

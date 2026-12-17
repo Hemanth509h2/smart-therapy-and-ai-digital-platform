@@ -319,7 +319,6 @@ export function useSessionTranscription({
         setTimeout(() => {
           if (pipesRef.current.get(key) === pipe) setPipeError(key, null)
         }, OPEN_SETTLE_MS)
-        console.log(`[Transcription] Pipe open (${speaker})`)
       }
 
       ws.onmessage = (event) => {
@@ -335,7 +334,6 @@ export function useSessionTranscription({
         // unique per utterance, so it must not drive dedupe or the overlay's
         // replace-by-segment-id (that dropped every caption after the first).
         const segmentId = `${speaker}-${Date.now()}-${Math.random().toString(36).slice(2)}`
-        console.log(`[Transcription] Caption received (${speaker}, ${msg.text.length} chars)`)
         // Caption first: a Firestore failure must never suppress the UI.
         publishCaption(msg.text, speaker, segmentId, msg.translation)
         // The transcript record stays English, translated or not.
@@ -345,7 +343,6 @@ export function useSessionTranscription({
       ws.onclose = (ev) => {
         clearTimeout(connectTimer)
         if (pipe.closing) return
-        console.log(`[Transcription] Pipe closed (${speaker}) code=${ev.code}`)
         stopPipe(key)
         // Auth/config failures will not fix themselves; everything else is
         // retried. Without a token (dev: the token request failed) a refusal is
@@ -391,7 +388,6 @@ export function useSessionTranscription({
         return
       }
       if (pipe) {
-        console.log(`[Transcription] Microphone changed (${speaker}); reconnecting captions to it`)
         stopPipe(key)
       }
       if (blockedRef.current.has(key) || retryTimersRef.current.has(key)) return
@@ -413,7 +409,6 @@ export function useSessionTranscription({
     retryTimersRef.current.clear()
     startedRef.current = false
     setState((s) => ({ ...s, isRecording: false, error: null, stopped: false }))
-    console.log('[Transcription] Stopped')
   }, [stopPipe])
 
   const startTranscription = useCallback(() => {
@@ -450,12 +445,7 @@ export function useSessionTranscription({
   }, [shouldRun, room, syncMics, stopPipe, setPipeError])
 
   useEffect(() => {
-    if (!shouldRun || !room || room.state !== 'connected') {
-      console.log(
-        `[Transcription] Not starting: consentEnabled=${enabled} role=${userRole} room=${room ? room.state : 'none'}`
-      )
-      return
-    }
+    if (!shouldRun || !room || room.state !== 'connected') return
     startTranscription()
     return () => { stopTranscription() }
   }, [shouldRun, room?.state, startTranscription, stopTranscription])
