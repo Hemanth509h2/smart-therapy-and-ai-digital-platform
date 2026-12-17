@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, Blocks, Brain, Cpu, Database, Download, FileText, HardDrive, IndianRupee, MemoryStick, Mic, Server, TrendingUp, Users, Video } from 'lucide-react';
+import { AlertTriangle, Blocks, Brain, Download, FileText, IndianRupee, Mic, TrendingUp, Users, Video } from 'lucide-react';
 import {
   AdminPage,
   Badge,
@@ -118,40 +118,6 @@ interface Usage {
   alerts: { threshold: number; therapists: { therapistId: string; name: string; email: string | null; aiAnalyses: number }[] };
 }
 
-interface DbUsage {
-  label: string;
-  holds: string;
-  ok: boolean;
-  bytes: number;
-  limitBytes: number;
-  connections: number;
-  tableCount: number;
-  rows: number;
-  tables: { name: string; rows: number; bytes: number }[];
-}
-
-interface Infra {
-  checkedAt: string;
-  databases: DbUsage[];
-  // Frontend, backend and AI service, each reporting its own machine.
-  servers: ServerReport[];
-  fixed: { hostingMonthlyInr: number; databaseMonthlyInr: number };
-}
-
-interface HostStats {
-  platform: string;
-  hosting: 'server' | 'vercel';
-  cpus: number;
-  load: number[];
-  uptimeSec: number;
-  memory: { total: number; free: number };
-  disk: { total: number; free: number } | null;
-  container: { used: number; limit: number | null } | null;
-  process: { runtime: string; uptimeSec: number; rss: number };
-}
-
-type ServerReport = { name: string; ok: true; stats: HostStats } | { name: string; ok: false; reason: string };
-
 const RANGES = [
   { value: '7d', label: 'Last 7 days' },
   { value: '30d', label: 'Last 30 days' },
@@ -161,12 +127,6 @@ const RANGES = [
 ];
 
 const PAGE_SIZE = 25;
-
-function duration(sec: number) {
-  const d = Math.floor(sec / 86400);
-  const h = Math.floor((sec % 86400) / 3600);
-  return d ? `${d}d ${h}h` : `${h}h ${Math.floor((sec % 3600) / 60)}m`;
-}
 
 // Sortable numeric fields of a row, keyed by the column's sortKey.
 const SORT_VALUE: Record<string, (r: ProfessionalUsage) => number | string> = {
@@ -412,8 +372,6 @@ export default function AdminUsagePage() {
 
           <TrackingSection professionals={data.professionals} untracked={data.untracked} canEdit={can('people.write')} onChange={reload} />
 
-          {can('settings') && <InfraSection />}
-
           {data.alerts.therapists.length > 0 && (
             <Section title="Heavy users this month" description={`More than ${num(data.alerts.threshold)} AI analyses since the 1st. Change the threshold in Settings.`}>
               <Card className="space-y-2">
@@ -587,152 +545,6 @@ function TrackingSection({
         )}
       </Card>
     </Section>
-  );
-}
-
-// One machine: the frontend's, the backend's or the AI service's.
-function ServerCard({ server }: { server: ServerReport }) {
-  const s = server.ok ? server.stats : null;
-  const vercel = s?.hosting === 'vercel';
-  return (
-    <Card className="space-y-4">
-      <div className="flex items-start gap-2">
-        <Server className="mt-0.5 h-4 w-4" style={{ color: 'var(--ink-muted)' }} />
-        <div className="flex-1">
-          <h3 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>{server.name} server</h3>
-          <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-            {!s
-              ? 'Not reporting'
-              : vercel
-                // Each request may run on a different short-lived function, so
-                // these numbers describe whichever one answered.
-                ? `Vercel serverless function · ${s.platform} · numbers are for the instance that answered`
-                : `${s.platform} · up ${duration(s.uptimeSec)}`}
-          </p>
-        </div>
-        {!server.ok && <Badge tone="warn">No data</Badge>}
-      </div>
-      {!s ? (
-        <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>{!server.ok && server.reason}</p>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <div className="space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--ink)' }}>
-              <Cpu className="h-3.5 w-3.5" /> CPU
-            </div>
-            <Meter label={`Load (1 min) on ${s.cpus} cores`} used={s.load[0]} total={s.cpus} format={(n) => n.toFixed(2)} />
-            <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>5 min {s.load[1]} · 15 min {s.load[2]}</p>
-          </div>
-          <div className="space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--ink)' }}>
-              <MemoryStick className="h-3.5 w-3.5" /> Memory
-            </div>
-            <Meter label={vercel ? 'Function' : 'Whole server'} used={s.memory.total - s.memory.free} total={s.memory.total} format={bytes} />
-            {s.container && s.container.limit && <Meter label="Container" used={s.container.used} total={s.container.limit} format={bytes} />}
-            <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-              {s.process.runtime} process {bytes(s.process.rss)} · restarted {duration(s.process.uptimeSec)} ago
-            </p>
-          </div>
-          <div className="space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--ink)' }}>
-              <HardDrive className="h-3.5 w-3.5" /> Disk
-            </div>
-            {s.disk ? (
-              <Meter label="Server disk" used={s.disk.total - s.disk.free} total={s.disk.total} format={bytes} />
-            ) : (
-              <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-                {vercel ? 'None: Vercel functions have no disk of their own.' : 'Not available.'}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-    </Card>
-  );
-}
-
-function InfraSection() {
-  const { data, loading, error, reload } = useAdminQuery<Infra>('/api/admin/usage/infra', 'load database and hosting usage');
-
-  return (
-    <Section
-      title="Database & hosting"
-      description="Live right now, not for the selected period."
-      actions={<Btn size="sm" variant="ghost" loading={loading} onClick={reload}>Refresh</Btn>}
-    >
-      {error && <ErrorBanner message={error} onRetry={reload} />}
-      {!data ? (
-        loading ? <div className="flex justify-center py-10"><Spinner /></div> : null
-      ) : (
-        <>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {data.databases.map((db) => (
-              <Card key={db.label} className="space-y-3">
-                <div className="flex items-start gap-2">
-                  <Database className="mt-0.5 h-4 w-4" style={{ color: 'var(--ink-muted)' }} />
-                  <div className="flex-1">
-                    <h3 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>{db.label}</h3>
-                    <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>{db.holds}</p>
-                  </div>
-                  {!db.ok && <Badge tone="bad">Could not read</Badge>}
-                </div>
-                <Meter label="Storage" used={db.bytes} total={db.limitBytes} format={bytes} />
-                <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs" style={{ color: 'var(--ink-muted)' }}>
-                  <span>{num(db.tableCount)} tables</span>
-                  <span>~{num(db.rows)} rows</span>
-                  <span>{num(db.connections)} open connections</span>
-                </div>
-                {db.tables.length > 0 && (
-                  <table className="w-full text-xs tabular-nums">
-                    <thead>
-                      <tr style={{ color: 'var(--ink-muted)' }}>
-                        <th className="py-1 text-left font-semibold">Largest tables</th>
-                        <th className="py-1 text-right font-semibold">Rows</th>
-                        <th className="py-1 text-right font-semibold">Size</th>
-                      </tr>
-                    </thead>
-                    <tbody style={{ color: 'var(--ink)' }}>
-                      {db.tables.map((tb) => (
-                        <tr key={tb.name} style={{ borderTop: '1px solid var(--glass-border)' }}>
-                          <td className="py-1">{tb.name}</td>
-                          <td className="py-1 text-right">{num(tb.rows)}</td>
-                          <td className="py-1 text-right">{bytes(tb.bytes)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </Card>
-            ))}
-          </div>
-
-          <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-            Hosting {inr(data.fixed.hostingMonthlyInr)}/month in total.
-          </p>
-          {data.servers.map((server) => (
-            <ServerCard key={server.name} server={server} />
-          ))}
-        </>
-      )}
-    </Section>
-  );
-}
-
-function Meter({ label, used, total, format }: { label: string; used: number; total: number; format: (n: number) => string }) {
-  const pct = total > 0 ? Math.min(100, (used / total) * 100) : 0;
-  const color = pct >= 90 ? '#dc2626' : pct >= 75 ? '#b45309' : 'var(--sage)';
-  return (
-    <div className="space-y-1">
-      <div className="flex justify-between text-xs" style={{ color: 'var(--ink-muted)' }}>
-        <span>{label}</span>
-        <span className="tabular-nums">
-          {format(used)} / {format(total)} ({Math.round(pct)}%)
-        </span>
-      </div>
-      <div className="h-2 overflow-hidden rounded-full" style={{ background: 'var(--glass-border)' }} role="meter" aria-label={label} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
-        <div className="h-full rounded-full" style={{ width: `${pct}%`, background: color }} />
-      </div>
-    </div>
   );
 }
 

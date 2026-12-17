@@ -87,6 +87,7 @@ const ADMIN_GROUPS: AdminNavGroup[] = [
       { href: '/admin/settings', label: 'Settings', permission: 'settings' },
       { href: '/admin/mail', label: 'Mail', permission: 'settings' },
       { href: '/admin/health', label: 'System health', permission: 'settings' },
+      { href: '/admin/hosting', label: 'Database & hosting', permission: 'settings' },
     ],
   },
   {
