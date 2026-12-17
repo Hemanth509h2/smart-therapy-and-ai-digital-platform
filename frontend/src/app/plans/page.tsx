@@ -50,6 +50,14 @@ interface Current {
   renewalCount: number;
   moduleAccess: string[];
   cancelledAt: string | null;
+  /** A free trial: ends after a number of days, not months. */
+  trial?: boolean;
+}
+
+/** The free trial on offer, when an admin has trials on and this professional can take one. */
+interface TrialOffer {
+  days: number;
+  planName: string;
 }
 interface Pending {
   id: string;
@@ -124,6 +132,8 @@ export default function PlansPage() {
   const [pending, setPending] = useState<Pending | null>(null);
   // Paid plans are requested first and paid after an admin approves them.
   const [approvalRequired, setApprovalRequired] = useState(false);
+  const [trialOffer, setTrialOffer] = useState<TrialOffer | null>(null);
+  const [trialBusy, setTrialBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [term, setTerm] = useState<Term>(1);
@@ -165,6 +175,7 @@ export default function PlansPage() {
         setCurrent(d.current);
         setPending(d.pendingRequest);
         setApprovalRequired(!!d.approvalRequired);
+        setTrialOffer(d.trialOffer ?? null);
       }
       setLoadError(
         !pRes.ok ? await apiErrorMessage(pRes, 'load the plans') : !sRes.ok ? await apiErrorMessage(sRes, 'load your current plan') : ''
@@ -190,6 +201,24 @@ export default function PlansPage() {
       if (user?.therapist) setRoleAndProfile(user.role, user.therapist);
     }
   }, [setRoleAndProfile]);
+
+  const startTrial = async () => {
+    setTrialBusy(true);
+    try {
+      const res = await apiFetch('/api/subscriptions/trial', { method: 'POST' });
+      if (!res.ok) {
+        await toastApiError(res, 'start your free trial');
+      } else {
+        const d = await res.json();
+        toast(`Your free trial of ${d.planName} has started. It ends on ${fmtDate(d.endsAt)}.`, 'success');
+        clearApiCache();
+        await Promise.all([refreshProfile(), load()]);
+      }
+    } catch (e) {
+      toast(caughtErrorMessage(e, 'start your free trial'), 'error');
+    }
+    setTrialBusy(false);
+  };
 
   // Ask the backend (never the checkout popup) whether the order was paid.
   // The backend activates the plan as part of this check if the webhook
@@ -521,6 +550,23 @@ export default function PlansPage() {
           )}
           <Btn variant="ghost" sm onClick={withdraw} disabled={withdrawing}>
             {withdrawing ? 'Withdrawing…' : 'Withdraw'}
+          </Btn>
+        </div>
+      )}
+
+      {/* Free trial: only when an admin has trials on and this professional
+          hasn't used theirs and has no plan (the backend decides). */}
+      {trialOffer && !current && (
+        <div className="card card--flat" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16, marginBottom: 16 }}>
+          <div style={{ flex: 1, minWidth: 240 }}>
+            <h2 className="sec__t">Try {trialOffer.planName} free for {trialOffer.days} days</h2>
+            <p className="sec__s">
+              Everything in {trialOffer.planName}, with every tool open. No payment needed, and nothing renews on its own: when it ends,
+              choose a plan to keep going. One free trial per account.
+            </p>
+          </div>
+          <Btn variant="primary" onClick={startTrial} disabled={trialBusy} icon={<IconArrowRightXs />}>
+            {trialBusy ? 'Starting…' : 'Start free trial'}
           </Btn>
         </div>
       )}

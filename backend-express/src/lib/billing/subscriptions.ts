@@ -134,6 +134,8 @@ export function serializeSubscription(s: SubscriptionWithPlan | null) {
     renewedAt: s.renewedAt,
     renewalCount: s.renewalCount,
     renewed: s.renewalCount > 0,
+    // A free trial (lib/billing/trial.ts): months is 0, the term ends after days.
+    trial: s.months === 0,
     cancelledAt: s.cancelledAt,
     moduleAccess: s.moduleAccess,
   };

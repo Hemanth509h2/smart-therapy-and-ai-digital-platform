@@ -65,7 +65,7 @@ interface Detail {
   };
   clients: { id: string; name: string; sessions: number; lastSession: string | null }[];
   billing: {
-    current: { planName: string; status: string; currentPeriodEnd: string; toolQuota: number | null; moduleAccess: string[] } | null;
+    current: { planName: string; status: string; currentPeriodEnd: string; toolQuota: number | null; moduleAccess: string[]; trial?: boolean } | null;
     history: SubRow[];
     pendingRequest: { id: string; planName: string; months: number; modules: string[]; toolQuota: number | null; note: string | null; createdAt: string } | null;
   };
@@ -81,6 +81,8 @@ interface SubRow {
   startedAt: string;
   currentPeriodEnd: string;
   renewalCount: number;
+  /** A free trial (ends after days, every tool open). */
+  trial?: boolean;
   moduleAccess: string[];
   toolQuota: number | null;
 }
@@ -406,25 +408,60 @@ function SessionsTab({ sessions }: { sessions: SessionRow[] }) {
 function BillingTab({ therapistId, billing, onChanged }: { therapistId: string; billing: Detail['billing']; onChanged: () => void }) {
   const { can } = useAdmin();
   const [grantOpen, setGrantOpen] = useState(false);
+  const [trialBusy, setTrialBusy] = useState(false);
   const cur = billing.current;
   const pending = billing.pendingRequest;
+  // One free trial per professional, and only without an active plan.
+  const hadTrial = billing.history.some((s) => s.trial);
+
+  // Plan and length come from Admin > Coupons & offers > Free trial.
+  const startTrial = async () => {
+    setTrialBusy(true);
+    try {
+      const d = await adminFetch<{ planName: string; days: number; endsAt: string }>(`/api/admin/therapists/${therapistId}/trial`, {
+        method: 'POST',
+        action: 'start the free trial',
+      });
+      toast(`Free trial of ${d.planName} started for ${d.days} days, until ${fmtDate(d.endsAt)}.`);
+      onChanged();
+    } catch (e) {
+      toast(caughtErrorMessage(e, 'start the free trial'), 'error');
+    }
+    setTrialBusy(false);
+  };
 
   return (
     <div className="space-y-6">
       <Section
         title="Current plan"
-        actions={can('billing.write') && <Btn size="sm" icon={<Gift className="h-3.5 w-3.5" />} onClick={() => setGrantOpen(true)}>Grant plan</Btn>}
+        actions={
+          can('billing.write') && (
+            <div className="flex flex-wrap gap-2">
+              <Btn
+                size="sm"
+                variant="ghost"
+                onClick={startTrial}
+                loading={trialBusy}
+                disabled={!!cur || hadTrial}
+                disabledReason={cur ? 'They already have an active plan.' : hadTrial ? 'They have already had their free trial.' : undefined}
+              >
+                Start free trial
+              </Btn>
+              <Btn size="sm" icon={<Gift className="h-3.5 w-3.5" />} onClick={() => setGrantOpen(true)}>Grant plan</Btn>
+            </div>
+          )
+        }
       >
         <Card>
           {cur ? (
             <KV
               items={[
-                { label: 'Plan', value: cur.planName },
+                { label: 'Plan', value: cur.trial ? <>{cur.planName} <Badge tone="info">Free trial</Badge></> : cur.planName },
                 { label: 'Status', value: <Badge tone={SUB_TONE[cur.status] ?? 'neutral'}>{cur.status.toLowerCase()}</Badge> },
                 { label: 'Renews / ends', value: fmtDate(cur.currentPeriodEnd) },
                 {
                   label: 'Tools',
-                  value: cur.toolQuota == null ? 'All tools' : cur.moduleAccess.map(moduleName).join(', ') || '—',
+                  value: cur.trial || cur.toolQuota == null ? 'All tools' : cur.moduleAccess.map(moduleName).join(', ') || '—',
                 },
               ]}
             />
@@ -458,7 +495,7 @@ function BillingTab({ therapistId, billing, onChanged }: { therapistId: string; 
           columns={[
             { key: 'plan', header: 'Plan', render: (s) => <span className="font-semibold">{s.planName}</span> },
             { key: 'status', header: 'Status', render: (s) => <Badge tone={SUB_TONE[s.status] ?? 'neutral'}>{s.status.toLowerCase()}</Badge> },
-            { key: 'months', header: 'Months', align: 'right', render: (s) => s.months },
+            { key: 'months', header: 'Months', align: 'right', render: (s) => (s.trial ? 'Free trial' : s.months) },
             { key: 'start', header: 'Started', render: (s) => fmtDate(s.startedAt) },
             { key: 'end', header: 'Ends', render: (s) => fmtDate(s.currentPeriodEnd) },
             { key: 'renewals', header: 'Renewals', align: 'right', render: (s) => s.renewalCount },

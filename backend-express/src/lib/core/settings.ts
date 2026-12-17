@@ -17,6 +17,12 @@ export const SETTING_DEFAULTS = {
   'billing.customTopUp.clientInr': 0,
   'billing.customTopUp.aiReportInr': 0,
   'billing.customTopUp.sttMinuteInr': 0,
+  // Free trial (lib/billing/trial.ts; edited on Admin > Coupons & offers >
+  // Free trial): on = professionals can start one from Plans; admins can grant one either way. The plan whose limits it gives,
+  // and its length in days.
+  'billing.trial.enabled': false,
+  'billing.trial.days': 14,
+  'billing.trial.planId': '',
   'retention.transcriptHours': 24,
   'support.email': 'support@staad.in',
   // INR cost estimates for the Usage page.

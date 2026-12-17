@@ -15,6 +15,8 @@ import { planCancelledEmail, planRequestReceivedEmail } from '@/lib/email/templa
 import { planCancelledAlert, planRequestAlert } from '@/lib/email/templates';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
 import { planOwnerProblem } from '@/lib/billing/planOwner';
+import { startTrial, trialBlocker, trialConfig, trialOfferFor } from '@/lib/billing/trial';
+import { audit } from '@/lib/admin/audit';
 
 export const router = Router();
 
@@ -56,7 +58,7 @@ router.get('/subscriptions', handle(async (req, res) => {
       return send(res, notYourProfile("this therapist's plan"));
     }
 
-    const [subs, pending, approvalRequired] = await Promise.all([
+    const [subs, pending, approvalRequired, trialOffer] = await Promise.all([
       appDb.subscription.findMany({
         where: { therapistId },
         include: { plan: true },
@@ -68,6 +70,7 @@ router.get('/subscriptions', handle(async (req, res) => {
         orderBy: { createdAt: 'desc' },
       }),
       getSetting('billing.approvalBeforePayment'),
+      trialOfferFor(therapistId),
     ]);
 
     const current = resolveCurrent(subs);
@@ -92,10 +95,41 @@ router.get('/subscriptions', handle(async (req, res) => {
           }
         : null,
       approvalRequired,
+      // Shown on Plans only when available: trials on, none used, no active plan.
+      trialOffer: trialOffer.available ? trialOffer : null,
       history: subs.map((s) => serializeSubscription({ ...s })),
     });
   } catch (error: any) {
     return send(res, errorResponse(error, 'Subscriptions GET error'));
+  }
+}));
+
+// ---- /api/subscriptions/trial --------------------------------------------------
+
+// POST /api/subscriptions/trial — the signed-in therapist starts their free
+// trial (lib/billing/trial.ts). Only while an admin has trials switched on,
+// once per therapist, and not over an active plan.
+router.post('/subscriptions/trial', handle(async (req, res) => {
+  try {
+    const auth = await requireAuth(req);
+    if (!auth.ok) return send(res, auth.response);
+    if (await rejectIfLimited(res, { name: 'subscription-trial', limit: 5, windowMs: 60 * 60 * 1000 }, auth.uid)) return;
+
+    const therapist = await appDb.profileTherapist.findUnique({ where: { userId: auth.uid }, select: { id: true } });
+    if (!therapist) return res.status(403).json({ error: 'Only therapists have plans.' });
+
+    const cfg = await trialConfig();
+    if (!cfg.ok) return res.status(400).json({ error: 'A free trial is not available right now.' });
+    const blocked = await trialBlocker(therapist.id);
+    if (blocked) return res.status(409).json({ error: blocked === 'There is already an active plan.' ? 'You already have an active plan.' : "You've already used your free trial." });
+
+    const subscription = await startTrial(therapist.id, cfg.plan, cfg.days);
+    await audit(req, auth, 'subscription.trial', { type: 'ProfileTherapist', id: therapist.id }, {
+      after: { subscriptionId: subscription.id, planId: cfg.plan.id, planName: cfg.plan.name, days: cfg.days, by: 'therapist' },
+    });
+    return res.json({ success: true, planName: cfg.plan.name, days: cfg.days, endsAt: subscription.currentPeriodEnd });
+  } catch (error: any) {
+    return send(res, errorResponse(error, 'Start trial error', "We couldn't start your free trial. Please try again."));
   }
 }));
 

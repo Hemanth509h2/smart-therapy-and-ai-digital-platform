@@ -11,6 +11,7 @@ import { can } from '@/lib/admin/adminRoles';
 import { handle, send } from '@/lib/http/reply';
 import { rejectIfLimited } from '@/lib/http/rateLimit';
 import { adminMessageEmail } from '@/lib/email/templates';
+import { startTrial, trialBlocker, trialConfig } from '@/lib/billing/trial';
 
 export const router = Router();
 
@@ -408,6 +409,41 @@ router.post('/admin/therapists/:id/grant', handle(async (req, res) => {
     return res.json({ success: true, subscription });
   } catch (error: any) {
     return send(res, errorResponse(error, 'Admin grant plan error', "We couldn't grant this plan. Please try again."));
+  }
+}));
+
+// ---- /api/admin/therapists/:id/trial -------------------------------------------
+
+// POST /api/admin/therapists/[id]/trial — start a professional's free trial
+// (lib/billing/trial.ts) with the plan and length from Admin > Coupons &
+// offers > Free trial. Works while trials are switched off for professionals too. Same rules
+// otherwise: one per professional, and not over an active plan.
+router.post('/admin/therapists/:id/trial', handle(async (req, res) => {
+  try {
+    const auth = await requireAdmin(req, 'billing.write');
+    if (!auth.ok) return send(res, auth.response);
+
+    const therapist = await appDb.profileTherapist.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    if (!therapist) return res.status(404).json({ error: "We couldn't find this professional. Their account may have been removed." });
+
+    const cfg = await trialConfig(true);
+    if (!cfg.ok) return res.status(400).json({ error: cfg.reason });
+    const blocked = await trialBlocker(therapist.id);
+    if (blocked) {
+      return res.status(409).json({
+        error: blocked === 'There is already an active plan.'
+          ? 'This professional already has an active plan. A trial can only start without one.'
+          : 'This professional has already had their free trial.',
+      });
+    }
+
+    const subscription = await startTrial(therapist.id, cfg.plan, cfg.days);
+    await audit(req, auth, 'subscription.trial', { type: 'ProfileTherapist', id: therapist.id }, {
+      after: { subscriptionId: subscription.id, planId: cfg.plan.id, planName: cfg.plan.name, days: cfg.days, by: 'admin' },
+    });
+    return res.json({ success: true, planName: cfg.plan.name, days: cfg.days, endsAt: subscription.currentPeriodEnd });
+  } catch (error: any) {
+    return send(res, errorResponse(error, 'Admin start trial error', "We couldn't start the free trial. Please try again."));
   }
 }));
 

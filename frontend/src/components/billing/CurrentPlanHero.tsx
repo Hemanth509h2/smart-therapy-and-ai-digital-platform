@@ -16,6 +16,8 @@ export interface HeroPlan {
   renewalCount: number;
   cancelledAt: string | null;
   toolQuota: number | null;
+  /** A free trial: every tool open, ends after a number of days. */
+  trial?: boolean;
 }
 
 const DAY = 86_400_000;
@@ -105,8 +107,13 @@ export function CurrentPlanHero({
       </div>
 
       <div className="bill-facts">
-        <Fact k="Term" v={`${current.months} month${current.months === 1 ? '' : 's'}`} />
-        <Fact k="Therapy tools" v={current.toolQuota == null ? `All ${toolsTotal}` : `${toolsAvailable} of ${toolsTotal}`} />
+        <Fact
+          k="Term"
+          v={current.trial
+            ? `Free trial, ${Math.max(1, Math.round((new Date(current.currentPeriodEnd).getTime() - new Date(current.startedAt).getTime()) / DAY))} days`
+            : `${current.months} month${current.months === 1 ? '' : 's'}`}
+        />
+        <Fact k="Therapy tools" v={current.trial || current.toolQuota == null ? `All ${toolsTotal}` : `${toolsAvailable} of ${toolsTotal}`} />
         <Fact k="Renewals" v={current.renewalCount > 0 ? `${current.renewalCount}×` : 'First term'} />
       </div>
 

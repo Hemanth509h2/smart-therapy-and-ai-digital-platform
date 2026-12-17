@@ -61,6 +61,7 @@ const ADMIN_GROUPS: AdminNavGroup[] = [
     tabs: [
       { href: '/admin/coupons', label: 'Coupons', permission: 'billing.read' },
       { href: '/admin/offers', label: 'Offers', permission: 'billing.read' },
+      { href: '/admin/trial', label: 'Free trial', permission: 'billing.read' },
     ],
   },
   {
