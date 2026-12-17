@@ -211,9 +211,10 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   const [showAssistantPopup, setShowAssistantPopup] = useState(false);
   const [showNotesPopup, setShowNotesPopup] = useState(false);
   const [showCaptionsPopup, setShowCaptionsPopup] = useState(false);
-  // Subtitle bar on the video, for both people: one switch the therapist sets
-  // in the Captions popup (lib/captions.ts). Transcription runs either way.
-  const captionsOnVideo = useCaptionsOnVideo(roomReady ? sessionId : '');
+  // Live captions, for both people: one switch the therapist sets in the
+  // Captions popup (lib/captions.ts). Off stops speech-to-text entirely.
+  // Null while the setting loads, and treated as off until then.
+  const captionsOnVideo = useCaptionsOnVideo(roomReady ? sessionId : '') === true;
   const changeCaptionsOnVideo = (on: boolean) => writeCaptionsOnVideo(sessionId, on);
   const [screenSharing, setScreenSharing] = useState(false);
   // Microphone / camera / speaker picker (Settings button, both roles).
@@ -975,7 +976,8 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   const sttTestMode =
     process.env.NEXT_PUBLIC_STT_TEST_MODE === 'true' &&
     process.env.NODE_ENV !== 'production';
-  const transcriptionEnabled = sttTestMode ? therapistConsented : bothConsented;
+  // Also needs the therapist's Live captions switch: off stops speech-to-text.
+  const transcriptionEnabled = (sttTestMode ? therapistConsented : bothConsented) && captionsOnVideo;
   // The transcription hook needs the LiveKit room from <StaadVideo>'s context,
   // so it must run INSIDE that provider — see <TranscriptionBridge> rendered in
   // the JSX below. We lift just the bits we display/use back up to here.
@@ -994,7 +996,8 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
   // so it is an AI feature too: it runs only once both sides have consented,
   // whatever the therapist's translation toggle says. Until then no language
   // attributes go into the token or to the room, which keeps the agent off.
-  const translationActive = translationSettings.enabled && bothConsented;
+  // The Live captions switch stops it too, as the agent is speech-to-text as well.
+  const translationActive = translationSettings.enabled && bothConsented && captionsOnVideo;
   const effectiveTranslation = useMemo(
     () => ({ ...translationSettings, enabled: translationActive }),
     [translationSettings, translationActive]
@@ -1225,8 +1228,7 @@ function SessionRoom({ params }: { params: { sessionId: string } }) {
         enabled={transcriptionEnabled || translationActive}
         sessionId={sessionId}
         store={isTherapist}
-        // "Live captions on video" in the therapist's Captions popup, for both
-        // screens. Hidden captions are still stored for the Captions popup.
+        // "Live captions" in the therapist's Captions popup, for both screens.
         visible={captionsOnVideo}
         viewerRole={userRole}
         speakLanguage={speakTranslationsIn}

@@ -19,7 +19,7 @@ interface CaptionsPopupProps {
   problem?: string | null
   translation: TranslationSettings
   onTranslationChange: (patch: Partial<TranslationSettings>) => void
-  /** Subtitle bar at the bottom of the video, on both the therapist's and the client's screen. */
+  /** Live captions switch: speech-to-text and the subtitle bar, for both screens. */
   liveOnVideo: boolean
   onLiveOnVideoChange: (on: boolean) => void
   onClose: () => void
@@ -230,10 +230,10 @@ export default function CaptionsPopup({
         >
           <Subtitles size={14} color={liveOnVideo ? '#4caf86' : GLASS.accent} />
           <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 1 }}>
-            <span style={{ fontSize: 12, fontWeight: 600, color: GLASS.ink }}>Live captions on video</span>
-            <span style={{ fontSize: 10, color: GLASS.inkFaint }}>Subtitles at the bottom of the call, for you and the client</span>
+            <span style={{ fontSize: 12, fontWeight: 600, color: GLASS.ink }}>Live captions</span>
+            <span style={{ fontSize: 10, color: GLASS.inkFaint }}>Speech-to-text for you and the client. Off stops it: no subtitles, no new lines here, no AI Notes transcript.</span>
           </span>
-          <OnOffButton on={liveOnVideo} onChange={onLiveOnVideoChange} label="Live captions on video" />
+          <OnOffButton on={liveOnVideo} onChange={onLiveOnVideoChange} label="Live captions" />
         </div>
       </div>
 

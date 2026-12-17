@@ -1,30 +1,31 @@
 'use client'
 
-// "Live captions on video": whether the subtitle bar shows at the bottom of the
-// call. One switch for the whole session, set by the therapist in the Captions
-// popup, and followed by both the therapist's and the client's screens.
+// "Live captions": the speech-to-text switch for the whole call. Set by the
+// therapist in the Captions popup and followed by both screens.
 //
-// It only hides the subtitles. Transcription keeps running underneath (the AI
-// Notes transcript, insights and the Call Plan need it), and the therapist's
-// caption log keeps filling.
+// Off stops speech-to-text completely, not just the subtitle bar: no audio goes
+// to the transcription service or the translation agent, no new lines reach the
+// Captions popup, and AI Notes, insights and the Call Plan get no transcript
+// while it is off.
 //
 // Stored at liveSessions/{id}.moduleState.captionsOnVideo, like the translation
-// settings (lib/translation.ts). Missing = on, so clients see captions unless
-// the therapist turns them off.
+// settings (lib/translation.ts). Missing = on, so captions run unless the
+// therapist turns them off.
 
 import { useEffect, useState } from 'react'
 import { doc, onSnapshot, updateDoc } from 'firebase/firestore'
 import { db } from '@/lib/firestore'
 
-export function useCaptionsOnVideo(sessionId: string): boolean {
-  const [on, setOn] = useState(true)
+/** null until the first read, so a call where captions are off never starts
+ *  speech-to-text for a moment while the setting loads. */
+export function useCaptionsOnVideo(sessionId: string): boolean | null {
+  const [on, setOn] = useState<boolean | null>(null)
 
   useEffect(() => {
     if (!sessionId) return
     const unsub = onSnapshot(doc(db, 'liveSessions', sessionId), (snap) => {
-      if (!snap.exists()) return
-      setOn(snap.data()?.moduleState?.captionsOnVideo !== false)
-    })
+      setOn(!snap.exists() || snap.data()?.moduleState?.captionsOnVideo !== false)
+    }, () => setOn(true)) // unreadable: fall back to the default, on
     return () => unsub()
   }, [sessionId])
 
