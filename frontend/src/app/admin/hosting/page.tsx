@@ -42,7 +42,10 @@ interface HostStats {
   process: { runtime: string; uptimeSec: number; rss: number };
 }
 
-type ServerReport = { name: string; ok: true; stats: HostStats } | { name: string; ok: false; reason: string };
+type ServerReport =
+  | { name: string; ok: true; stats: HostStats }
+  // hosting 'cloudflare': a Worker, with no machine of its own to measure.
+  | { name: string; ok: false; reason: string; hosting?: 'cloudflare' };
 
 function duration(sec: number) {
   const d = Math.floor(sec / 86400);
@@ -67,6 +70,7 @@ export default function AdminHostingPage() {
 function ServerCard({ server }: { server: ServerReport }) {
   const s = server.ok ? server.stats : null;
   const vercel = s?.hosting === 'vercel';
+  const cloudflare = !server.ok && server.hosting === 'cloudflare';
   return (
     <Card className="space-y-4">
       <div className="flex items-start gap-2">
@@ -74,7 +78,9 @@ function ServerCard({ server }: { server: ServerReport }) {
         <div className="flex-1">
           <h3 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>{server.name} server</h3>
           <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-            {!s
+            {cloudflare
+              ? 'Cloudflare Workers · serverless'
+              : !s
               ? 'Not reporting'
               : vercel
                 // Each request may run on a different short-lived function, so
@@ -83,7 +89,7 @@ function ServerCard({ server }: { server: ServerReport }) {
                 : `${s.platform} · up ${duration(s.uptimeSec)}`}
           </p>
         </div>
-        {!server.ok && <Badge tone="warn">No data</Badge>}
+        {cloudflare ? <Badge tone="neutral">Cloudflare Workers</Badge> : !server.ok && <Badge tone="warn">No data</Badge>}
       </div>
       {!s ? (
         <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>{!server.ok && server.reason}</p>

@@ -48,7 +48,12 @@ async function containerMemory() {
 
 export type ServerReport =
   | { name: string; ok: true; stats: HostStats }
-  | { name: string; ok: false; reason: string };
+  // hosting 'cloudflare': a Worker, which has no machine of its own, so there
+  // is nothing to measure. Not a fault; the page shows it as such.
+  | { name: string; ok: false; reason: string; hosting?: 'cloudflare' };
+
+export const CLOUDFLARE_REASON =
+  'Runs on Cloudflare Workers, which have no server of their own, so there is no CPU, memory or disk to show. Requests, errors and CPU time are in the Cloudflare dashboard under Workers & Pages.';
 
 // The frontend and AI service only answer /server-stats with a short-lived
 // signed token. The AI service checks it with STT_TOKEN_SECRET, which it
@@ -95,6 +100,8 @@ export async function remoteHostStats(name: string, service: 'frontend' | 'ai'):
     });
     if (res.ok) {
       const stats = await res.json().catch(() => null);
+      // The frontend on Cloudflare Workers says so instead of reporting a machine.
+      if (stats?.hosting === 'cloudflare') return { name, ok: false, hosting: 'cloudflare', reason: CLOUDFLARE_REASON };
       // A page instead of JSON: the URL points somewhere that isn't this app's
       // /server-stats (e.g. a login or a 404 page answered with 200).
       if (stats && typeof stats.cpus === 'number') return { name, ok: true, stats: stats as HostStats };

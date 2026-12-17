@@ -9,7 +9,7 @@ import { getSettings } from '@/lib/core/settings';
 import { ALL_MODULE_IDS, moduleName } from '@/lib/modules/modules';
 import { minutesBetween, round2, therapistStorage, usageCost, usageRange, usageRates } from '@/lib/admin/usage';
 import { errorResponse } from '@/lib/http/apiError';
-import { hostStats, remoteHostStats, type ServerReport } from '@/lib/admin/host-stats';
+import { CLOUDFLARE_REASON, hostStats, remoteHostStats, type ServerReport } from '@/lib/admin/host-stats';
 import { isWorkers } from '@/lib/core/runtime';
 import { handle, queryParams, send } from '@/lib/http/reply';
 
@@ -368,7 +368,7 @@ router.get('/admin/usage/infra', handle(async (req, res) => {
       database('App database', 'Professionals, billing, usage log, settings, modules', appDb, settings['limits.appDbMb']),
       remoteHostStats('Frontend', 'frontend'),
       isWorkers()
-        ? Promise.resolve<ServerReport>({ name: 'Backend', ok: false, reason: 'The backend runs on Cloudflare Workers, which have no machine of their own to report on.' })
+        ? Promise.resolve<ServerReport>({ name: 'Backend', ok: false, hosting: 'cloudflare', reason: CLOUDFLARE_REASON })
         : hostStats().then((stats): ServerReport => ({ name: 'Backend', ok: true, stats })),
       remoteHostStats('AI service', 'ai'),
     ]);
@@ -386,11 +386,12 @@ router.get('/admin/usage/infra', handle(async (req, res) => {
 
 async function database(label: string, holds: string, db: Client, limitMb: number) {
   try {
+    // relname is Postgres' internal `name` type, which Prisma can't read: cast to text.
     const [[size], [conns], tables] = await Promise.all([
       db.$queryRaw<{ bytes: bigint }[]>`SELECT pg_database_size(current_database()) AS bytes`,
       db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database()`,
       db.$queryRaw<{ name: string; rows: bigint; bytes: bigint }[]>`
-        SELECT relname AS name, n_live_tup AS rows, pg_total_relation_size(relid) AS bytes
+        SELECT relname::text AS name, n_live_tup AS rows, pg_total_relation_size(relid) AS bytes
         FROM pg_stat_user_tables ORDER BY pg_total_relation_size(relid) DESC`,
     ]);
     const bytes = Number(size.bytes);

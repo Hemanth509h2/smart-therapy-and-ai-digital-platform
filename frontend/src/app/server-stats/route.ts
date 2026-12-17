@@ -16,6 +16,12 @@ export const dynamic = 'force-dynamic';
 // The statuses tell the backend what to ask the admin to fix: 503 = secret
 // not set here, 403 = token rejected (the two secrets differ).
 export async function GET(request: Request) {
+  // On Cloudflare Workers there is no machine to report on (os.* describes
+  // nothing real there), so it only says where it runs. That is no secret, so
+  // it needs no token, and SERVER_STATS_SECRET isn't needed on Cloudflare.
+  if (typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers') {
+    return Response.json({ hosting: 'cloudflare' }, { headers: { 'Cache-Control': 'no-store' } });
+  }
   const secret = serverEnv('SERVER_STATS_SECRET');
   if (!secret) return new Response('SERVER_STATS_SECRET is not set', { status: 503 });
   const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '';
