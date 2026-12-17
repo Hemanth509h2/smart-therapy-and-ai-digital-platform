@@ -9,9 +9,8 @@ import { getSettings } from '@/lib/core/settings';
 import { ALL_MODULE_IDS, moduleName } from '@/lib/modules/modules';
 import { minutesBetween, round2, therapistStorage, usageCost, usageRange, usageRates } from '@/lib/admin/usage';
 import { errorResponse } from '@/lib/http/apiError';
-import { CLOUDFLARE_REASON, hostStats, remoteHostStats, type ServerReport } from '@/lib/admin/host-stats';
+import { hostStats, remoteHostStats, type ServerReport } from '@/lib/admin/host-stats';
 import { isWorkers } from '@/lib/core/runtime';
-import { workerNames, workersStats } from '@/lib/admin/workers-stats';
 import { handle, queryParams, send } from '@/lib/http/reply';
 
 export const router = Router();
@@ -364,33 +363,23 @@ router.get('/admin/usage/infra', handle(async (req, res) => {
     if (!auth.ok) return send(res, auth.response);
 
     const settings = await getSettings();
+    const onWorkers = isWorkers();
     const [hipaa, app, ...servers] = await Promise.all([
       database('HIPAA database', 'Patient data: clients, sessions, notes, reports, messages', prisma, settings['limits.hipaaDbMb']),
       database('App database', 'Professionals, billing, usage log, settings, modules', appDb, settings['limits.appDbMb']),
-      remoteHostStats('Frontend', 'frontend'),
-      isWorkers()
-        ? Promise.resolve<ServerReport>({ name: 'Backend', ok: false, hosting: 'cloudflare', reason: CLOUDFLARE_REASON })
-        : hostStats().then((stats): ServerReport => ({ name: 'Backend', ok: true, stats })),
+      // On Cloudflare Workers the frontend and backend are Workers: no machine of
+      // their own to report on (and a Worker can't call another Worker's
+      // workers.dev address on the same account), so they are left out.
+      onWorkers ? Promise.resolve(null) : remoteHostStats('Frontend', 'frontend'),
+      onWorkers ? Promise.resolve(null) : hostStats().then((stats): ServerReport => ({ name: 'Backend', ok: true, stats })),
       remoteHostStats('AI service', 'ai'),
     ]);
-
-    // Workers have no machine to report on: add their traffic from Cloudflare.
-    const names = workerNames();
-    const scriptOf: Record<string, string> = { Frontend: names.frontend, Backend: names.backend };
-    const onWorkers = servers.filter((s) => !s.ok && s.hosting === 'cloudflare' && scriptOf[s.name]);
-    if (onWorkers.length) {
-      const cf = await workersStats(onWorkers.map((s) => scriptOf[s.name]));
-      for (const s of onWorkers) {
-        if (s.ok) continue;
-        if (cf.ok) s.workers = cf.byScript[scriptOf[s.name]];
-        else s.workersNote = cf.reason;
-      }
-    }
 
     return res.json({
       checkedAt: new Date(),
       databases: [hipaa, app],
-      servers,
+      // A frontend on Cloudflare Workers (backend elsewhere) says so: no server to show.
+      servers: servers.filter((s): s is ServerReport => !!s && !(!s.ok && s.hosting === 'cloudflare')),
       fixed: { hostingMonthlyInr: settings['costs.hostingMonthlyInr'], databaseMonthlyInr: settings['costs.databaseMonthlyInr'] },
     });
   } catch (error: any) {
