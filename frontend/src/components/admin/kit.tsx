@@ -383,19 +383,29 @@ export function Btn({
   size = 'md',
   icon,
   loading,
+  disabledReason,
   children,
   className,
   ...rest
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'ghost' | 'danger'; size?: 'sm' | 'md'; icon?: React.ReactNode; loading?: boolean }) {
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: 'primary' | 'ghost' | 'danger';
+  size?: 'sm' | 'md';
+  icon?: React.ReactNode;
+  loading?: boolean;
+  /** Why the button is disabled; shown as its tooltip and read by screen readers. */
+  disabledReason?: string;
+}) {
   const styles = {
     primary: { background: 'var(--sage)', color: 'var(--on-sage, #fff)', border: '1px solid transparent' },
     ghost: { background: 'var(--glass-bg)', color: 'var(--ink)', border: '1px solid var(--glass-border)' },
     danger: { background: 'rgba(220,38,38,0.1)', color: '#dc2626', border: '1px solid rgba(220,38,38,0.25)' },
   }[variant];
-  return (
+  const why = rest.disabled && !loading ? disabledReason : undefined;
+  const button = (
     <button
       type="button"
       {...rest}
+      aria-description={why}
       disabled={rest.disabled || loading}
       className={cx(
         'btn-press inline-flex items-center justify-center gap-1.5 rounded-full font-bold transition-opacity disabled:opacity-50',
@@ -408,6 +418,8 @@ export function Btn({
       {children}
     </button>
   );
+  // A disabled button gets no hover events, so the tooltip sits on a wrapper.
+  return why ? <span title={why} className="inline-flex cursor-not-allowed">{button}</span> : button;
 }
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(function Input(props, ref) {

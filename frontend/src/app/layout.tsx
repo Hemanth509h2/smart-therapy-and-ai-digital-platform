@@ -4,6 +4,7 @@ import AuthProvider from '@/components/AuthProvider';
 import { PageRefreshProvider } from '@/lib/pageRefresh';
 import ThemeProvider from '@/components/ThemeProvider';
 import LazyToaster from '@/components/LazyToaster';
+import OfflineBanner from '@/components/OfflineBanner';
 import { TopUpHost } from '@/components/billing/TopUpDialog';
 import { SupportContactProvider } from '@/components/SupportContactProvider';
 import { SITE_DESCRIPTION, SITE_TITLE, siteUrl } from '@/lib/site';
@@ -59,6 +60,8 @@ export default function RootLayout({
             </AuthProvider>
           </SupportContactProvider>
           <LazyToaster />
+          {/* Says when the connection drops; keeps the page as it is. */}
+          <OfflineBanner />
           <CookieConsent />
         </ThemeProvider>
         {/* Vercel Web Analytics (page views, visitors), only after the visitor

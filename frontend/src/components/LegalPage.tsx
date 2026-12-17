@@ -106,6 +106,9 @@ export default function LegalPage({ title, updated, intro, sections, current }: 
           ))}
           <Btn variant="ghost" href="/help">Help &amp; Support</Btn>
           <CookieSettingsButton />
+          <p style={{ flexBasis: '100%', margin: '8px 0 0', fontSize: 12, color: 'var(--ink-muted)' }}>
+            © {new Date().getFullYear()} STAAD. All rights reserved.
+          </p>
         </footer>
       </article>
     </main>

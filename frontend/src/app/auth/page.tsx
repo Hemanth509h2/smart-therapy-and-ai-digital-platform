@@ -733,6 +733,7 @@ function AuthForm() {
                 Grievances
               </a>
             </p>
+            <p>© {new Date().getFullYear()} STAAD. All rights reserved.</p>
           </div>
         </CardFooter>
       </Card>

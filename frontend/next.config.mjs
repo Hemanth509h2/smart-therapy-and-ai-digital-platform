@@ -175,6 +175,11 @@ const nextConfig = {
   experimental: { esmExternals: false },
   // Don't advertise the framework (X-Powered-By: Next.js).
   poweredByHeader: false,
+  // Production builds drop console.log/info/debug, so the shipped code carries
+  // no debug output. Errors and warnings stay, for real problems.
+  compiler: {
+    removeConsole: process.env.NODE_ENV === 'production' ? { exclude: ['error', 'warn'] } : false,
+  },
   // Next 16's `next dev` otherwise writes an AGENTS.md into the project.
   agentRules: false,
   async headers() {

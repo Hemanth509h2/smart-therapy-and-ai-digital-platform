@@ -79,6 +79,7 @@ export function Btn({
   onClick,
   type = 'button',
   disabled,
+  disabledReason,
   ...rest
 }: {
   icon?: React.ReactNode;
@@ -89,6 +90,8 @@ export function Btn({
   onClick?: () => void;
   type?: 'button' | 'submit';
   disabled?: boolean;
+  /** Why the button is disabled; shown as its tooltip and read by screen readers. */
+  disabledReason?: string;
 } & Omit<React.HTMLAttributes<HTMLElement>, 'onClick' | 'type'>) {
   const cls = cx('btn', `btn--${variant}`, sm && 'btn--sm');
   const inner = (
@@ -104,11 +107,14 @@ export function Btn({
       </Link>
     );
   }
-  return (
-    <button className={cls} type={type} onClick={onClick} disabled={disabled} {...rest}>
+  const why = disabled ? disabledReason : undefined;
+  const button = (
+    <button className={cls} type={type} onClick={onClick} disabled={disabled} aria-description={why} {...rest}>
       {inner}
     </button>
   );
+  // A disabled button gets no hover events, so the tooltip sits on a wrapper.
+  return why ? <span title={why} style={{ display: 'inline-flex', cursor: 'not-allowed' }}>{button}</span> : button;
 }
 
 /* ── notch (the cut-out corner with its round buttons) ──────────────────── */
