@@ -45,7 +45,49 @@ interface HostStats {
 type ServerReport =
   | { name: string; ok: true; stats: HostStats }
   // hosting 'cloudflare': a Worker, with no machine of its own to measure.
-  | { name: string; ok: false; reason: string; hosting?: 'cloudflare' };
+  | { name: string; ok: false; reason: string; hosting?: 'cloudflare'; workers?: WorkerStats; workersNote?: string };
+
+// A Worker's traffic over the last 24 hours, from Cloudflare's analytics
+// (backend-express/src/lib/admin/workers-stats.ts). Times in milliseconds.
+interface WorkerStats {
+  script: string;
+  periodHours: number;
+  requests: number;
+  errors: number;
+  subrequests: number;
+  cpuP50Ms: number;
+  cpuP99Ms: number;
+  wallP50Ms: number;
+  wallP99Ms: number;
+}
+
+const msText = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`);
+
+function WorkerFigures({ w }: { w: WorkerStats }) {
+  const errorRate = w.requests ? (w.errors / w.requests) * 100 : 0;
+  const tiles = [
+    { label: `Requests (${w.periodHours} h)`, value: num(w.requests), hint: `${num(w.subrequests)} calls out (database, APIs)` },
+    {
+      label: 'Errors',
+      value: num(w.errors),
+      hint: w.requests ? `${errorRate < 0.1 && w.errors ? '<0.1' : errorRate.toFixed(1)}% of requests` : 'No requests',
+      bad: errorRate >= 1,
+    },
+    { label: 'CPU per request', value: msText(w.cpuP50Ms), hint: `median · slowest 1%: ${msText(w.cpuP99Ms)}` },
+    { label: 'Response time', value: msText(w.wallP50Ms), hint: `median · slowest 1%: ${msText(w.wallP99Ms)}` },
+  ];
+  return (
+    <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+      {tiles.map((t) => (
+        <div key={t.label} className="space-y-0.5">
+          <div className="text-xs font-semibold" style={{ color: 'var(--ink-muted)' }}>{t.label}</div>
+          <div className="text-lg font-bold tabular-nums" style={{ color: t.bad ? '#dc2626' : 'var(--ink)' }}>{t.value}</div>
+          <div className="text-xs" style={{ color: 'var(--ink-muted)' }}>{t.hint}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function duration(sec: number) {
   const d = Math.floor(sec / 86400);
@@ -79,7 +121,7 @@ function ServerCard({ server }: { server: ServerReport }) {
           <h3 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>{server.name} server</h3>
           <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
             {cloudflare
-              ? 'Cloudflare Workers · serverless'
+              ? `Cloudflare Workers · serverless${!server.ok && server.workers ? ` · Worker "${server.workers.script}", last ${server.workers.periodHours} hours` : ''}`
               : !s
               ? 'Not reporting'
               : vercel
@@ -91,7 +133,13 @@ function ServerCard({ server }: { server: ServerReport }) {
         </div>
         {cloudflare ? <Badge tone="neutral">Cloudflare Workers</Badge> : !server.ok && <Badge tone="warn">No data</Badge>}
       </div>
-      {!s ? (
+      {cloudflare && !server.ok ? (
+        server.workers ? (
+          <WorkerFigures w={server.workers} />
+        ) : (
+          <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>{server.workersNote ?? server.reason}</p>
+        )
+      ) : !s ? (
         <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>{!server.ok && server.reason}</p>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">

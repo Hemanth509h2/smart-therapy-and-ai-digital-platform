@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { readFile, statfs } from 'node:fs/promises';
 import { mintSttToken } from '@/lib/sessions/stt-token';
+import type { WorkerStats } from '@/lib/admin/workers-stats';
 
 // CPU, memory and disk of the machine this process runs on, for the admin
 // "Database & hosting" cards. The frontend (src/app/server-stats) and the AI
@@ -50,10 +51,10 @@ export type ServerReport =
   | { name: string; ok: true; stats: HostStats }
   // hosting 'cloudflare': a Worker, which has no machine of its own, so there
   // is nothing to measure. Not a fault; the page shows it as such.
-  | { name: string; ok: false; reason: string; hosting?: 'cloudflare' };
+  | { name: string; ok: false; reason: string; hosting?: 'cloudflare'; workers?: WorkerStats; workersNote?: string };
 
 export const CLOUDFLARE_REASON =
-  'Runs on Cloudflare Workers, which have no server of their own, so there is no CPU, memory or disk to show. Requests, errors and CPU time are in the Cloudflare dashboard under Workers & Pages.';
+  'Runs on Cloudflare Workers, which have no server of their own, so there is no CPU load, memory or disk to show. Shown instead: its traffic and CPU time per request from Cloudflare.';
 
 // The frontend and AI service only answer /server-stats with a short-lived
 // signed token. The AI service checks it with STT_TOKEN_SECRET, which it

@@ -10,7 +10,11 @@
 	// Keep variables and secrets set in the Cloudflare dashboard across deploys.
 	"keep_vars": true,
 	"vars": {
-		"NODE_ENV": "production"
+		"NODE_ENV": "production",
+		// For the Workers figures on Admin > Database & hosting
+		// (src/lib/admin/workers-stats.ts). Not a secret; the token is:
+		// npx wrangler secret put CF_ANALYTICS_TOKEN
+		"CF_ACCOUNT_ID": "d586b9b11c64c075fb90b7cc5bf98688"
 	},
 	// Run next to the databases (Neon, Singapore) rather than next to each
 	// visitor: most requests make several queries in a row.

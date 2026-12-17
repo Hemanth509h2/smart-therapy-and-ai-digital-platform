@@ -11,6 +11,7 @@ import { minutesBetween, round2, therapistStorage, usageCost, usageRange, usageR
 import { errorResponse } from '@/lib/http/apiError';
 import { CLOUDFLARE_REASON, hostStats, remoteHostStats, type ServerReport } from '@/lib/admin/host-stats';
 import { isWorkers } from '@/lib/core/runtime';
+import { workerNames, workersStats } from '@/lib/admin/workers-stats';
 import { handle, queryParams, send } from '@/lib/http/reply';
 
 export const router = Router();
@@ -372,6 +373,19 @@ router.get('/admin/usage/infra', handle(async (req, res) => {
         : hostStats().then((stats): ServerReport => ({ name: 'Backend', ok: true, stats })),
       remoteHostStats('AI service', 'ai'),
     ]);
+
+    // Workers have no machine to report on: add their traffic from Cloudflare.
+    const names = workerNames();
+    const scriptOf: Record<string, string> = { Frontend: names.frontend, Backend: names.backend };
+    const onWorkers = servers.filter((s) => !s.ok && s.hosting === 'cloudflare' && scriptOf[s.name]);
+    if (onWorkers.length) {
+      const cf = await workersStats(onWorkers.map((s) => scriptOf[s.name]));
+      for (const s of onWorkers) {
+        if (s.ok) continue;
+        if (cf.ok) s.workers = cf.byScript[scriptOf[s.name]];
+        else s.workersNote = cf.reason;
+      }
+    }
 
     return res.json({
       checkedAt: new Date(),
