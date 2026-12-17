@@ -8,6 +8,7 @@ import { firebasePrivateKey } from '@/lib/core/firebaseKey';
 import { errorResponse } from '@/lib/http/apiError';
 import { handle, send } from '@/lib/http/reply';
 import { transcriptEncryptionState } from '@/lib/sessions/transcript-crypto';
+import { MAIL_AUTOMATION_EVERY_MIN, lastMailAutomationTick } from '@/lib/automation/heartbeat';
 
 export const router = Router();
 
@@ -198,23 +199,38 @@ async function checkAiService(): Promise<Check[]> {
   ];
 }
 
-// n8n runs the scheduled WhatsApp workflows; they call /api/automation/* with
-// AUTOMATION_API_KEY, so both n8n and the key have to be in place.
+// The automation runs on Cloudflare Workflows (staad-mail-automation, in
+// ../automation-mail), not on a server we can ping: Workers can't reliably call
+// another Worker's workers.dev address. Instead its 15-minute cron calls the
+// backend, and each call is recorded (lib/automation/heartbeat.ts). So this
+// card says when the backend last heard from it.
 async function checkAutomation(): Promise<Check> {
-  const base = { id: 'automation', label: 'Automation (n8n)' };
+  const base = { id: 'automation', label: 'Automation (Cloudflare Workflows)' };
   if (!process.env.AUTOMATION_API_KEY) {
-    return { ...base, status: 'down', latencyMs: null, message: 'AUTOMATION_API_KEY not set, so every workflow call is rejected.' };
+    return { ...base, status: 'down', latencyMs: null, message: 'AUTOMATION_API_KEY not set on the backend, so every automation call is rejected.' };
   }
-  const url = process.env.N8N_URL;
-  if (!url) return { ...base, status: 'warn', latencyMs: null, message: 'API key set. n8n URL (N8N_URL) not set on the backend, so it was not checked.' };
-  try {
-    const { value: res, ms } = await reach(`${url.replace(/\/+$/, '')}/healthz`);
-    return res.ok
-      ? { ...base, status: 'ok', latencyMs: ms, message: 'n8n is running and the API key is set.' }
-      : { ...base, status: 'down', latencyMs: ms, message: `n8n health check answered ${res.status}.` };
-  } catch (e) {
-    return { ...base, status: 'down', latencyMs: null, message: isTimeout(e) ? 'No answer within 4s.' : 'n8n is unreachable.' };
+  const last = await lastMailAutomationTick().catch(() => undefined);
+  if (last === undefined) return { ...base, status: 'warn', latencyMs: null, message: "API key set. Couldn't read the automation's recent runs." };
+  if (!last) {
+    return {
+      ...base,
+      status: 'warn',
+      latencyMs: null,
+      message: `API key set, but no call from the staad-mail-automation Worker yet. It calls every ${MAIL_AUTOMATION_EVERY_MIN} minutes: check it is deployed with its cron trigger, and that its AUTOMATION_API_KEY matches the backend's.`,
+    };
   }
+  const mins = Math.max(0, Math.round((Date.now() - new Date(last.startedAt).getTime()) / 60_000));
+  const ago = mins < 1 ? 'less than a minute ago' : mins === 1 ? '1 minute ago' : `${mins} minutes ago`;
+  if (mins > MAIL_AUTOMATION_EVERY_MIN * 2 + 5) {
+    return {
+      ...base,
+      status: 'down',
+      latencyMs: null,
+      message: `Last call from the staad-mail-automation Worker was ${ago} (expected every ${MAIL_AUTOMATION_EVERY_MIN} minutes). Check the Worker and its cron trigger in Cloudflare.`,
+    };
+  }
+  if (!last.ok) return { ...base, status: 'warn', latencyMs: null, message: `Worker called ${ago}, but sending queued emails failed on that run.` };
+  return { ...base, status: 'ok', latencyMs: null, message: `Running. The staad-mail-automation Worker last called ${ago}.` };
 }
 
 async function checkSmtp(): Promise<Check> {

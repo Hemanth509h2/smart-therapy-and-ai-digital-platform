@@ -16,7 +16,8 @@ function hasValidKey(request: Request): boolean {
 }
 
 /**
- * Guard for every /api/automation/* endpoint. n8n sends the shared secret in
+ * Guard for every /api/automation/* endpoint. The automation Workers (Cloudflare
+ * Workflows) send the shared secret in
  * `x-api-key` (AUTOMATION_API_KEY). Returns a 401 response, or null when allowed.
  * If the env var is not set the endpoints stay closed.
  */

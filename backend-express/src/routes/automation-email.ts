@@ -3,6 +3,7 @@ import { prisma } from '@/lib/core/db';
 import { errorResponse } from '@/lib/http/apiError';
 import { handle, queryParams, send } from '@/lib/http/reply';
 import { rejectUnlessAutomation } from '@/lib/automation/auth';
+import { recordMailAutomationTick } from '@/lib/automation/heartbeat';
 import { getDoctorSessions } from '@/lib/automation/sessions';
 import { istDateString, istRange, isValidDateString } from '@/lib/automation/time';
 import { mailConfigured } from '@/lib/core/mail';
@@ -83,13 +84,18 @@ async function sendOnce(key: string, targetType: string, recipients: string[], c
 // POST /api/automation/email/mail-queue
 // Sends queued emails that are due (retries after an SMTP failure), most
 // urgent first, for up to ~20 s. Called on the email automation Worker's
-// 15-minute tick (lib/email/queue.ts). Answers counts only.
+// 15-minute tick (lib/email/queue.ts). Answers counts only. Each call is
+// recorded (lib/automation/heartbeat.ts) for the admin System health page.
 router.post('/automation/email/mail-queue', handle(async (req, res) => {
+  const startedAt = new Date();
   try {
     const denied = rejectUnlessAutomation(req);
     if (denied) return send(res, denied);
-    return res.json(await drainMailQueueFor(20_000));
+    const result = await drainMailQueueFor(20_000);
+    await recordMailAutomationTick(startedAt, true, result);
+    return res.json(result);
   } catch (error: any) {
+    await recordMailAutomationTick(startedAt, false, { error: 'Sending queued emails failed.' });
     return send(res, errorResponse(error, 'automation mail queue'));
   }
 }));
